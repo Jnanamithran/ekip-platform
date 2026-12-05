@@ -38,3 +38,6 @@ Thumbs.db
 apps/ai-service/tests/fixtures/*.pdf
 apps/ai-service/tests/fixtures/*.docx
 apps/ai-service/tests/fixtures/*.xlsx
+
+# Local Git worktrees
+/.*-worktree/
