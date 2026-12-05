@@ -1,8 +1,52 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 import main
+from chunking import chunk_document
+from embeddings import service as embeddings_service
+from embeddings.rbac_schema import RBACMetadata
+from ingestion import ingest_document
+
+
+def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
+    workbook = Workbook()
+    inventory = workbook.active
+    inventory.title = "Current Inventory"
+    inventory.append(["Item"])
+    inventory.append([" ".join(["widget"] * 250)])
+    archive = workbook.create_sheet("Archive")
+    archive.append(["Item"])
+    archive.append(["Gadget"])
+    path = tmp_path / "inventory.xlsx"
+    workbook.save(path)
+    workbook.close()
+
+    client = Mock()
+    monkeypatch.setattr(embeddings_service, "ensure_collection", lambda: None)
+    monkeypatch.setattr(embeddings_service, "get_client", lambda: client)
+    monkeypatch.setattr(embeddings_service, "embed_texts", lambda texts: [[1.0] for _ in texts])
+    rbac = RBACMetadata(
+        org_id="org-1",
+        workspace_id="workspace-1",
+        department_id="department-1",
+        allowed_role_ids=["role-admin"],
+        uploaded_by="user-1",
+    )
+
+    result = ingest_document(str(path), path.name)
+    chunks = chunk_document(result, "xlsx-doc")
+    assert embeddings_service.embed_and_upsert(chunks, rbac) == 3
+
+    client.upsert.assert_called_once()
+    points = client.upsert.call_args.kwargs["points"]
+    assert [(point.payload["sheet_name"], point.payload["page_num"]) for point in points] == [
+        ("Current Inventory", 2),
+        ("Current Inventory", 2),
+        ("Archive", 2),
+    ]
 
 
 def test_ingest_reads_uploaded_pdf_bytes(monkeypatch):

@@ -31,7 +31,7 @@ def parse_xlsx(file_path: str, filename: str) -> IngestResult:
             paired = [f"{h}: {v}" for h, v in zip(header, values) if v.strip()]
             row_text = f"Sheet: {sheet.title} | " + " | ".join(paired)
 
-            pages.append(PageContent(page_num=row_num, text=row_text))
+            pages.append(PageContent(page_num=row_num, text=row_text, sheet_name=sheet.title))
 
     is_empty = len(pages) == 0
 
