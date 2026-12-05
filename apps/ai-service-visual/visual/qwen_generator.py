@@ -79,6 +79,12 @@ def answer_from_images(
     Generate a grounded answer from retrieved page images.
     RBAC is enforced upstream — only authorized page images reach here.
     """
+    content = []
+    for image, filename, page_num in zip(page_images, filenames, page_nums, strict=True):
+        content.append({"type": "text", "text": f"\nPage {page_num} of {filename}\n"})
+        content.append({"type": "image", "image": image})
+    content.append({"type": "text", "text": f"\nQuestion: {question}"})
+
     model, processor = get_qwen()
 
     messages = [
@@ -95,15 +101,7 @@ def answer_from_images(
         },
         {
             "role": "user",
-            "content": [
-            *[{"type": "image", "image": img} for img in page_images],
-            {
-                "type": "text",
-                "text": (
-                    f"Question: {question}"
-                )
-            }
-            ],
+            "content": content,
         },
     ]
 
