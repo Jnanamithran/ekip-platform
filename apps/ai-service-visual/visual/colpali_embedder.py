@@ -1,18 +1,16 @@
 """
 ColPali visual document embedder — Phase 2 visual pipeline.
 
-Embeds PDF pages as images into Qdrant collection 'ekip_visual_documents'.
+Embeds PDF pages as image-token vectors in Qdrant.
 Used for scanned PDFs and image-heavy documents where text extraction
 produces zero or near-zero content (is_scanned_or_empty = True).
 
 How it works:
 - Each PDF page is rendered as a PIL image (150 DPI)
-- ColPali embeds the image into a 128-dim vector that captures
-  visual layout, charts, tables, and text as a whole
+- ColPali embeds each image and text query as a sequence of 128-dim vectors
 - Vectors are stored in Qdrant with the same RBAC metadata as
   the text pipeline — RBAC enforced BEFORE retrieval, same rule
-- At query time, the text query is embedded into the same 128-dim
-  space and compared against stored page vectors
+- Qdrant MaxSim adds the best page-token match for each query token
 
 VRAM usage on RTX 3050 6GB:
   ColPali v1.2 (bfloat16): ~4.5GB
@@ -23,6 +21,7 @@ import os
 import uuid
 import gc
 import torch
+from collections.abc import Mapping
 from pathlib import Path
 from PIL import Image
 import pymupdf  # PyMuPDF
@@ -30,17 +29,20 @@ import pymupdf  # PyMuPDF
 from colpali_engine.models import ColPali, ColPaliProcessor
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
-    Distance, VectorParams, PointStruct,
+    Distance, HnswConfigDiff, MultiVectorComparator, MultiVectorConfig,
+    VectorParams, PointStruct, ScoredPoint,
     Filter, FieldCondition, MatchValue, MatchAny, PayloadSchemaType,
 )
 from qdrant_client.http.exceptions import UnexpectedResponse
 
 # ── Config ────────────────────────────────────────────────────────────────────
-VISUAL_COLLECTION = "ekip_visual_documents"
+LEGACY_VISUAL_COLLECTION = "ekip_visual_documents"
+VISUAL_COLLECTION = "ekip_visual_documents_maxsim"
 COLPALI_MODEL     = os.getenv("COLPALI_MODEL", "vidore/colpali-v1.2")
-VECTOR_SIZE       = 128   # ColPali late-interaction mean-pooled output dim
+VECTOR_SIZE       = 128
 QDRANT_URL        = os.getenv("QDRANT_URL", "http://localhost:6333")
 RENDER_DPI        = int(os.getenv("RENDER_DPI", "150"))
+UPSERT_BATCH_SIZE = 8  # Keep page multivectors within Qdrant's REST request limit.
 
 # Image storage — saved to disk so the backend can stream previews
 VISUAL_STORAGE = Path(os.getenv("VISUAL_STORAGE", "uploads/visual"))
@@ -88,58 +90,59 @@ def get_qdrant() -> QdrantClient:
 
 def ensure_visual_collection() -> None:
     client = get_qdrant()
-    names = [c.name for c in client.get_collections().collections]
-    if VISUAL_COLLECTION not in names:
-        client.create_collection(
-            collection_name=VISUAL_COLLECTION,
-            vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE),
-        )
-        # Same RBAC payload indexes as the text pipeline
-        for field, schema in [
-            ("org_id",        PayloadSchemaType.KEYWORD),
-            ("workspace_id",  PayloadSchemaType.KEYWORD),
-            ("department_id", PayloadSchemaType.KEYWORD),
-            ("allowed_role_ids", PayloadSchemaType.KEYWORD),
-            ("document_id",   PayloadSchemaType.KEYWORD),
-        ]:
+    if not client.collection_exists(VISUAL_COLLECTION):
+        try:
+            client.create_collection(
+                collection_name=VISUAL_COLLECTION,
+                vectors_config=VectorParams(
+                    size=VECTOR_SIZE,
+                    distance=Distance.COSINE,
+                    multivector_config=MultiVectorConfig(
+                        comparator=MultiVectorComparator.MAX_SIM,
+                    ),
+                    hnsw_config=HnswConfigDiff(m=0),
+                    on_disk=True,
+                ),
+            )
+        except UnexpectedResponse as exc:
+            if exc.status_code != 409:
+                raise
+    payload_schema = client.get_collection(VISUAL_COLLECTION).payload_schema
+    for field in ("org_id", "workspace_id", "department_id", "allowed_role_ids", "document_id"):
+        if field not in payload_schema:
             client.create_payload_index(
                 collection_name=VISUAL_COLLECTION,
                 field_name=field,
-                field_schema=schema,
+                field_schema=PayloadSchemaType.KEYWORD,
             )
-        print(f"[colpali] Created Qdrant collection '{VISUAL_COLLECTION}'.")
 
 
 # ── Core embedding helpers ────────────────────────────────────────────────────
 
 def render_page(pdf_path: str, page_num: int) -> Image.Image:
     """Render one PDF page (1-based) as a PIL RGB image."""
-    doc  = pymupdf.open(pdf_path)
-    page = doc[page_num - 1]
-    pix  = page.get_pixmap(dpi=RENDER_DPI)
+    with pymupdf.open(pdf_path) as doc:
+        pix = doc[page_num - 1].get_pixmap(dpi=RENDER_DPI)
     return Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
 
 
-def embed_image(image: Image.Image) -> list[float]:
-    """Embed a single page image → 128-dim ColPali vector."""
-    model, processor = get_colpali()
-    inputs = processor.process_images([image])
+def _embed_tokens(model: ColPali, inputs: Mapping[str, torch.Tensor]) -> torch.Tensor:
     inputs = {k: v.to(model.device) for k, v in inputs.items()}
-    with torch.no_grad():
-        embeddings = model(**inputs)
-    # Mean-pool over patch tokens → single fixed-size vector
-    vector = embeddings[0].mean(dim=0).cpu().float().tolist()
-    return vector
+    with torch.inference_mode():
+        embeddings = model(**inputs)[0]
+        return embeddings[inputs["attention_mask"][0].bool()].cpu()
 
 
-def embed_query(query: str) -> list[float]:
-    """Embed a text query into the same ColPali vector space."""
+def embed_image(image: Image.Image) -> torch.Tensor:
+    """Return the active ColPali vectors for one page image."""
     model, processor = get_colpali()
-    inputs = processor.process_queries([query])
-    inputs = {k: v.to(model.device) for k, v in inputs.items()}
-    with torch.no_grad():
-        embeddings = model(**inputs)
-    return embeddings[0].mean(dim=0).cpu().float().tolist()
+    return _embed_tokens(model, processor.process_images([image]))
+
+
+def embed_query(query: str) -> torch.Tensor:
+    """Return the active ColPali vectors for one text query."""
+    model, processor = get_colpali()
+    return _embed_tokens(model, processor.process_queries([query]))
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -159,42 +162,44 @@ def embed_and_upsert_visual(
     """
     ensure_visual_collection()
     client = get_qdrant()
-    points = []
+    batch = []
+    attempted_ids = []
 
-    for page_num in range(1, total_pages + 1):
-        print(f"[colpali] Embedding page {page_num}/{total_pages} …")
+    try:
+        for page_num in range(1, total_pages + 1):
+            print(f"[colpali] Embedding page {page_num}/{total_pages} …")
+            image = render_page(pdf_path, page_num)
 
-        image = render_page(pdf_path, page_num)
+            image_path = str(VISUAL_STORAGE / f"{document_id}_page{page_num}.jpg")
+            image.save(image_path, "JPEG", quality=85)
 
-        # Save rendered image to disk for PDF preview endpoint
-        image_filename = f"{document_id}_page{page_num}.jpg"
-        image_path     = str(VISUAL_STORAGE / image_filename)
-        image.save(image_path, "JPEG", quality=85)
+            batch.append(PointStruct(
+                id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{VISUAL_COLLECTION}/{document_id}/{page_num}")),
+                vector=embed_image(image).float().tolist(),
+                payload={
+                    "document_id": document_id,
+                    "filename": filename,
+                    "page_num": page_num,
+                    "image_path": image_path,
+                    "pipeline": "visual",
+                    "org_id": rbac["org_id"],
+                    "workspace_id": rbac["workspace_id"],
+                    "department_id": rbac["department_id"],
+                    "allowed_role_ids": rbac["allowed_role_ids"],
+                    "uploaded_by": rbac["uploaded_by"],
+                },
+            ))
+            if len(batch) == UPSERT_BATCH_SIZE or page_num == total_pages:
+                attempted_ids.extend(point.id for point in batch)
+                client.upsert(collection_name=VISUAL_COLLECTION, points=batch)
+                batch.clear()
+    except Exception:
+        if attempted_ids:
+            client.delete(collection_name=VISUAL_COLLECTION, points_selector=attempted_ids)
+        raise
 
-        vector = embed_image(image)
-
-        points.append(PointStruct(
-            id     = str(uuid.uuid4()),
-            vector = vector,
-            payload = {
-                # Citation fields
-                "document_id": document_id,
-                "filename":    filename,
-                "page_num":    page_num,
-                "image_path":  image_path,
-                "pipeline":    "visual",
-                # RBAC fields — same as text pipeline
-                "org_id":        rbac["org_id"],
-                "workspace_id":  rbac["workspace_id"],
-                "department_id": rbac["department_id"],
-                "allowed_role_ids": rbac["allowed_role_ids"],
-                "uploaded_by":   rbac["uploaded_by"],
-            },
-        ))
-
-    client.upsert(collection_name=VISUAL_COLLECTION, points=points)
-    print(f"[colpali] Upserted {len(points)} pages for document {document_id}.")
-    return len(points)
+    print(f"[colpali] Upserted {total_pages} pages for document {document_id}.")
+    return total_pages
 
 
 def search_visual(
@@ -209,9 +214,6 @@ def search_visual(
 
     Returns a list of payloads for the top_k most visually similar pages.
     """
-    client       = get_qdrant()
-    query_vector = embed_query(query)
-
     conditions = [
         FieldCondition(key="org_id", match=MatchValue(value=rbac["org_id"])),
         FieldCondition(key="workspace_id", match=MatchValue(value=rbac["workspace_id"])),
@@ -232,32 +234,56 @@ def search_visual(
         ])
     rbac_filter = Filter(must=conditions)
 
-    try:
-        response = client.query_points(
-            collection_name = VISUAL_COLLECTION,
-            query           = query_vector,
-            query_filter    = rbac_filter,
-            limit           = top_k,
-            with_payload    = True,
-        )
-    except UnexpectedResponse as exc:
-        if getattr(exc, "status_code", None) == 404:
-            return []
-        raise
-    except ValueError:
+    client = get_qdrant()
+    has_maxsim = client.collection_exists(VISUAL_COLLECTION)
+    if not has_maxsim and not client.collection_exists(LEGACY_VISUAL_COLLECTION):
         return []
 
-    hits = response.points
-    return [
-        {
-            "document_id": hit.payload.get("document_id"),
-            "filename":    hit.payload.get("filename"),
-            "page_num":    hit.payload.get("page_num"),
-            "image_path":  hit.payload.get("image_path"),
-            "score":       hit.score,
-        }
-        for hit in hits
-    ]
+    query_tokens = embed_query(query)
+    results = []
+    if has_maxsim:
+        hits = client.query_points(
+            collection_name=VISUAL_COLLECTION,
+            query=query_tokens.float().tolist(),
+            query_filter=rbac_filter,
+            limit=top_k,
+            with_payload=True,
+        ).points
+        # Qdrant sums token matches. Average them to keep the score independent
+        # of query length while preserving MaxSim rank within each query.
+        results = [_visual_hit(hit, hit.score / len(query_tokens)) for hit in hits]
+
+    if len(results) < top_k and (
+        not has_maxsim or client.collection_exists(LEGACY_VISUAL_COLLECTION)
+    ):
+        hits = client.query_points(
+            collection_name=LEGACY_VISUAL_COLLECTION,
+            query=query_tokens.mean(dim=0).float().tolist(),
+            query_filter=rbac_filter,
+            limit=top_k,
+            with_payload=True,
+        ).points
+        # Use the legacy ranking only for remaining slots during re-indexing.
+        seen = {(page["document_id"], page["page_num"]) for page in results}
+        for hit in hits:
+            page = _visual_hit(hit, hit.score)
+            key = (page["document_id"], page["page_num"])
+            if key not in seen:
+                results.append(page)
+                seen.add(key)
+                if len(results) == top_k:
+                    break
+    return results
+
+
+def _visual_hit(hit: ScoredPoint, score: float) -> dict:
+    return {
+        "document_id": hit.payload.get("document_id"),
+        "filename": hit.payload.get("filename"),
+        "page_num": hit.payload.get("page_num"),
+        "image_path": hit.payload.get("image_path"),
+        "score": score,
+    }
 
 
 def delete_visual_document(document_id: str) -> int:
@@ -267,10 +293,12 @@ def delete_visual_document(document_id: str) -> int:
     Returns number of points deleted.
     """
     client = get_qdrant()
-    result = client.delete(
-        collection_name = VISUAL_COLLECTION,
-        points_selector = Filter(must=[
-            FieldCondition(key="document_id", match=MatchValue(value=document_id)),
-        ]),
-    )
-    return getattr(result, "deleted", 0)
+    document_filter = Filter(must=[
+        FieldCondition(key="document_id", match=MatchValue(value=document_id)),
+    ])
+    deleted = 0
+    for collection in (VISUAL_COLLECTION, LEGACY_VISUAL_COLLECTION):
+        if client.collection_exists(collection):
+            deleted += client.count(collection, count_filter=document_filter, exact=True).count
+            client.delete(collection, points_selector=document_filter)
+    return deleted
