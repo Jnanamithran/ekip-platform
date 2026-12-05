@@ -56,6 +56,13 @@ VISUAL_COLLECTION = "ekip_visual_documents"
 VISUAL_SERVICE_URL = os.getenv("VISUAL_SERVICE_URL", "http://ai-service-visual:8001")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
 VISUAL_ASK_TIMEOUT = float(os.getenv("VISUAL_ASK_TIMEOUT", "1800"))
+# Qwen's instructed no-answer reply and the visual service's fallback replies.
+VISUAL_NO_ANSWER_MESSAGES = {
+    "i couldn't find this information in the provided pages",
+    "no relevant visual content found in your accessible documents",
+    "found matching pages but could not load their images",
+    "not found",
+}
 
 
 async def require_backend_service_key(x_ekip_service_key: str | None = Header(default=None)):
@@ -261,6 +268,11 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
         response.raise_for_status()
         payload = response.json()
 
+    answer = payload.get('answer') or ''
+    normalized_answer = answer.strip().rstrip('.').casefold().replace('\u2019', "'")
+    has_answer = bool(normalized_answer) and normalized_answer not in VISUAL_NO_ANSWER_MESSAGES
+    visual_citations = payload.get('citations', []) if has_answer else []
+
     citations = [
         {
             'id': f"visual-{c.get('document_id', 'unknown')}-{c['page_num']}",
@@ -270,14 +282,14 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
             'excerpt': c['text'],
             'type': c.get('type', 'visual'),
         }
-        for c in payload.get('citations', [])
+        for c in visual_citations
     ]
 
     return {
-        'answer': payload.get('answer', ''),
+        'answer': answer,
         'sources': citations,
         'model': payload.get('model', ''),
-        'has_answer': bool(citations),
+        'has_answer': has_answer,
         'pipeline': 'visual',
     }
 
@@ -392,9 +404,11 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         # Merge citations from both pipelines
         all_citations = text_result['sources'] + visual_result['sources']
 
-        # Use answer from pipeline with more citations (more grounded)
-        primary = text_result if len(text_result['sources']) >= \
-            len(visual_result['sources']) else visual_result
+        # Prefer an answer, using citation count to rank results with the same status.
+        primary = max(
+            (text_result, visual_result),
+            key=lambda result: (result['has_answer'], len(result['sources'])),
+        )
 
         return AskResponse(
             answer=primary['answer'],
