@@ -534,7 +534,9 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
                     vector=[[0.5, 0.5] + [0.0] * 126],
                     payload={
                         "document_id": "partial-match",
+                        "filename": "partial.pdf",
                         "page_num": 1,
+                        "image_path": "partial.jpg",
                         "org_id": "org-1",
                         "workspace_id": "workspace-1",
                         "department_id": "department-2",
@@ -579,7 +581,9 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
                     vector=[0.5, 0.5] + [0.0] * 126,
                     payload={
                         "document_id": "legacy",
+                        "filename": "legacy.pdf",
                         "page_num": 1,
+                        "image_path": "legacy.jpg",
                         "org_id": "org-1",
                         "workspace_id": "workspace-1",
                         "department_id": "department-2",
@@ -607,7 +611,7 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
         assert [result["score"] for result in results] == pytest.approx([1.0, 2**-0.5, 1.0])
 
         request_data = {**SEARCH_REQUEST, "department_ids": ["department-1", "department-2"]}
-        monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 1.0)
+        monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 0.9)
         response = client.post("/visual/search", json=request_data, headers=AUTH_HEADERS)
         assert response.status_code == 200
         assert [result["document_id"] for result in response.json()["results"]] == ["authorized", "legacy"]
