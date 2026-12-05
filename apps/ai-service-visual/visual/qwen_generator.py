@@ -108,7 +108,16 @@ def answer_from_images(
     for image, filename, page_num in zip(page_images, filenames, page_nums, strict=True):
         content.append({"type": "text", "text": f"\nPage {page_num} of {filename}\n"})
         content.append({"type": "image", "image": image})
-    content.append({"type": "text", "text": f"\nQuestion: {question}"})
+    content.append(
+        {
+            "type": "text",
+            "text": (
+                f"\nQuestion: {question}\n"
+                'Respond with JSON containing "answer" and "pages_used". '
+                'For a supported answer, include the filename and page number in "pages_used".'
+            ),
+        }
+    )
 
     model, processor = get_qwen()
 

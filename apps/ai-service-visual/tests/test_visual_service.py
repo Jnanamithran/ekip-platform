@@ -261,7 +261,7 @@ def test_ask_parses_qwen_response_and_returns_citations(
         "\nPage 4 of report.pdf\n",
         "\nPage 4 of report.pdf\n",
     ]
-    assert messages[1]["content"][-1]["text"] == "\nQuestion: What happened to revenue?"
+    assert messages[1]["content"][-1]["text"].startswith("\nQuestion: What happened to revenue?\n")
 
 
 def test_ask_releases_colpali_before_qwen_and_unloads_qwen_afterward(
