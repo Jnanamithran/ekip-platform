@@ -6,6 +6,7 @@ Qdrant client so no live Qdrant is needed.
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 
 import pytest
@@ -96,3 +97,36 @@ def test_owner_filter_is_scoped_to_organization_and_workspace():
 
         conditions = mock_client.scroll.call_args.kwargs["scroll_filter"].must
         assert [condition.key for condition in conditions] == ["org_id", "workspace_id"]
+
+
+@pytest.mark.parametrize(
+    ("cap", "last_offset", "expected_limits"),
+    [(10, None, [2, 2]), (3, None, [2, 1]), (3, 4, [2, 1])],
+)
+def test_rbac_filter_scrolls_authorized_pages(cap, last_offset, expected_limits, monkeypatch, caplog):
+    pytest.importorskip("qdrant_client", reason="qdrant-client not installed")
+    from retrieval import rbac_filter
+
+    client = MagicMock()
+    records = [SimpleNamespace(id=i, payload={"text": f"chunk {i}"}) for i in range(1, 4)]
+    client.scroll.side_effect = [(records[:2], 3), (records[2:], last_offset)]
+    monkeypatch.setattr(rbac_filter, "get_client", lambda: client)
+    monkeypatch.setattr(rbac_filter, "SCROLL_PAGE_SIZE", 2)
+    monkeypatch.setattr(rbac_filter, "MAX_AUTHORIZED_CHUNKS", cap)
+
+    authorized = rbac_filter.fetch_authorized_chunks(RBACContext(
+        org_id="org-1", workspace_id="ws-1", department_id="dept-1",
+        role_id="role-manager", allowed_role_ids=["role-manager"],
+    ))
+
+    assert authorized == [{"text": f"chunk {i}", "chunk_id": i} for i in range(1, 4)]
+    first, second = [call.kwargs for call in client.scroll.call_args_list]
+    assert [first["offset"], second["offset"]] == [None, 3]
+    assert [first["limit"], second["limit"]] == expected_limits
+    assert first["scroll_filter"] == second["scroll_filter"]
+    assert all(call["with_payload"] and not call["with_vectors"] for call in (first, second))
+    warnings = [record.message for record in caplog.records if record.name == rbac_filter.__name__]
+    assert warnings == (
+        [f"Reached the authorized chunk cap of {cap} for workspace ws-1 with more chunks remaining"]
+        if last_offset is not None else []
+    )
