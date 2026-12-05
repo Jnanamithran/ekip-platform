@@ -221,7 +221,10 @@ def test_ask_parses_qwen_response_and_returns_citations(
     payload = response.json()
     assert payload["answer"] == expected_answer
     assert payload["pages_used"] == expected_pages
-    assert payload["citations"][0]["document_id"] == "doc-1"
+    # Citations come only from pages_used: one citation per used page.
+    assert len(payload["citations"]) == len(expected_pages)
+    if expected_pages:
+        assert payload["citations"][0]["document_id"] == "doc-1"
     assert payload["pipeline"] == "visual"
     messages = processor.apply_chat_template.call_args.args[0]
     assert '"answer" and "pages_used"' in messages[0]["content"]

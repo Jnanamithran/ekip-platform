@@ -157,18 +157,27 @@ def answer_from_images(
     reply = processor.batch_decode(answer_ids, skip_special_tokens=True)[0]
     parsed_answer = _parse_model_reply(reply)
 
+    # Map each retrieved (filename, page) to its document_id so citations can
+    # be built only for the pages the model actually used (pages_used), rather
+    # than for every retrieved page.
+    page_to_document_id = {}
+    for i, (fn, pn) in enumerate(zip(filenames, page_nums, strict=True)):
+        page_to_document_id[(fn, pn)] = document_ids[i] if document_ids else "unknown"
+
+    citations = [
+        {
+            "filename": item.filename,
+            "page_num": item.page,
+            "document_id": page_to_document_id.get((item.filename, item.page), "unknown"),
+            "text": f"[Visual content — page {item.page} of {item.filename}]",
+            "type": "visual",
+        }
+        for item in parsed_answer.pages_used
+    ]
+
     return {
         **parsed_answer.model_dump(),
-        "citations": [
-            {
-                "filename": fn,
-                "page_num": pn,
-                "document_id": document_ids[i] if document_ids else "unknown",
-                "text": f"[Visual content — page {pn} of {fn}]",
-                "type": "visual",
-            }
-            for i, (fn, pn) in enumerate(zip(filenames, page_nums))
-        ],
+        "citations": citations,
         "model": QWEN_MODEL,
         "pipeline": "visual",
     }
