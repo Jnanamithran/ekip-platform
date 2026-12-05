@@ -69,23 +69,28 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
     monkeypatch.setattr(main, 'has_visual_docs', lambda rbac_dict: False)
     monkeypatch.setattr(main, 'hybrid_retrieve', lambda query, rbac, top_k: ['candidate'])
     monkeypatch.setattr(main, 'rerank', lambda query, chunks, top_n: ['selected'])
-    monkeypatch.setattr(main, 'generate_answer', lambda query, chunks: 'draft')
     monkeypatch.setattr(
         main,
-        'extract_citations',
-        lambda result, query: SimpleNamespace(
-            answer='Use the approved process.',
-            citations=[
+        'generate_answer',
+        lambda query, chunks: SimpleNamespace(
+            answer='Use the approved process [SOURCE 2].',
+            context_chunks=[
+                SimpleNamespace(
+                    chunk_id='chunk-intro',
+                    document_id='doc-1',
+                    filename='guide.pdf',
+                    page_num=1,
+                    text='Introduction.',
+                ),
                 SimpleNamespace(
                     chunk_id='chunk-1',
                     document_id='doc-1',
                     filename='guide.pdf',
-                    page_num=2,
-                    chunk_text='Follow the approved process.',
-                )
+                    page_num=5,
+                    text='Follow the approved process.',
+                ),
             ],
             model='test-model',
-            has_answer=True,
         ),
     )
 
@@ -111,7 +116,8 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
         'id': 'chunk-1',
         'document_id': 'doc-1',
         'filename': 'guide.pdf',
-        'page': 2,
+        'page': 5,
+        'source_num': 2,
         'excerpt': 'Follow the approved process.',
         'type': 'text',
     }]
@@ -196,6 +202,7 @@ def test_ask_uses_visual_answer_status_independently_of_citations(
         'document_id': 'doc-1',
         'filename': 'revenue.pdf',
         'page': 1,
+        'source_num': None,
         'excerpt': 'July revenue was the highest.',
         'type': 'visual',
     }] if expected_has_answer and has_citation else [])
@@ -252,6 +259,7 @@ def test_text_answer_is_returned_when_visual_pipeline_fails(monkeypatch):
                 'document_id': 'doc-1',
                 'filename': 'revenue.pdf',
                 'page': 1,
+                'source_num': 2,
                 'excerpt': 'July revenue was the highest.',
                 'type': 'text',
             }],
