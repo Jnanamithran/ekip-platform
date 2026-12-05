@@ -27,7 +27,7 @@ from .hybrid_search import reciprocal_rank_fusion
 # Dense search imports — embedder + Qdrant client live in the embeddings module.
 # Retrieval calls into embeddings here; embeddings never calls into retrieval.
 from embeddings.embedder import embed_texts
-from embeddings.qdrant_client import get_client, COLLECTION_NAME
+from embeddings.qdrant_client import COLLECTION_NAME, _retry_qdrant, get_client
 from qdrant_client.models import Filter, FieldCondition, MatchAny, MatchValue
 
 
@@ -69,7 +69,9 @@ def _dense_search(
     qdrant_filter = Filter(must=conditions)
 
     client = get_client()
-    hits = client.search(
+    hits = _retry_qdrant(
+        "search",
+        client.search,
         collection_name = COLLECTION_NAME,
         query_vector    = query_vector,
         query_filter    = qdrant_filter,
