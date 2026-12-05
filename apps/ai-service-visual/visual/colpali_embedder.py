@@ -128,7 +128,11 @@ def ensure_visual_collection() -> None:
 def render_page(pdf_path: str, page_num: int) -> Image.Image:
     """Render one PDF page (1-based) as a PIL RGB image."""
     with pymupdf.open(pdf_path) as doc:
-        pix = doc[page_num - 1].get_pixmap(dpi=RENDER_DPI)
+        return _render_document_page(doc, page_num)
+
+
+def _render_document_page(doc: pymupdf.Document, page_num: int) -> Image.Image:
+    pix = doc[page_num - 1].get_pixmap(dpi=RENDER_DPI)
     return Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
 
 
@@ -172,33 +176,34 @@ def embed_and_upsert_visual(
     attempted_ids = []
 
     try:
-        for page_num in range(1, total_pages + 1):
-            print(f"[colpali] Embedding page {page_num}/{total_pages} …")
-            image = render_page(pdf_path, page_num)
+        with pymupdf.open(pdf_path) as doc:
+            for page_num in range(1, total_pages + 1):
+                print(f"[colpali] Embedding page {page_num}/{total_pages} …")
+                image = _render_document_page(doc, page_num)
 
-            image_path = str(VISUAL_STORAGE / f"{document_id}_page{page_num}.jpg")
-            image.save(image_path, "JPEG", quality=85)
+                image_path = str(VISUAL_STORAGE / f"{document_id}_page{page_num}.jpg")
+                image.save(image_path, "JPEG", quality=85)
 
-            batch.append(PointStruct(
-                id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{VISUAL_COLLECTION}/{document_id}/{page_num}")),
-                vector=embed_image(image).float().tolist(),
-                payload={
-                    "document_id": document_id,
-                    "filename": filename,
-                    "page_num": page_num,
-                    "image_path": image_path,
-                    "pipeline": "visual",
-                    "org_id": rbac["org_id"],
-                    "workspace_id": rbac["workspace_id"],
-                    "department_id": rbac["department_id"],
-                    "allowed_role_ids": rbac["allowed_role_ids"],
-                    "uploaded_by": rbac["uploaded_by"],
-                },
-            ))
-            if len(batch) == UPSERT_BATCH_SIZE or page_num == total_pages:
-                attempted_ids.extend(point.id for point in batch)
-                client.upsert(collection_name=VISUAL_COLLECTION, points=batch)
-                batch.clear()
+                batch.append(PointStruct(
+                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{VISUAL_COLLECTION}/{document_id}/{page_num}")),
+                    vector=embed_image(image).float().tolist(),
+                    payload={
+                        "document_id": document_id,
+                        "filename": filename,
+                        "page_num": page_num,
+                        "image_path": image_path,
+                        "pipeline": "visual",
+                        "org_id": rbac["org_id"],
+                        "workspace_id": rbac["workspace_id"],
+                        "department_id": rbac["department_id"],
+                        "allowed_role_ids": rbac["allowed_role_ids"],
+                        "uploaded_by": rbac["uploaded_by"],
+                    },
+                ))
+                if len(batch) == UPSERT_BATCH_SIZE or page_num == total_pages:
+                    attempted_ids.extend(point.id for point in batch)
+                    client.upsert(collection_name=VISUAL_COLLECTION, points=batch)
+                    batch.clear()
     except Exception:
         if attempted_ids:
             client.delete(collection_name=VISUAL_COLLECTION, points_selector=attempted_ids)
