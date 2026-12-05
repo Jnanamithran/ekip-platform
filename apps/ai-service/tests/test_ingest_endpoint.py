@@ -52,6 +52,32 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
     ]
 
 
+def test_ingest_xlsx_names_cells_beyond_header_width(tmp_path):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Inventory"
+    sheet.append(["Item", "Price", "Stock", "Location", "Supplier", "Status"])
+    sheet.append(["Widget", 250, 12, "Aisle 4", "Acme", "Active", "Oversized", 0])
+    sheet.append([])
+    sheet.append(["Gadget", None, None, None, None, "Active", None, False])
+    sheet.append(["Cable", 5])
+    path = tmp_path / "inventory.xlsx"
+    workbook.save(path)
+    workbook.close()
+
+    result = ingest_document(str(path), path.name)
+
+    assert [(page.page_num, page.text) for page in result.pages] == [
+        (
+            2,
+            "Sheet: Inventory | Item: Widget | Price: 250 | Stock: 12 | Location: Aisle 4"
+            " | Supplier: Acme | Status: Active | Column 7: Oversized | Column 8: 0",
+        ),
+        (4, "Sheet: Inventory | Item: Gadget | Status: Active | Column 8: False"),
+        (5, "Sheet: Inventory | Item: Cable | Price: 5"),
+    ]
+
+
 def test_ingest_keeps_text_pdf_with_logo_and_figure_text_only(monkeypatch):
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', 'test-service-key-12345678901234567890')
     report_text = 'This report contains searchable text alongside a logo and a figure.'
