@@ -34,7 +34,7 @@ jobs:
         # debt is addressed separately.
         run: |
           cd apps/ai-service
-          flake8 main.py chunking citations embeddings generation ingestion reranking retrieval \
+          flake8 main.py chunking citations data_sources embeddings generation ingestion reranking retrieval \
             --exclude venv,__pycache__,.pytest_cache \
             --max-line-length 100 \
             --extend-ignore E501,W503,E402,E401,E221,E251,E302,E303,W292,E203,F401,F541,E131
@@ -51,6 +51,30 @@ jobs:
           cd apps/ai-service
           pytest tests/test_ask_endpoint.py tests/test_citation_extractor.py tests/test_ingest_endpoint.py \
             tests/test_pdf_parser_ocr.py tests/test_retrieval.py tests/test_qdrant_retry.py -v --tb=short
+
+  postgres-schema-test:
+    name: PostgreSQL Schema — Integration Test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: schema_test
+        ports:
+          - 5432/tcp
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run schema introspection against a sample database
+        working-directory: apps/ai-service
+        env:
+          EKIP_SCHEMA_TEST_DSN: postgresql://postgres:schema_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+        run: |
+          python -m pip install pytest 'psycopg[binary]'
+          python -m pytest tests/test_postgres_schema.py -v --tb=short
 
   backend-lint:
     name: Backend — Lint
