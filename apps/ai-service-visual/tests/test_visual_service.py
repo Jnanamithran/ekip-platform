@@ -1,15 +1,17 @@
 import json
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pymupdf
 import pytest
+import torch
 from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 from qdrant_client.models import PointStruct
 
 import main as visual_service
-from visual import colpali_embedder
+from visual import colpali_embedder, qwen_generator
 
 
 SERVICE_KEY = "visual-service-test-key-that-is-long-enough"
@@ -155,8 +157,36 @@ def test_ask_returns_empty_answer_when_no_accessible_pages_exist(
     assert calls[0]["rbac"]["department_ids"] == ["department-1"]
 
 
-def test_ask_uses_retrieved_images_and_returns_citations(
-    client, monkeypatch, tmp_path
+@pytest.mark.parametrize(
+    ("reply", "expected_answer", "expected_pages"),
+    [
+        (
+            '{"answer":"Revenue grew.","pages_used":[{"filename":"report.pdf","page":3}]}',
+            "Revenue grew.",
+            [{"filename": "report.pdf", "page": 3}],
+        ),
+        (
+            '```json\r\n{"answer":"Revenue grew.","pages_used":[{"filename":"report.pdf","page":3}]}\r\n```',
+            "Revenue grew.",
+            [{"filename": "report.pdf", "page": 3}],
+        ),
+        (
+            '{"answer":"Revenue grew.","pages_used":[',
+            '{"answer":"Revenue grew.","pages_used":[',
+            [],
+        ),
+        (
+            '{"answer":"Revenue grew.","pages_used":[{"filename":"report.pdf","page":true}]}',
+            '{"answer":"Revenue grew.","pages_used":[{"filename":"report.pdf","page":true}]}',
+            [],
+        ),
+        ("Revenue grew.", "Revenue grew.", []),
+        ("  ", qwen_generator.NO_VISUAL_ANSWER, []),
+    ],
+    ids=["json", "fenced-json", "malformed-json", "invalid-page", "plain-text", "blank"],
+)
+def test_ask_parses_qwen_response_and_returns_citations(
+    client, monkeypatch, tmp_path, reply, expected_answer, expected_pages
 ):
     image_path = tmp_path / "page.png"
     from PIL import Image
@@ -175,24 +205,12 @@ def test_ask_uses_retrieved_images_and_returns_citations(
             }
         ],
     )
-    generated = []
+    processor = Mock(return_value={"input_ids": torch.tensor([[1]])})
+    processor.batch_decode.return_value = [reply]
+    model = Mock(device="cpu")
+    model.generate.return_value = torch.tensor([[1, 2]])
+    monkeypatch.setattr(qwen_generator, "get_qwen", lambda: (model, processor))
 
-    def fake_answer(**kwargs):
-        generated.append(kwargs)
-        return {
-            "answer": "Revenue grew.",
-            "model": "test-model",
-            "citations": [
-                {
-                    "filename": "report.pdf",
-                    "page_num": 3,
-                    "document_id": "doc-1",
-                    "text": "[Visual content — page 3 of report.pdf]",
-                }
-            ],
-        }
-
-    monkeypatch.setattr(visual_service, "answer_from_images", fake_answer)
     response = client.post(
         "/visual/ask",
         json={**SEARCH_REQUEST, "question": "What happened to revenue?"},
@@ -200,12 +218,15 @@ def test_ask_uses_retrieved_images_and_returns_citations(
     )
 
     assert response.status_code == 200
-    assert response.json()["answer"] == "Revenue grew."
-    assert response.json()["citations"][0]["document_id"] == "doc-1"
-    assert response.json()["pipeline"] == "visual"
-    assert len(generated) == 1
-    assert generated[0]["question"] == "What happened to revenue?"
-    assert generated[0]["filenames"] == ["report.pdf"]
+    payload = response.json()
+    assert payload["answer"] == expected_answer
+    assert payload["pages_used"] == expected_pages
+    assert payload["citations"][0]["document_id"] == "doc-1"
+    assert payload["pipeline"] == "visual"
+    messages = processor.apply_chat_template.call_args.args[0]
+    assert '{"filename": "X.pdf", "page": 3}' in messages[0]["content"]
+    assert messages[1]["content"][0]["text"] == "\nPage 3 of report.pdf\n"
+    assert messages[1]["content"][-1]["text"] == "\nQuestion: What happened to revenue?"
 
 
 def test_ask_releases_colpali_before_qwen_and_unloads_qwen_afterward(
@@ -239,6 +260,7 @@ def test_ask_releases_colpali_before_qwen_and_unloads_qwen_afterward(
         "answer_from_images",
         lambda **kwargs: calls.append("answer_from_images") or {
             "answer": "Found it.",
+            "pages_used": [{"filename": "report.pdf", "page": 1}],
             "model": "test-model",
             "citations": [
                 {

@@ -42,7 +42,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from visual.colpali_embedder import (
     embed_and_upsert_visual,
@@ -50,7 +50,7 @@ from visual.colpali_embedder import (
     delete_visual_document,
     unload_colpali,
 )
-from visual.qwen_generator import answer_from_images, QWEN_MODEL, unload_qwen
+from visual.qwen_generator import QWEN_MODEL, VisualPageUsed, answer_from_images, unload_qwen
 from PIL import Image
 
 app = FastAPI(title="EKIP Visual AI Service", version="0.1.0")
@@ -131,6 +131,7 @@ class VisualCitation(BaseModel):
 
 class VisualQAResponse(BaseModel):
     answer:   str
+    pages_used: list[VisualPageUsed] = Field(default_factory=list)
     citations: list[VisualCitation]
     model:    str
     pipeline: str = "visual"
@@ -347,6 +348,7 @@ async def ask_visual(
 
                 return VisualQAResponse(
                     answer    = result["answer"],
+                    pages_used = result["pages_used"],
                     citations = [
                         VisualCitation(
                             filename    = c["filename"],
