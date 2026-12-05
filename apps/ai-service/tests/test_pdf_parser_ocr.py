@@ -118,6 +118,24 @@ def test_text_pdf_keeps_extracted_text_without_calling_ocr(text_pdf, monkeypatch
     assert result.warning is None
 
 
+@pytest.mark.parametrize("fail_extraction", [False, True], ids=["success", "error"])
+def test_parse_pdf_closes_document(text_pdf, monkeypatch, fail_extraction):
+    doc = pymupdf.open(text_pdf)
+    monkeypatch.setattr(pdf_parser.pymupdf, "open", lambda _: doc)
+
+    if fail_extraction:
+        def raise_extraction_error(*args, **kwargs):
+            raise RuntimeError("page extraction failed")
+
+        monkeypatch.setattr(pymupdf.Page, "get_text", raise_extraction_error)
+        with pytest.raises(RuntimeError, match="page extraction failed"):
+            parse_pdf(str(text_pdf), "text.pdf")
+    else:
+        parse_pdf(str(text_pdf), "text.pdf")
+
+    assert doc.is_closed
+
+
 # â”€â”€ OCR unavailable / failing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
