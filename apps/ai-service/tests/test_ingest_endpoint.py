@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
@@ -10,11 +11,39 @@ from qdrant_client import QdrantClient
 import main
 from chunking import chunk_document
 from chunking.sliding_window import DEFAULT_CHUNK_SIZE_WORDS, DEFAULT_OVERLAP_WORDS
+from embeddings import qdrant_client
 from embeddings import service as embeddings_service
-from embeddings.qdrant_client import COLLECTION_NAME, VECTOR_SIZE
 from embeddings.rbac_schema import RBACMetadata
 from ingestion import ingest_document
 from ingestion.parsers import pdf_parser
+
+
+def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypatch):
+    monkeypatch.setattr(qdrant_client, "_client", None)
+    monkeypatch.setattr(qdrant_client, "_write_client", None)
+    monkeypatch.setattr(qdrant_client, "QDRANT_TIMEOUT", 3)
+    monkeypatch.setattr(qdrant_client, "QDRANT_WRITE_TIMEOUT", 75)
+    requests = []
+
+    def send(_client, request):
+        requests.append((request.method, request.url.path, request.extensions["timeout"]["read"]))
+        if request.method == "GET":
+            result = {"collections": []}
+        elif request.url.path.endswith("/index"):
+            result = {"operation_id": 1, "status": "completed"}
+        else:
+            result = True
+        return httpx.Response(200, json={"result": result, "status": "ok", "time": 0})
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    qdrant_client.ensure_collection()
+
+    collection_path = f"/collections/{qdrant_client.COLLECTION_NAME}"
+    assert requests[:2] == [
+        ("GET", "/collections", 3),
+        ("PUT", collection_path, 75),
+    ]
+    assert requests[2:] == [("PUT", f"{collection_path}/index", 75)] * 5
 
 
 def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
@@ -32,7 +61,7 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
 
     client = Mock()
     monkeypatch.setattr(embeddings_service, "ensure_collection", lambda: None)
-    monkeypatch.setattr(embeddings_service, "get_client", lambda: client)
+    monkeypatch.setattr(embeddings_service, "get_write_client", lambda: client)
     monkeypatch.setattr(embeddings_service, "embed_texts", lambda texts: [[1.0] for _ in texts])
     rbac = RBACMetadata(
         org_id="org-1",
@@ -93,10 +122,11 @@ def test_ingest_large_document_upserts_in_batches(monkeypatch, time_out_second_b
     monkeypatch.setattr(main, 'report_progress_sync', lambda *args, **kwargs: None)
 
     client = QdrantClient(':memory:')
-    monkeypatch.setattr('embeddings.qdrant_client.get_client', lambda: client)
-    monkeypatch.setattr(embeddings_service, 'get_client', lambda: client)
+    monkeypatch.setattr(qdrant_client, '_client', client)
+    monkeypatch.setattr(qdrant_client, '_write_client', client)
     monkeypatch.setattr(
-        embeddings_service, 'embed_texts', lambda texts: [[1.0] * VECTOR_SIZE for _ in texts],
+        embeddings_service, 'embed_texts',
+        lambda texts: [[1.0] * qdrant_client.VECTOR_SIZE for _ in texts],
     )
     upsert = client.upsert
     batch_sizes = []
@@ -132,12 +162,12 @@ def test_ingest_large_document_upserts_in_batches(monkeypatch, time_out_second_b
         assert batch_sizes == [128, 128]
         assert response.status_code == 500
         assert response.json()['detail'] == 'Second batch timed out'
-        assert client.count(COLLECTION_NAME, exact=True).count == 0
+        assert client.count(qdrant_client.COLLECTION_NAME, exact=True).count == 0
     else:
         assert batch_sizes == [128, 128, 1]
         assert response.status_code == 200
         assert response.json()['chunk_count'] == 257
-        points, next_offset = client.scroll(COLLECTION_NAME, limit=257)
+        points, next_offset = client.scroll(qdrant_client.COLLECTION_NAME, limit=257)
         assert next_offset is None
         assert sorted(point.payload['chunk_index'] for point in points) == list(range(257))
         assert all(point.payload['document_id'] == document_id for point in points)

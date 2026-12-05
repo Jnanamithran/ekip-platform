@@ -1,7 +1,7 @@
 """
 Qdrant connection and collection management.
-Connection is a module-level singleton — same rationale as the embedder,
-avoid reconnecting per-request.
+Each timeout uses a reusable client so reads and writes can run concurrently
+without changing each other's timeout.
 
 Payload indexes are created explicitly on every RBAC field. Without these,
 Qdrant still supports filtering, but falls back to a full scan under the
@@ -18,9 +18,11 @@ from .embedder import VECTOR_SIZE
 QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
 COLLECTION_NAME = "ekip_documents"
 QDRANT_TIMEOUT = float(os.getenv("QDRANT_TIMEOUT", "5.0"))
+QDRANT_WRITE_TIMEOUT = float(os.getenv("QDRANT_WRITE_TIMEOUT", "60"))
 QDRANT_MAX_RETRIES = int(os.getenv("QDRANT_MAX_RETRIES", "2"))
 
 _client: QdrantClient | None = None
+_write_client: QdrantClient | None = None
 
 
 def get_client() -> QdrantClient:
@@ -28,6 +30,13 @@ def get_client() -> QdrantClient:
     if _client is None:
         _client = QdrantClient(url=QDRANT_URL, timeout=QDRANT_TIMEOUT)
     return _client
+
+
+def get_write_client() -> QdrantClient:
+    global _write_client
+    if _write_client is None:
+        _write_client = QdrantClient(url=QDRANT_URL, timeout=QDRANT_WRITE_TIMEOUT)
+    return _write_client
 
 
 def _retry_qdrant(operation: str, fn, *args, **kwargs):
@@ -57,10 +66,10 @@ def ensure_collection() -> None:
     Creates the collection + RBAC payload indexes if they don't exist yet.
     Safe to call on every service startup — no-op if already set up.
     """
-    client = get_client()
-    existing = [c.name for c in client.get_collections().collections]
+    existing = [c.name for c in get_client().get_collections().collections]
 
     if COLLECTION_NAME not in existing:
+        client = get_write_client()
         client.create_collection(
             collection_name=COLLECTION_NAME,
             vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE),
