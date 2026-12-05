@@ -228,6 +228,7 @@ def test_hybrid_ask_returns_only_the_selected_answers_citations(
                     'document_id': 'doc-1',
                     'filename': 'revenue.pdf',
                     'page': page,
+                    'source_num': page + 2 if pipeline == 'text' else None,
                     'excerpt': f'{pipeline} evidence on page {page}',
                     'type': pipeline,
                 }
