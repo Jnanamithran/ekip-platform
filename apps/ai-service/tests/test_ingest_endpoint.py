@@ -8,9 +8,11 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
+from qdrant_client import QdrantClient
 
 import main
 from chunking import chunk_document
+from chunking.sliding_window import DEFAULT_CHUNK_SIZE_WORDS, DEFAULT_OVERLAP_WORDS
 from embeddings import qdrant_client
 from embeddings import service as embeddings_service
 from embeddings.rbac_schema import RBACMetadata
@@ -442,3 +444,67 @@ def test_ingest_rejects_empty_content_when_visual_index_is_unavailable(monkeypat
 
     assert response.status_code == 422
     assert response.json()['detail'] == 'File is empty.'
+
+
+@pytest.mark.parametrize("time_out_second_batch", [False, True])
+def test_ingest_large_document_upserts_in_batches(monkeypatch, time_out_second_batch):
+    service_key = 'test-service-key-12345678901234567890'
+    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
+
+    async def fake_report_progress(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(main, 'report_progress', fake_report_progress)
+    monkeypatch.setattr(main, 'report_progress_sync', lambda *args, **kwargs: None)
+
+    client = QdrantClient(':memory:')
+    monkeypatch.setattr(qdrant_client, '_client', client)
+    monkeypatch.setattr(qdrant_client, '_write_client', client)
+    monkeypatch.setattr(qdrant_client, 'QDRANT_MAX_RETRIES', 1)
+    monkeypatch.setattr(
+        embeddings_service, 'embed_texts',
+        lambda texts: [[1.0] * qdrant_client.VECTOR_SIZE for _ in texts],
+    )
+    upsert = client.upsert
+    batch_sizes = []
+
+    def upsert_with_timeout(collection_name, points):
+        batch_sizes.append(len(points))
+        if len(points) > 128:
+            raise TimeoutError('Too many points in a single upsert')
+        result = upsert(collection_name=collection_name, points=points)
+        if time_out_second_batch and points[0].payload['chunk_index'] == 128:
+            raise TimeoutError('Second batch timed out')
+        return result
+
+    monkeypatch.setattr(client, 'upsert', upsert_with_timeout)
+    word_count = DEFAULT_CHUNK_SIZE_WORDS + 256 * (DEFAULT_CHUNK_SIZE_WORDS - DEFAULT_OVERLAP_WORDS)
+    document_id = '8c91ea18-102d-4d4a-ad80-f2c71af8d84c'
+    response = TestClient(main.app).post(
+        '/ingest',
+        data={
+            'rbac': (
+                '{"org_id":"org-1","workspace_id":"workspace-1",'
+                '"department_id":"department-1","role_id":"role-admin",'
+                '"allowed_role_ids":["role-admin"]}'
+            ),
+            'document_id': document_id,
+            'token': 'test-token',
+        },
+        files={'file': ('large.txt', b'word ' * word_count, 'text/plain')},
+        headers={'x-ekip-service-key': service_key},
+    )
+
+    if time_out_second_batch:
+        assert batch_sizes == [128, 128, 128]
+        assert response.status_code == 500
+        assert response.json()['detail'] == 'Second batch timed out'
+        assert client.count(qdrant_client.COLLECTION_NAME, exact=True).count == 0
+    else:
+        assert batch_sizes == [128, 128, 1]
+        assert response.status_code == 200
+        assert response.json()['chunk_count'] == 257
+        points, next_offset = client.scroll(qdrant_client.COLLECTION_NAME, limit=257)
+        assert next_offset is None
+        assert sorted(point.payload['chunk_index'] for point in points) == list(range(257))
+        assert all(point.payload['document_id'] == document_id for point in points)
