@@ -18,8 +18,9 @@ def qdrant(monkeypatch):
     monkeypatch.setattr(qdrant_client, "QDRANT_MAX_RETRIES", 1)
     monkeypatch.setattr("time.sleep", Mock())
     monkeypatch.setattr(embeddings_service, "ensure_collection", Mock())
+    monkeypatch.setattr(embeddings_service, "get_write_client", lambda: client)
+    monkeypatch.setattr(retrieval_service, "get_client", lambda: client)
     for service in (embeddings_service, retrieval_service):
-        monkeypatch.setattr(service, "get_client", lambda: client)
         monkeypatch.setattr(service, "embed_texts", Mock(return_value=[[0.1, 0.2]]))
     return client
 

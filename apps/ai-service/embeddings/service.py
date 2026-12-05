@@ -14,7 +14,7 @@ from typing import Callable, List, Optional, TYPE_CHECKING
 from qdrant_client.models import PointStruct
 
 from .embedder import embed_texts
-from .qdrant_client import COLLECTION_NAME, _retry_qdrant, ensure_collection, get_client
+from .qdrant_client import COLLECTION_NAME, _retry_qdrant, ensure_collection, get_write_client
 from .rbac_schema import RBACMetadata
 
 if TYPE_CHECKING:
@@ -57,7 +57,7 @@ def embed_and_upsert(
             PointStruct(id=chunk.chunk_id, vector=vector, payload=payload)
         )
 
-    client = get_client()
+    client = get_write_client()
     if progress_callback:
         progress_callback("Writing chunks to the searchable index")
     _retry_qdrant("upsert", client.upsert, collection_name=COLLECTION_NAME, points=points)
