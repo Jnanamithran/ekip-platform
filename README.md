@@ -130,6 +130,8 @@ setup in [LOCAL_RUNNING.md](LOCAL_RUNNING.md). Common settings include:
 | `AI_SERVICE_URL` | Backend | Text AI service address |
 | `AI_SERVICE_API_KEY` | Backend and AI services | Authenticates internal service requests |
 | `QDRANT_URL` | Backend and AI services | Qdrant address |
+| `QDRANT_TIMEOUT` | Text AI service | Qdrant read timeout in seconds (default `5`) |
+| `QDRANT_WRITE_TIMEOUT` | Text AI service | Qdrant write timeout in seconds (default `60`) |
 | `OLLAMA_URL` | Text AI service | Ollama address |
 | `BACKEND_URL` | Text AI service | Backend progress reporting |
 | `FRONTEND_ORIGINS` | Backend | Allowed browser origins |
