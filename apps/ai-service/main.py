@@ -21,11 +21,10 @@ import uuid
 import asyncio
 import httpx
 from pathlib import Path
+from typing import Annotated, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from pydantic import BaseModel
-from pydantic import ValidationError
-from typing import List, Optional
+from pydantic import BaseModel, JsonValue, StringConstraints, ValidationError
 
 from retrieval.schema import RBACContext
 from retrieval.service import hybrid_retrieve
@@ -109,6 +108,18 @@ class AskResponse(BaseModel):
     model: str
     has_answer: bool
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
+
+
+class SqlAskRequest(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    data_source_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class SqlAskResponse(BaseModel):
+    sql: str | None
+    rows: list[dict[str, JsonValue]]
+    row_count: int
+    summary: str
 
 
 async def report_progress(token: str, endpoint: str, **details):
@@ -301,6 +312,20 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
+
+@app.post('/sql/ask', response_model=SqlAskResponse)
+def ask_sql(
+    _request: SqlAskRequest,
+    _service_key: None = Depends(require_backend_service_key),
+) -> SqlAskResponse:
+    """Return a placeholder result for a question about a data source."""
+    return SqlAskResponse(
+        sql=None,
+        rows=[],
+        row_count=0,
+        summary='SQL question answering is not implemented yet.',
+    )
+
 
 @app.post('/ask', response_model=AskResponse)
 async def ask(req: AskRequest, _service_key: None = Depends(require_backend_service_key)):
