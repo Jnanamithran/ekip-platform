@@ -595,6 +595,7 @@ async def ingest(
                 'filename': ingest_result.filename,
                 'chunk_count': len(chunks),
                 'status': 'Indexed',
+                'warning': ingest_result.warning,
             }
     except HTTPException:
         raise

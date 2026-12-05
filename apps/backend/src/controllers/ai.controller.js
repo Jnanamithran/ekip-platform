@@ -268,6 +268,19 @@ async function getAskProgress(req, res) {
 
 // --- Ingest a document ---
 
+function documentFailureStage(err) {
+  if (err.code === 'ECONNABORTED') return 'Processing timed out';
+  const detail = err.response?.data?.detail;
+  if (
+    err.config?.url === `${AI_SERVICE_URL}/ingest`
+    && err.response?.status === 422
+    && typeof detail === 'string'
+  ) {
+    return detail;
+  }
+  return 'Processing failed';
+}
+
 // Shared by normal uploads and Google Drive imports.
 // Returns { status, body } so each caller decides how to reply.
 async function ingestDocument({
@@ -346,7 +359,7 @@ async function ingestDocument({
       where: { id: documentId },
       data: {
         status: resp.data.status || 'Indexed',
-        stage: 'Complete',
+        stage: resp.data.warning || 'Complete',
         progress: 100,
         chunk_count: resp.data.chunk_count || 0,
       },
@@ -368,7 +381,7 @@ async function ingestDocument({
           where: { id: documentId },
           data: {
             status: err.code === 'ECONNABORTED' ? 'Timed out' : 'Failed',
-            stage: err.code === 'ECONNABORTED' ? 'Processing timed out' : 'Processing failed',
+            stage: documentFailureStage(err),
           },
         });
       } catch (updateError) {
@@ -648,7 +661,7 @@ async function reindexDocument(req, res) {
         where: { id },
         data: {
           status: response.data.status || 'Indexed',
-          stage: 'Complete',
+          stage: response.data.warning || 'Complete',
           progress: 100,
           chunk_count: response.data.chunk_count || 0,
         },
@@ -660,7 +673,7 @@ async function reindexDocument(req, res) {
         where: { id },
         data: {
           status: err.code === 'ECONNABORTED' ? 'Timed out' : 'Failed',
-          stage: err.code === 'ECONNABORTED' ? 'Processing timed out' : 'Processing failed',
+          stage: documentFailureStage(err),
         },
       });
       if (err.response && err.config?.url === `${AI_SERVICE_URL}/ingest`) {
