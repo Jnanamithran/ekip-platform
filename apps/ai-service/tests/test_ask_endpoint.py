@@ -69,23 +69,28 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
     monkeypatch.setattr(main, 'has_visual_docs', lambda rbac_dict: False)
     monkeypatch.setattr(main, 'hybrid_retrieve', lambda query, rbac, top_k: ['candidate'])
     monkeypatch.setattr(main, 'rerank', lambda query, chunks, top_n: ['selected'])
-    monkeypatch.setattr(main, 'generate_answer', lambda query, chunks: 'draft')
     monkeypatch.setattr(
         main,
-        'extract_citations',
-        lambda result, query: SimpleNamespace(
-            answer='Use the approved process.',
-            citations=[
+        'generate_answer',
+        lambda query, chunks: SimpleNamespace(
+            answer='Use the approved process [SOURCE 2].',
+            context_chunks=[
+                SimpleNamespace(
+                    chunk_id='chunk-intro',
+                    document_id='doc-1',
+                    filename='guide.pdf',
+                    page_num=1,
+                    text='Introduction.',
+                ),
                 SimpleNamespace(
                     chunk_id='chunk-1',
                     document_id='doc-1',
                     filename='guide.pdf',
-                    page_num=2,
-                    chunk_text='Follow the approved process.',
-                )
+                    page_num=5,
+                    text='Follow the approved process.',
+                ),
             ],
             model='test-model',
-            has_answer=True,
         ),
     )
 
@@ -111,7 +116,8 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
         'id': 'chunk-1',
         'document_id': 'doc-1',
         'filename': 'guide.pdf',
-        'page': 2,
+        'page': 5,
+        'source_num': 2,
         'excerpt': 'Follow the approved process.',
         'type': 'text',
     }]
@@ -196,9 +202,72 @@ def test_ask_uses_visual_answer_status_independently_of_citations(
         'document_id': 'doc-1',
         'filename': 'revenue.pdf',
         'page': 1,
+        'source_num': None,
         'excerpt': 'July revenue was the highest.',
         'type': 'visual',
     }] if expected_has_answer and has_citation else [])
+
+
+@pytest.mark.parametrize(
+    ('text_count', 'visual_count', 'winner'),
+    [(2, 1, 'text'), (1, 2, 'visual'), (1, 1, 'text')],
+)
+def test_hybrid_ask_returns_only_the_selected_answers_citations(
+    monkeypatch, text_count, visual_count, winner,
+):
+    service_key = 'test-service-key-12345678901234567890'
+    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
+    monkeypatch.setattr(main, 'has_visual_docs', lambda rbac_dict: True)
+
+    results = {
+        pipeline: {
+            'answer': f'Answer from {pipeline}',
+            'sources': [
+                {
+                    'id': f'{pipeline}-{page}',
+                    'document_id': 'doc-1',
+                    'filename': 'revenue.pdf',
+                    'page': page,
+                    'source_num': page + 2 if pipeline == 'text' else None,
+                    'excerpt': f'{pipeline} evidence on page {page}',
+                    'type': pipeline,
+                }
+                for page in range(1, count + 1)
+            ],
+            'model': f'{pipeline}-model',
+            'has_answer': True,
+            'pipeline': pipeline,
+        }
+        for pipeline, count in [('text', text_count), ('visual', visual_count)]
+    }
+
+    async def fake_text_pipeline(*args):
+        return results['text']
+
+    async def fake_visual_pipeline(*args):
+        return results['visual']
+
+    monkeypatch.setattr(main, 'run_text_pipeline', fake_text_pipeline)
+    monkeypatch.setattr(main, 'run_visual_pipeline', fake_visual_pipeline)
+
+    response = TestClient(main.app).post(
+        '/ask',
+        json={
+            'query': 'Which month had the maximum revenue?',
+            'rbac': {
+                'org_id': 'org-1',
+                'workspace_id': 'workspace-1',
+                'department_id': 'department-1',
+                'role_id': 'role-admin',
+            },
+            'token': 'test-token',
+            'request_id': 'test-hybrid-answer-citations',
+        },
+        headers={'x-ekip-service-key': service_key},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {**results[winner], 'pipeline': 'hybrid'}
 
 
 def test_visual_timeout_does_not_return_a_no_evidence_answer(monkeypatch):
@@ -252,6 +321,7 @@ def test_text_answer_is_returned_when_visual_pipeline_fails(monkeypatch):
                 'document_id': 'doc-1',
                 'filename': 'revenue.pdf',
                 'page': 1,
+                'source_num': 2,
                 'excerpt': 'July revenue was the highest.',
                 'type': 'text',
             }],

@@ -109,6 +109,7 @@ async function ask(req, res) {
       document_id: s.document_id,
       filename: s.filename,
       page: s.page,
+      source_num: s.source_num ?? null,
       excerpt: s.excerpt,
       type: s.type || 'text',
     }));

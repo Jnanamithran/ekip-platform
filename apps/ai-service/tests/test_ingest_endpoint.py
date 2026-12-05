@@ -1,48 +1,99 @@
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import pymupdf
+import pytest
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 import main
+from chunking import chunk_document
+from embeddings import service as embeddings_service
+from embeddings.rbac_schema import RBACMetadata
+from ingestion import ingest_document
 
 
-def test_ingest_reads_uploaded_pdf_bytes(monkeypatch):
+def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
+    workbook = Workbook()
+    inventory = workbook.active
+    inventory.title = "Current Inventory"
+    inventory.append(["Item"])
+    inventory.append([" ".join(["widget"] * 250)])
+    archive = workbook.create_sheet("Archive")
+    archive.append(["Item"])
+    archive.append(["Gadget"])
+    path = tmp_path / "inventory.xlsx"
+    workbook.save(path)
+    workbook.close()
+
+    client = Mock()
+    monkeypatch.setattr(embeddings_service, "ensure_collection", lambda: None)
+    monkeypatch.setattr(embeddings_service, "get_client", lambda: client)
+    monkeypatch.setattr(embeddings_service, "embed_texts", lambda texts: [[1.0] for _ in texts])
+    rbac = RBACMetadata(
+        org_id="org-1",
+        workspace_id="workspace-1",
+        department_id="department-1",
+        allowed_role_ids=["role-admin"],
+        uploaded_by="user-1",
+    )
+
+    result = ingest_document(str(path), path.name)
+    chunks = chunk_document(result, "xlsx-doc")
+    assert embeddings_service.embed_and_upsert(chunks, rbac) == 3
+
+    client.upsert.assert_called_once()
+    points = client.upsert.call_args.kwargs["points"]
+    assert [(point.payload["sheet_name"], point.payload["page_num"]) for point in points] == [
+        ("Current Inventory", 2),
+        ("Current Inventory", 2),
+        ("Archive", 2),
+    ]
+
+
+def test_ingest_keeps_text_pdf_with_logo_and_figure_text_only(monkeypatch):
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', 'test-service-key-12345678901234567890')
-    expected_bytes = b'%PDF-1.7 test document'
+    report_text = 'This report contains searchable text alongside a logo and a figure.'
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((72, 100), report_text)
+        logo = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 20))
+        logo.clear_with(64)
+        page.insert_image(pymupdf.Rect(20, 20, 60, 40), pixmap=logo)
+        figure = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 100))
+        figure.clear_with(192)
+        page.insert_image(pymupdf.Rect(72, 150, 272, 250), pixmap=figure)
+        expected_bytes = pdf.tobytes()
+
     parsed = {}
     reported_stages = []
+    ingest_document = main.ingest_document
 
-    def fake_ingest_document(file_path, filename):
+    def record_ingest_document(file_path, filename):
         with open(file_path, 'rb') as uploaded_file:
             parsed['bytes'] = uploaded_file.read()
         parsed['filename'] = filename
-        from ingestion.schema import FileType
+        return ingest_document(file_path, filename)
 
-        return SimpleNamespace(
-            filename=filename,
-            file_type=FileType.PDF,
-            pages=[SimpleNamespace(page_num=1)],
-            is_scanned_or_empty=False,
-        )
+    def unexpected_visual_client(**kwargs):
+        pytest.fail('A text PDF with a logo and a figure should skip visual ingestion')
 
     async def fake_report_progress(token, endpoint, **details):
         reported_stages.append(details)
 
     def fake_embed_and_upsert(chunks, metadata, progress_callback=None):
+        assert [chunk.text for chunk in chunks] == [report_text]
         if progress_callback:
             progress_callback('Writing chunks to the searchable index')
         return len(chunks)
 
-    monkeypatch.setattr(main, 'ingest_document', fake_ingest_document)
+    monkeypatch.setattr(main, 'ingest_document', record_ingest_document)
+    monkeypatch.setattr(main.httpx, 'AsyncClient', unexpected_visual_client)
     monkeypatch.setattr(main, 'report_progress', fake_report_progress)
     monkeypatch.setattr(
         main,
         'report_progress_sync',
         lambda token, endpoint, **details: reported_stages.append(details),
-    )
-    monkeypatch.setattr(
-        main,
-        'chunk_document',
-        lambda result, document_id: [SimpleNamespace(document_id=document_id)],
     )
     monkeypatch.setattr(
         'embeddings.service.embed_and_upsert',

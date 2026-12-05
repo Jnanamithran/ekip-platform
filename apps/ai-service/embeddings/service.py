@@ -51,6 +51,8 @@ def embed_and_upsert(
             # RBAC fields (Step 5 filters on these BEFORE any search runs)
             **rbac.as_payload(),
         }
+        if chunk.sheet_name is not None:
+            payload["sheet_name"] = chunk.sheet_name
         points.append(
             PointStruct(id=chunk.chunk_id, vector=vector, payload=payload)
         )
