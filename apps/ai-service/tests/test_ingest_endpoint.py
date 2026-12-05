@@ -1,5 +1,7 @@
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import Mock
+from zipfile import ZipFile
 
 import httpx
 import pymupdf
@@ -70,6 +72,7 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
     )
 
     result = ingest_document(str(path), path.name)
+    assert result.warning is None
     chunks = chunk_document(result, "xlsx-doc")
     assert embeddings_service.embed_and_upsert(chunks, rbac) == 3
 
@@ -106,6 +109,73 @@ def test_ingest_xlsx_names_cells_beyond_header_width(tmp_path):
         (4, "Sheet: Inventory | Item: Gadget | Status: Active | Column 8: False"),
         (5, "Sheet: Inventory | Item: Cable | Price: 5"),
     ]
+
+
+@pytest.mark.parametrize("searchable_data", [True, False])
+def test_ingest_xlsx_reports_uncached_formulas(monkeypatch, caplog, searchable_data):
+    workbook = Workbook()
+    workbook.active.append(["Item", "Count", "Available", "Notes", "=1+1"])
+    if searchable_data:
+        workbook.active.append(["Widget", "=1-1", "=1=0", '=""', None])
+    workbook.create_sheet("Other").append(["Total"])
+    workbook["Other"].append(["=2+2"])
+    original = BytesIO()
+    workbook.save(original)
+    workbook.close()
+
+    # openpyxl writes formulas without caches. Supply results for three cells.
+    upload = BytesIO()
+    with ZipFile(original) as source, ZipFile(upload, "w") as target:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "xl/worksheets/sheet1.xml":
+                content = content.replace(
+                    b'<c r="B2"><f>1-1</f><v></v></c>',
+                    b'<c r="B2"><f>1-1</f><v>0</v></c>',
+                ).replace(
+                    b'<c r="C2"><f>1=0</f><v></v></c>',
+                    b'<c r="C2" t="b"><f>1=0</f><v>0</v></c>',
+                ).replace(b'<c r="D2">', b'<c r="D2" t="str">')
+            target.writestr(name, content)
+
+    async def fake_report_progress(*args, **kwargs):
+        return None
+
+    embed = Mock(return_value=1)
+    service_key = "test-service-key-12345678901234567890"
+    monkeypatch.setattr(main, "AI_SERVICE_API_KEY", service_key)
+    monkeypatch.setattr(main, "report_progress", fake_report_progress)
+    monkeypatch.setattr(embeddings_service, "embed_and_upsert", embed)
+    response = TestClient(main.app).post(
+        "/ingest",
+        data={
+            "rbac": (
+                '{"org_id":"org-1","workspace_id":"workspace-1",'
+                '"department_id":"department-1","role_id":"role-admin"}'
+            ),
+            "document_id": "8c91ea18-102d-4d4a-ad80-f2c71af8d84c",
+            "token": "test-token",
+        },
+        files={"file": ("inventory.xlsx", upload.getvalue())},
+        headers={"x-ekip-service-key": service_key},
+    )
+
+    warning = (
+        "Cached results are missing for 2 XLSX formula cells. "
+        "Recalculate and save the workbook, then upload it again."
+    )
+    assert warning in caplog.text
+    if searchable_data:
+        assert response.status_code == 200
+        assert response.json()["warning"] == warning
+        assert response.json()["status"] == "Indexed"
+        assert [chunk.text for chunk in embed.call_args.args[0]] == [
+            "Sheet: Sheet | Item: Widget | Count: 0 | Available: False",
+        ]
+    else:
+        assert response.status_code == 422
+        assert response.json()["detail"] == warning
+        embed.assert_not_called()
 
 
 def test_ingest_keeps_text_pdf_with_logo_and_figure_text_only(monkeypatch):

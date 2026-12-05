@@ -73,6 +73,7 @@ export default function Upload() {
               : doc.status === "Indexed"
               ? `Indexed (${doc.chunk_count} chunks)`
               : doc.status,
+          warning: doc.status === "Indexed" && doc.stage !== "Complete" ? doc.stage : null,
           progress: doc.progress,
         }))
       );
@@ -599,7 +600,12 @@ export default function Upload() {
                 </div>
 
                 <div className="flex items-center gap-4">
-                  <span className="text-xs text-slate">{upload.status}</span>
+                  <div className="text-xs text-slate">
+                    <span>{upload.status}</span>
+                    {upload.warning && (
+                      <p className="mt-1 font-medium text-ink-soft">Warning — {upload.warning}</p>
+                    )}
+                  </div>
                   {upload.previewAvailable && (
                     <button
                       type="button"
