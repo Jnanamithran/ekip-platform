@@ -478,7 +478,6 @@ async def ingest(
                 ingest_result.file_type == FileType.PDF
                 and (
                     getattr(ingest_result, 'has_scanned_pages', False)
-                    or ingest_result.is_scanned_or_empty
                     or getattr(ingest_result, 'has_image_content', False)
                 )
             )

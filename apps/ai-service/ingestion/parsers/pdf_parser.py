@@ -4,12 +4,13 @@ Extracts text per page and flags documents that are likely scanned
 (image-only, no real text layer) so they don't silently produce empty chunks.
 """
 
+import os
+
 import pymupdf  # PyMuPDF
 import numpy as np
 from ..schema import IngestResult, PageContent, FileType
 
-# If average extracted chars/page falls below this, we assume it's a scan.
-# Real text-based PDFs almost always exceed this by a wide margin.
+# A page with fewer native text characters may be a scan.
 SCANNED_DOC_CHAR_THRESHOLD = 20
 
 # Minimum number of images on a page to consider it image-rich.
@@ -100,15 +101,20 @@ def _count_images_on_page(doc, page_num: int) -> int:
 
 
 def parse_pdf(file_path: str, filename: str) -> IngestResult:
+    scan_ratio_threshold = float(os.getenv("PDF_SCANNED_PAGE_RATIO_THRESHOLD", "0.30"))
+    if not 0 <= scan_ratio_threshold <= 1:
+        raise ValueError("PDF_SCANNED_PAGE_RATIO_THRESHOLD must be between 0 and 1")
+
     doc = pymupdf.open(file_path)
     pages = []
-    has_scanned_pages = False
+    scanned_page_count = 0
     has_image_content = False
 
     for page_num, page in enumerate(doc, start=1):
         text = page.get_text("text").strip()
-        if len(text) < SCANNED_DOC_CHAR_THRESHOLD:
-            has_scanned_pages = True
+        # Blank pages have no drawing operations and do not count as scans.
+        if len(text) < SCANNED_DOC_CHAR_THRESHOLD and page.get_bboxlog():
+            scanned_page_count += 1
             # Try OCR before giving up on this page. OCR must never break
             # ingestion, so any failure falls back to the original (empty) text.
             try:
@@ -126,22 +132,22 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
 
     doc.close()
 
-    total_chars = sum(p.char_count for p in pages)
-    avg_chars_per_page = total_chars / len(pages) if pages else 0
-    is_scanned = avg_chars_per_page < SCANNED_DOC_CHAR_THRESHOLD
-
+    scanned_page_ratio = scanned_page_count / len(pages) if pages else 0
+    has_scanned_pages = scanned_page_ratio > scan_ratio_threshold
+    has_usable_text = any(page.char_count >= SCANNED_DOC_CHAR_THRESHOLD for page in pages)
     warning = None
-    if is_scanned:
+    if not has_usable_text:
         warning = (
-            f"Low text yield after OCR attempt ({avg_chars_per_page:.1f} chars/page avg). "
-            "Likely a scanned or image-only PDF — routing to ColPali visual pipeline."
+            "No usable text was extracted from this PDF after OCR."
+            if scanned_page_count
+            else "No searchable content was extracted from this PDF."
         )
 
     return IngestResult(
         filename=filename,
         file_type=FileType.PDF,
         pages=pages,
-        is_scanned_or_empty=is_scanned,
+        is_scanned_or_empty=not has_usable_text,
         has_scanned_pages=has_scanned_pages,
         has_image_content=has_image_content,
         warning=warning,
