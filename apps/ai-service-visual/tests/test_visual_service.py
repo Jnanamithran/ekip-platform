@@ -171,6 +171,18 @@ def test_ask_returns_empty_answer_when_no_accessible_pages_exist(
             [{"filename": "report.pdf", "page": 3}],
         ),
         (
+            '{"answer":"Revenue grew.","pages_used":['
+            '{"filename":"report.pdf","page":3},{"filename":"report.pdf","page":3},'
+            '{"filename":"report.pdf","page":4},{"filename":"report.pdf","page":90}]}',
+            "Revenue grew.",
+            [
+                {"filename": "report.pdf", "page": 3},
+                {"filename": "report.pdf", "page": 3},
+                {"filename": "report.pdf", "page": 4},
+                {"filename": "report.pdf", "page": 90},
+            ],
+        ),
+        (
             '{"answer":"Revenue grew.","pages_used":[',
             '{"answer":"Revenue grew.","pages_used":[',
             [],
@@ -183,7 +195,15 @@ def test_ask_returns_empty_answer_when_no_accessible_pages_exist(
         ("Revenue grew.", "Revenue grew.", []),
         ("  ", qwen_generator.NO_VISUAL_ANSWER, []),
     ],
-    ids=["json", "fenced-json", "malformed-json", "invalid-page", "plain-text", "blank"],
+    ids=[
+        "json",
+        "fenced-json",
+        "duplicate-and-unmatched-pages",
+        "malformed-json",
+        "invalid-page",
+        "plain-text",
+        "blank",
+    ],
 )
 def test_ask_parses_qwen_response_and_returns_citations(
     client, monkeypatch, tmp_path, reply, expected_answer, expected_pages
@@ -197,12 +217,18 @@ def test_ask_parses_qwen_response_and_returns_citations(
         "search_visual",
         lambda **kwargs: [
             {
-                "document_id": "doc-1",
-                "filename": "report.pdf",
-                "page_num": 3,
+                "document_id": doc_id,
+                "filename": filename,
+                "page_num": page,
                 "image_path": str(image_path),
                 "score": 0.9,
             }
+            for doc_id, filename, page in (
+                ("doc-2", "appendix.pdf", 3),
+                ("doc-1", "report.pdf", 3),
+                ("doc-1", "report.pdf", 4),
+                ("doc-3", "report.pdf", 4),
+            )
         ],
     )
     processor = Mock(return_value={"input_ids": torch.tensor([[1]])})
@@ -221,16 +247,21 @@ def test_ask_parses_qwen_response_and_returns_citations(
     payload = response.json()
     assert payload["answer"] == expected_answer
     assert payload["pages_used"] == expected_pages
-    # Citations come only from pages_used: one citation per used page.
-    assert len(payload["citations"]) == len(expected_pages)
-    if expected_pages:
-        assert payload["citations"][0]["document_id"] == "doc-1"
+    assert [
+        (citation["filename"], citation["page_num"], citation["document_id"])
+        for citation in payload["citations"]
+    ] == ([("report.pdf", 3, "doc-1")] if expected_pages else [])
     assert payload["pipeline"] == "visual"
     messages = processor.apply_chat_template.call_args.args[0]
     assert '"answer" and "pages_used"' in messages[0]["content"]
     assert '"filename" (a string) and "page" (an integer)' in messages[0]["content"]
-    assert messages[1]["content"][0]["text"] == "\nPage 3 of report.pdf\n"
-    assert messages[1]["content"][-1]["text"] == "\nQuestion: What happened to revenue?"
+    assert [entry["text"] for entry in messages[1]["content"][0:-1:2]] == [
+        "\nPage 3 of appendix.pdf\n",
+        "\nPage 3 of report.pdf\n",
+        "\nPage 4 of report.pdf\n",
+        "\nPage 4 of report.pdf\n",
+    ]
+    assert messages[1]["content"][-1]["text"].startswith("\nQuestion: What happened to revenue?\n")
 
 
 def test_ask_releases_colpali_before_qwen_and_unloads_qwen_afterward(

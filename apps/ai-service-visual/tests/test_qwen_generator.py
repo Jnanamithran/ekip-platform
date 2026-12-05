@@ -32,7 +32,14 @@ def test_qwen_prompt_labels_each_image_with_its_filename_and_page(monkeypatch):
             {"type": "image", "image": images[1]},
             {"type": "text", "text": "\nPage 8 of report.pdf\n"},
             {"type": "image", "image": images[2]},
-            {"type": "text", "text": "\nQuestion: What happened to revenue?"},
+            {
+                "type": "text",
+                "text": (
+                    "\nQuestion: What happened to revenue?\n"
+                    'Respond with JSON containing "answer" and "pages_used". '
+                    'For a supported answer, include the filename and page number in "pages_used".'
+                ),
+            },
         ],
     }
     processor.assert_called_once_with(
