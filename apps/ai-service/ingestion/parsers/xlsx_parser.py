@@ -18,17 +18,24 @@ def parse_xlsx(file_path: str, filename: str) -> IngestResult:
         if not rows:
             continue
 
-        header = [str(c) if c is not None else "" for c in rows[0]]
+        headers = {
+            column: str(cell)
+            for column, cell in enumerate(rows[0], start=1)
+            if cell is not None and str(cell).strip()
+        }
 
         for row_num, row in enumerate(rows[1:], start=2):
             values = [str(c) if c is not None else "" for c in row]
 
-            # Skip fully empty rows
-            if not any(v.strip() for v in values):
+            # e.g. "Sheet: Inventory | Name: Widget A | Price: 250 | Stock: 12"
+            paired = [
+                f"{headers.get(column, f'Column {column}')}: {value}"
+                for column, value in enumerate(values, start=1)
+                if value.strip()
+            ]
+            if not paired:
                 continue
 
-            # e.g. "Sheet: Inventory | Name: Widget A | Price: 250 | Stock: 12"
-            paired = [f"{h}: {v}" for h, v in zip(header, values) if v.strip()]
             row_text = f"Sheet: {sheet.title} | " + " | ".join(paired)
 
             pages.append(PageContent(page_num=row_num, text=row_text, sheet_name=sheet.title))
