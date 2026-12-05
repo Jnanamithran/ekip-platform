@@ -77,14 +77,21 @@ the caller's identity from its verified authentication token.
 
 ## Qdrant collections
 
-| Collection | Content | Vector size |
-| --- | --- | ---: |
-| `ekip_documents` | Text chunks | 384 |
-| `ekip_visual_documents` | Rendered PDF pages | 128 |
+| Collection | Content | Vectors per point |
+| --- | --- | --- |
+| `ekip_documents` | Text chunks | One 384-dimensional vector |
+| `ekip_visual_documents_maxsim` | Rendered PDF pages | A 128-dimensional vector per ColPali token |
+| `ekip_visual_documents` | Visual pages indexed before MaxSim | One 128-dimensional vector |
 
 Collections are created by their respective embedding services as needed.
 Payload indexes support access filters and document operations. Qdrant data is
 persisted by the Compose volume in the Docker setup.
+
+Visual search ranks new pages by Qdrant MaxSim. It divides the sum of the
+best per-query-token cosine matches by the query token count for reporting.
+Older pages can fill remaining result slots using their original cosine
+ranking. Use the document's **Re-index** action to rebuild its visual
+embeddings for MaxSim from the original PDF.
 
 ## HTTP APIs
 

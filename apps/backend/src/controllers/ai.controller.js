@@ -422,6 +422,12 @@ async function ingest(req, res) {
   res.status(status).json(body);
 }
 
+const VISUAL_VECTOR_COLLECTIONS = [
+  'ekip_visual_documents',
+  'ekip_visual_documents_maxsim',
+];
+const DOCUMENT_VECTOR_COLLECTIONS = ['ekip_documents', ...VISUAL_VECTOR_COLLECTIONS];
+
 async function deleteDocumentVectors(collection, documentId, orgId) {
   try {
     await axios.get(`${QDRANT_URL}/collections/${collection}`);
@@ -505,7 +511,7 @@ async function updateDocumentAccess(req, res) {
     );
     if (access.error) return res.status(400).json({ error: access.error });
 
-    for (const collection of ['ekip_documents', 'ekip_visual_documents']) {
+    for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
       await setDocumentVectorAccess(collection, id, req.user.org_id, []);
     }
 
@@ -523,7 +529,7 @@ async function updateDocumentAccess(req, res) {
     }
     await prisma.$transaction(updates);
 
-    for (const collection of ['ekip_documents', 'ekip_visual_documents']) {
+    for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
       await setDocumentVectorAccess(
         collection,
         id,
@@ -612,8 +618,9 @@ async function reindexDocument(req, res) {
     }
 
     try {
-      await deleteDocumentVectors('ekip_documents', id, req.user.org_id);
-      await deleteDocumentVectors('ekip_visual_documents', id, req.user.org_id);
+      for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
+        await deleteDocumentVectors(collection, id, req.user.org_id);
+      }
 
       const form = new FORM_DATA();
       form.append('rbac', JSON.stringify({
@@ -935,6 +942,9 @@ async function deleteDocument(req, res) {
     }
 
     if (document) {
+      for (const collection of VISUAL_VECTOR_COLLECTIONS) {
+        await deleteDocumentVectors(collection, id, req.user.org_id);
+      }
       if (document.storage_key) {
         try {
           await fs.unlink(storedDocumentPath(document.storage_key));

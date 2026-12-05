@@ -337,14 +337,14 @@ Expected:
 
 ### Recreate collections (optional)
 
-Collections are recreated automatically on first document upload. To create them immediately:
+Collections are created automatically on first document upload. To create the text collection immediately:
 
 ```powershell
 curl.exe -X PUT http://localhost:6333/collections/ekip_documents -H "Content-Type: application/json" -d '{"vectors":{"size":384,"distance":"Cosine"}}'
-curl.exe -X PUT http://localhost:6333/collections/ekip_visual_documents -H "Content-Type: application/json" -d '{"vectors":{"size":128,"distance":"Cosine"}}'
 ```
 
-Adjust vector sizes to match your embedders.
+The visual service creates its MaxSim collection and access indexes at ingest.
+Use **Re-index** on previously indexed visual documents to move them to MaxSim.
 
 ---
 

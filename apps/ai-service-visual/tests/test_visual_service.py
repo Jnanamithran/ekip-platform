@@ -7,8 +7,9 @@ import pymupdf
 import pytest
 import torch
 from fastapi.testclient import TestClient
+from PIL import Image
 from qdrant_client import QdrantClient
-from qdrant_client.models import PointStruct
+from qdrant_client.models import Distance, PointStruct, VectorParams
 
 import main as visual_service
 from visual import colpali_embedder, qwen_generator
@@ -458,13 +459,17 @@ def test_qdrant_search_applies_rbac_filter_before_query(
     monkeypatch, is_owner, department_ids, expected_keys
 ):
     class FakeClient:
+        def collection_exists(self, collection_name):
+            return collection_name == colpali_embedder.VISUAL_COLLECTION
+
         def query_points(self, **kwargs):
             self.arguments = kwargs
             return type("QueryResponse", (), {"points": []})()
 
     fake_client = FakeClient()
     monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: fake_client)
-    monkeypatch.setattr(colpali_embedder, "embed_query", lambda query: [0.1] * 128)
+    query_tokens = torch.full((2, 128), 0.1)
+    monkeypatch.setattr(colpali_embedder, "embed_query", lambda query: query_tokens)
     rbac = {
         "org_id": "org-1",
         "workspace_id": "workspace-1",
@@ -478,7 +483,7 @@ def test_qdrant_search_applies_rbac_filter_before_query(
 
     arguments = fake_client.arguments
     assert arguments["limit"] == 3
-    assert arguments["query"] == [0.1] * 128
+    assert arguments["query"] == query_tokens.tolist()
     conditions = arguments["query_filter"].must
     assert {condition.key for condition in conditions} == expected_keys
     condition_map = {condition.key: condition for condition in conditions}
@@ -491,18 +496,22 @@ def test_qdrant_search_applies_rbac_filter_before_query(
 
 def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
     qdrant = QdrantClient(":memory:")
-    vector = [1.0] + [0.0] * 127
-    unrelated_vector = [0.0, 1.0] + [0.0] * 126
+    vector = torch.eye(128)[:2].tolist()
+    unrelated_vector = torch.eye(128)[2:3]
     monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: qdrant)
     monkeypatch.setattr(
         colpali_embedder,
         "embed_query",
-        lambda query: vector if query == SEARCH_REQUEST["query"] else unrelated_vector,
+        lambda query: torch.tensor(vector) if query == SEARCH_REQUEST["query"] else unrelated_vector,
     )
-    monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 1.0)
+    monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 0.5)
 
     try:
         colpali_embedder.ensure_visual_collection()
+        qdrant.create_collection(
+            colpali_embedder.LEGACY_VISUAL_COLLECTION,
+            vectors_config=VectorParams(size=128, distance=Distance.COSINE),
+        )
         qdrant.upsert(
             collection_name=colpali_embedder.VISUAL_COLLECTION,
             points=[
@@ -514,6 +523,20 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
                         "filename": "allowed.pdf",
                         "page_num": 1,
                         "image_path": "allowed.jpg",
+                        "org_id": "org-1",
+                        "workspace_id": "workspace-1",
+                        "department_id": "department-2",
+                        "allowed_role_ids": ["role-1"],
+                    },
+                ),
+                PointStruct(
+                    id=str(uuid4()),
+                    vector=[[0.5, 0.5] + [0.0] * 126],
+                    payload={
+                        "document_id": "partial-match",
+                        "filename": "partial.pdf",
+                        "page_num": 1,
+                        "image_path": "partial.jpg",
                         "org_id": "org-1",
                         "workspace_id": "workspace-1",
                         "department_id": "department-2",
@@ -550,6 +573,25 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
                 ),
             ],
         )
+        qdrant.upsert(
+            collection_name=colpali_embedder.LEGACY_VISUAL_COLLECTION,
+            points=[
+                PointStruct(
+                    id=str(uuid4()),
+                    vector=[0.5, 0.5] + [0.0] * 126,
+                    payload={
+                        "document_id": "legacy",
+                        "filename": "legacy.pdf",
+                        "page_num": 1,
+                        "image_path": "legacy.jpg",
+                        "org_id": "org-1",
+                        "workspace_id": "workspace-1",
+                        "department_id": "department-2",
+                        "allowed_role_ids": ["role-1"],
+                    },
+                ),
+            ],
+        )
 
         results = colpali_embedder.search_visual(
             "annual revenue",
@@ -563,13 +605,18 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
             },
         )
 
-        assert [result["document_id"] for result in results] == ["authorized"]
+        assert [result["document_id"] for result in results] == [
+            "authorized", "partial-match", "legacy",
+        ]
+        assert [result["score"] for result in results] == pytest.approx([1.0, 2**-0.5, 1.0])
+
+        request_data = {**SEARCH_REQUEST, "department_ids": ["department-1", "department-2"]}
+        monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 0.9)
+        response = client.post("/visual/search", json=request_data, headers=AUTH_HEADERS)
+        assert response.status_code == 200
+        assert [result["document_id"] for result in response.json()["results"]] == ["authorized", "legacy"]
 
         unrelated_question = "How many moons orbit Jupiter?"
-        request_data = {
-            **SEARCH_REQUEST,
-            "department_ids": ["department-1", "department-2"],
-        }
         search_data = {**request_data, "query": unrelated_question}
         search_response = client.post("/visual/search", json=search_data, headers=AUTH_HEADERS)
         assert search_response.status_code == 200
@@ -589,8 +636,28 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
         monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 0.0)
         search_response = client.post("/visual/search", json=search_data, headers=AUTH_HEADERS)
         assert search_response.status_code == 200
-        assert [result["document_id"] for result in search_response.json()["results"]] == [
-            "authorized"
-        ]
+        assert {result["document_id"] for result in search_response.json()["results"]} == {
+            "authorized", "partial-match", "legacy",
+        }
+        assert colpali_embedder.delete_visual_document("legacy") == 1
+        assert colpali_embedder.delete_visual_document("authorized") == 1
     finally:
         qdrant.close()
+
+
+def test_failed_multivector_ingest_removes_written_batches(monkeypatch, tmp_path):
+    client = QdrantClient(":memory:")
+    tokens = torch.eye(128)[:2]
+    embedding = Mock(side_effect=[tokens, RuntimeError("model failed")])
+    monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: client)
+    monkeypatch.setattr(colpali_embedder, "VISUAL_STORAGE", tmp_path)
+    monkeypatch.setattr(colpali_embedder, "UPSERT_BATCH_SIZE", 1)
+    monkeypatch.setattr(colpali_embedder, "render_page", lambda *_: Image.new("RGB", (1, 1)))
+    monkeypatch.setattr(colpali_embedder, "embed_image", embedding)
+
+    try:
+        with pytest.raises(RuntimeError, match="model failed"):
+            colpali_embedder.embed_and_upsert_visual("sample.pdf", "doc", "sample.pdf", RBAC_INFO, 2)
+        assert client.count(colpali_embedder.VISUAL_COLLECTION).count == 0
+    finally:
+        client.close()

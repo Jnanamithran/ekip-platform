@@ -52,7 +52,7 @@ def health():
 # Request / Response schemas
 # ---------------------------------------------------------------------------
 
-VISUAL_COLLECTION = "ekip_visual_documents"
+VISUAL_COLLECTIONS = ("ekip_visual_documents_maxsim", "ekip_visual_documents")
 VISUAL_SERVICE_URL = os.getenv("VISUAL_SERVICE_URL", "http://ai-service-visual:8001")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
 VISUAL_ASK_TIMEOUT = float(os.getenv("VISUAL_ASK_TIMEOUT", "1800"))
@@ -171,23 +171,24 @@ def has_visual_docs(rbac_dict: dict) -> bool:
             ),
         ])
     rbac_filter = Filter(must=conditions)
-    try:
-        result = client.scroll(
-            collection_name=VISUAL_COLLECTION,
-            scroll_filter=rbac_filter,
-            limit=1,
-            with_vectors=False,
-        )
-    except UnexpectedResponse as exc:
-        # The collection does not exist until the first scanned document has
-        # been ingested — treat that as "no visual documents yet".
-        if exc.status_code == 404:
-            return False
-        raise
-    except ValueError:
-        # Older qdrant-client versions raise ValueError for a missing collection.
-        return False
-    return len(result[0]) > 0
+    for collection in VISUAL_COLLECTIONS:
+        try:
+            points, _ = client.scroll(
+                collection_name=collection,
+                scroll_filter=rbac_filter,
+                limit=1,
+                with_vectors=False,
+            )
+        except UnexpectedResponse as exc:
+            if exc.status_code != 404:
+                raise
+            continue
+        except ValueError:
+            # Older qdrant-client versions raise ValueError for a missing collection.
+            continue
+        if points:
+            return True
+    return False
 
 
 async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_id: str) -> dict:
