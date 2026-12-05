@@ -49,7 +49,7 @@ jobs:
         # this list when they land (see test/ai-unit-coverage).
         run: |
           cd apps/ai-service
-          pytest tests/test_ask_endpoint.py tests/test_citation_extractor.py tests/test_ingest_endpoint.py tests/test_pdf_parser_ocr.py -v \
+          pytest tests/test_ask_endpoint.py tests/test_citation_extractor.py tests/test_ingest_endpoint.py tests/test_pdf_parser_ocr.py tests/test_retrieval.py -v \
             --tb=short
 
   backend-lint:
