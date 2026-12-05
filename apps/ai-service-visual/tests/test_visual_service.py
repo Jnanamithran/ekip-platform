@@ -224,7 +224,8 @@ def test_ask_parses_qwen_response_and_returns_citations(
     assert payload["citations"][0]["document_id"] == "doc-1"
     assert payload["pipeline"] == "visual"
     messages = processor.apply_chat_template.call_args.args[0]
-    assert '{"filename": "X.pdf", "page": 3}' in messages[0]["content"]
+    assert '"answer" and "pages_used"' in messages[0]["content"]
+    assert '"filename" (a string) and "page" (an integer)' in messages[0]["content"]
     assert messages[1]["content"][0]["text"] == "\nPage 3 of report.pdf\n"
     assert messages[1]["content"][-1]["text"] == "\nQuestion: What happened to revenue?"
 
