@@ -9,6 +9,50 @@ from fastapi.testclient import TestClient
 import main
 
 
+@pytest.fixture
+def sql_ask_client(monkeypatch):
+    service_key = 'test-service-key-12345678901234567890'
+    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
+    with TestClient(main.app, headers={'x-ekip-service-key': service_key}) as client:
+        yield client
+
+
+def test_sql_ask_returns_stub(sql_ask_client):
+    response = sql_ask_client.post(
+        '/sql/ask', json={'question': 'How many orders are open?', 'data_source_id': 'orders'}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        'sql': None,
+        'rows': [],
+        'row_count': 0,
+        'summary': 'SQL question answering is not implemented yet.',
+    }
+
+
+@pytest.mark.parametrize('field', ['question', 'data_source_id'])
+@pytest.mark.parametrize('value', ['', '   ', None])
+def test_sql_ask_rejects_invalid_request(sql_ask_client, field, value):
+    request = {'question': 'How many orders are open?', 'data_source_id': 'orders'}
+    request[field] = value
+
+    response = sql_ask_client.post('/sql/ask', json=request)
+
+    assert response.status_code == 422
+    assert response.json()['detail'][0]['loc'] == ['body', field]
+
+
+def test_sql_ask_requires_service_key(sql_ask_client):
+    response = sql_ask_client.post(
+        '/sql/ask',
+        json={'question': 'How many orders are open?', 'data_source_id': 'orders'},
+        headers={'x-ekip-service-key': 'invalid'},
+    )
+
+    assert response.status_code == 401
+
+
 def test_missing_visual_collection_uses_text_pipeline(monkeypatch):
     def missing_visual_collection(**kwargs):
         raise UnexpectedResponse(
