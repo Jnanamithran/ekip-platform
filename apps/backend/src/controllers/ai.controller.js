@@ -14,6 +14,8 @@ const {
 
 // AI service base URL (set via env in Docker; default to localhost for dev)
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+// Allow time for OCR and text indexing on top of the default 10-minute visual cap.
+const AI_INGEST_TIMEOUT_MS = 15 * 60 * 1000;
 const AI_SERVICE_HEADERS = process.env.AI_SERVICE_API_KEY
   ? { 'x-ekip-service-key': process.env.AI_SERVICE_API_KEY }
   : {};
@@ -339,7 +341,7 @@ async function ingestDocument({
 
     const resp = await axios.post(`${AI_SERVICE_URL}/ingest`, form, {
       headers: { ...form.getHeaders(), ...AI_SERVICE_HEADERS },
-      timeout: 10 * 60 * 1000,
+      timeout: AI_INGEST_TIMEOUT_MS,
     });
 
     const document = await prisma.document.update({
@@ -641,7 +643,7 @@ async function reindexDocument(req, res) {
 
       const response = await axios.post(`${AI_SERVICE_URL}/ingest`, form, {
         headers: { ...form.getHeaders(), ...AI_SERVICE_HEADERS },
-        timeout: 10 * 60 * 1000,
+        timeout: AI_INGEST_TIMEOUT_MS,
       });
 
       await prisma.document.update({

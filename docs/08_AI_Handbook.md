@@ -130,7 +130,8 @@ page-image previews.
 | `BACKEND_URL` | `http://localhost:5000` | Progress callback target |
 | `VISUAL_SERVICE_URL` | `http://localhost:8001` | Optional visual-service URL |
 | `AI_SERVICE_API_KEY` | private shared value | Authenticates backend-to-AI and text-to-visual requests |
-| `VISUAL_INGEST_TIMEOUT` | `120` | Visual-ingestion request timeout |
+| `VISUAL_INGEST_SECONDS_PER_PAGE` | `10` | Seconds budgeted per PDF page for visual indexing |
+| `VISUAL_INGEST_TIMEOUT` | `600` | Maximum visual-ingestion request timeout in seconds |
 | `VISUAL_ASK_TIMEOUT` | `1800` | Visual-answer timeout, including initial model load |
 | `COLPALI_MODEL` | `vidore/colpali-v1.2` | Visual embedding model |
 | `QWEN_MODEL` | `Qwen/Qwen2-VL-2B-Instruct` | Visual QA model |
@@ -181,7 +182,8 @@ service connection failure as a passing test.
 - Supported text upload formats are PDF, DOCX, XLSX, and TXT. PPTX and CSV are
   not supported.
 - OCR and visual indexing are resource-intensive and may not finish within the
-  default visual-ingest timeout on large scanned files.
+  timeout on large scanned files. The visual timeout scales with PDF page count
+  up to `VISUAL_INGEST_TIMEOUT`. The backend allows 15 minutes for the full ingest.
 - AI responses can be incomplete or incorrect. Citations should be checked
   against their source documents.
 - Retrieval and answer quality need a repeatable evaluation suite before

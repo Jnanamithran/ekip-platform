@@ -266,6 +266,70 @@ def test_ingest_routes_pdf_by_scanned_page_ratio(
         assert response.json()['chunk_count'] == 1
 
 
+@pytest.mark.parametrize(
+    ('page_count', 'seconds_per_page', 'cap', 'expected_timeout'),
+    [(1, None, None, 10), (50, None, None, 500), (75, None, None, 600), (5, '4.5', '20', 20)],
+)
+def test_ingest_scanned_pdf_scales_visual_timeout(
+    monkeypatch, page_count, seconds_per_page, cap, expected_timeout,
+):
+    service_key = 'test-service-key-12345678901234567890'
+    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
+    monkeypatch.delenv('PDF_SCANNED_PAGE_RATIO_THRESHOLD', raising=False)
+    if seconds_per_page is None:
+        monkeypatch.delenv('VISUAL_INGEST_SECONDS_PER_PAGE', raising=False)
+        monkeypatch.delenv('VISUAL_INGEST_TIMEOUT', raising=False)
+    else:
+        monkeypatch.setenv('VISUAL_INGEST_SECONDS_PER_PAGE', seconds_per_page)
+        monkeypatch.setenv('VISUAL_INGEST_TIMEOUT', cap)
+
+    with pymupdf.open() as pdf:
+        image = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 48, 48))
+        image.clear_with(80)
+        for _ in range(page_count):
+            page = pdf.new_page()
+            page.insert_image(pymupdf.Rect(72, 72, 120, 120), pixmap=image)
+        upload_bytes = pdf.tobytes()
+
+    async def skip_progress(*args, **kwargs):
+        pass
+
+    visual_timeouts = []
+
+    async def visual_ingest(request):
+        assert request.url.path == '/visual/ingest'
+        visual_timeouts.append(request.extensions['timeout']['read'])
+        return main.httpx.Response(200, json={'pages_upserted': page_count})
+
+    real_async_client = main.httpx.AsyncClient
+    monkeypatch.setattr(
+        main.httpx, 'AsyncClient',
+        lambda **kwargs: real_async_client(transport=main.httpx.MockTransport(visual_ingest), **kwargs),
+    )
+    monkeypatch.setattr(main, 'report_progress', skip_progress)
+    monkeypatch.setattr(pdf_parser, 'try_ocr_page', lambda *args, **kwargs: '')
+    monkeypatch.setattr('embeddings.service.embed_and_upsert', lambda *args, **kwargs: 0)
+
+    response = TestClient(main.app).post(
+        '/ingest',
+        data={
+            'rbac': (
+                '{"org_id":"org-1","workspace_id":"workspace-1",'
+                '"department_id":"department-1","role_id":"role-admin"}'
+            ),
+            'document_id': '8c91ea18-102d-4d4a-ad80-f2c71af8d84c',
+            'token': 'test-token',
+        },
+        files={'file': ('scan.pdf', upload_bytes, 'application/pdf')},
+        headers={'x-ekip-service-key': service_key},
+    )
+
+    assert response.status_code == 200
+    assert response.json()['status'] == 'Indexed'
+    assert response.json()['chunk_count'] == 0
+    assert visual_timeouts == [expected_timeout]
+
+
 def test_ingest_rejects_empty_content_when_visual_index_is_unavailable(monkeypatch):
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', 'test-service-key-12345678901234567890')
 
