@@ -98,6 +98,7 @@ class CitationOut(BaseModel):
     document_id: str
     filename: str
     page: int
+    source_num: int | None
     excerpt: str
     type: str = "text"  # "text" | "visual" — visual = ColPali + Qwen2-VL page
 
@@ -232,6 +233,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             'document_id': c.document_id,
             'filename': c.filename,
             'page': c.page_num,
+            'source_num': c.source_num,
             'excerpt': c.chunk_text,
             'type': 'text',
         }
@@ -279,6 +281,7 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
             'document_id': c.get('document_id', 'unknown'),
             'filename': c['filename'],
             'page': c['page_num'],
+            'source_num': None,
             'excerpt': c['text'],
             'type': c.get('type', 'visual'),
         }
@@ -476,10 +479,7 @@ async def ingest(
             ingest_result = ingest_document(str(file_path), filename=filename)
             needs_visual_index = (
                 ingest_result.file_type == FileType.PDF
-                and (
-                    getattr(ingest_result, 'has_scanned_pages', False)
-                    or getattr(ingest_result, 'has_image_content', False)
-                )
+                and getattr(ingest_result, 'has_scanned_pages', False)
             )
             print(
                 f'[ai-service] ingest detection: filename={filename!r} '

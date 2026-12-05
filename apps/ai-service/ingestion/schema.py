@@ -41,7 +41,6 @@ class IngestResult(BaseModel):
     total_pages: int = 0
     is_scanned_or_empty: bool = False   # flag for near-zero extractable text
     has_scanned_pages: bool = False     # PDF exceeds the scanned-page ratio threshold
-    has_image_content: bool = False
     warning: Optional[str] = None
 
     def model_post_init(self, __context) -> None:
