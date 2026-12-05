@@ -41,6 +41,12 @@ COLPALI_MODEL     = os.getenv("COLPALI_MODEL", "vidore/colpali-v1.2")
 VECTOR_SIZE       = 128   # ColPali late-interaction mean-pooled output dim
 QDRANT_URL        = os.getenv("QDRANT_URL", "http://localhost:6333")
 RENDER_DPI        = int(os.getenv("RENDER_DPI", "150"))
+try:
+    VISUAL_MIN_SCORE = float(os.getenv("VISUAL_MIN_SCORE", "0.5"))
+    if not -1 <= VISUAL_MIN_SCORE <= 1:
+        raise ValueError
+except ValueError as exc:
+    raise ValueError("VISUAL_MIN_SCORE must be a cosine score between -1 and 1") from exc
 
 # Image storage — saved to disk so the backend can stream previews
 VISUAL_STORAGE = Path(os.getenv("VISUAL_STORAGE", "uploads/visual"))
@@ -207,7 +213,7 @@ def search_visual(
     RBAC filter is applied BEFORE the vector search — same rule as the
     text pipeline: unauthorized pages never leave Qdrant.
 
-    Returns a list of payloads for the top_k most visually similar pages.
+    Returns up to top_k visually similar pages that meet VISUAL_MIN_SCORE.
     """
     client       = get_qdrant()
     query_vector = embed_query(query)
@@ -257,6 +263,7 @@ def search_visual(
             "score":       hit.score,
         }
         for hit in hits
+        if hit.score >= VISUAL_MIN_SCORE
     ]
 
 
