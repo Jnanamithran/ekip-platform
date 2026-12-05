@@ -645,19 +645,63 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
         qdrant.close()
 
 
-def test_failed_multivector_ingest_removes_written_batches(monkeypatch, tmp_path):
+def test_large_visual_ingest_opens_pdf_once_and_closes_it(monkeypatch, tmp_path):
+    pdf_path = tmp_path / "large.pdf"
+    page_count = 500
+    with pymupdf.open() as document:
+        for _ in range(page_count):
+            document.new_page(width=32, height=32)
+        document.save(pdf_path)
+
+    open_pdf = pymupdf.open
+    opened_documents = []
+
+    def track_open(path):
+        document = open_pdf(path)
+        opened_documents.append(document)
+        return document
+
+    monkeypatch.setattr(pymupdf, "open", track_open)
+    monkeypatch.setattr(colpali_embedder, "VISUAL_STORAGE", tmp_path)
+    tokens = torch.eye(128)[:2]
+    monkeypatch.setattr(colpali_embedder, "embed_image", lambda image: tokens)
+
+    client = QdrantClient(":memory:")
+    monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: client)
+    try:
+        assert colpali_embedder.embed_and_upsert_visual(
+            str(pdf_path), "doc", pdf_path.name, RBAC_INFO, page_count
+        ) == page_count
+        assert client.count(colpali_embedder.VISUAL_COLLECTION).count == page_count
+    finally:
+        client.close()
+
+    assert len(opened_documents) == 1
+    assert opened_documents[0].is_closed
+    pdf_path.unlink()
+
+
+def test_failed_multivector_ingest_closes_pdf_and_removes_written_batches(monkeypatch, tmp_path):
+    pdf_path = tmp_path / "sample.pdf"
+    with pymupdf.open() as document:
+        document.new_page(width=32, height=32)
+        document.new_page(width=32, height=32)
+        document.save(pdf_path)
+
+    opened_document = pymupdf.open(pdf_path)
     client = QdrantClient(":memory:")
     tokens = torch.eye(128)[:2]
     embedding = Mock(side_effect=[tokens, RuntimeError("model failed")])
     monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: client)
     monkeypatch.setattr(colpali_embedder, "VISUAL_STORAGE", tmp_path)
     monkeypatch.setattr(colpali_embedder, "UPSERT_BATCH_SIZE", 1)
-    monkeypatch.setattr(colpali_embedder, "render_page", lambda *_: Image.new("RGB", (1, 1)))
+    monkeypatch.setattr(pymupdf, "open", Mock(return_value=opened_document))
     monkeypatch.setattr(colpali_embedder, "embed_image", embedding)
 
     try:
         with pytest.raises(RuntimeError, match="model failed"):
-            colpali_embedder.embed_and_upsert_visual("sample.pdf", "doc", "sample.pdf", RBAC_INFO, 2)
+            colpali_embedder.embed_and_upsert_visual(str(pdf_path), "doc", pdf_path.name, RBAC_INFO, 2)
+        assert opened_document.is_closed
         assert client.count(colpali_embedder.VISUAL_COLLECTION).count == 0
     finally:
         client.close()
