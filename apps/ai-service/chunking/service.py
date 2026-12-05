@@ -44,6 +44,7 @@ def chunk_document(
                 page_num=page.page_num,
                 chunk_index=idx,
                 text=window_text,
+                sheet_name=page.sheet_name,
             )
             all_chunks.append(chunk)
 
