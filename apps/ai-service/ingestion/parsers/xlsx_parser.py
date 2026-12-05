@@ -12,7 +12,6 @@ from ..schema import IngestResult, PageContent, FileType
 def parse_xlsx(file_path: str, filename: str) -> IngestResult:
     wb = openpyxl.load_workbook(file_path, data_only=True)
     pages = []
-    row_counter = 0
 
     for sheet in wb.worksheets:
         rows = list(sheet.iter_rows(values_only=True))
@@ -21,8 +20,7 @@ def parse_xlsx(file_path: str, filename: str) -> IngestResult:
 
         header = [str(c) if c is not None else "" for c in rows[0]]
 
-        for row in rows[1:]:
-            row_counter += 1
+        for row_num, row in enumerate(rows[1:], start=2):
             values = [str(c) if c is not None else "" for c in row]
 
             # Skip fully empty rows
@@ -33,7 +31,7 @@ def parse_xlsx(file_path: str, filename: str) -> IngestResult:
             paired = [f"{h}: {v}" for h, v in zip(header, values) if v.strip()]
             row_text = f"Sheet: {sheet.title} | " + " | ".join(paired)
 
-            pages.append(PageContent(page_num=row_counter, text=row_text))
+            pages.append(PageContent(page_num=row_num, text=row_text, sheet_name=sheet.title))
 
     is_empty = len(pages) == 0
 

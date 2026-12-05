@@ -21,12 +21,14 @@ class PageContent(BaseModel):
     One 'unit' of extracted content.
     - PDF  -> one entry per page
     - DOCX -> one entry per N paragraphs (or whole doc, kept simple for now)
-    - XLSX -> one entry per row (row_num used instead of page_num)
+    - XLSX -> one entry per row, with the worksheet's Excel row number in page_num
+      and the worksheet title in sheet_name
     - TXT  -> single entry, page_num = 1
     """
     page_num: int
     text: str
     char_count: int = 0
+    sheet_name: Optional[str] = None
 
     def model_post_init(self, __context) -> None:
         self.char_count = len(self.text)
