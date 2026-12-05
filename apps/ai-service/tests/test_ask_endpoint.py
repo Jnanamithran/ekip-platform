@@ -1,3 +1,4 @@
+from functools import partial
 from types import SimpleNamespace
 
 import httpx
@@ -120,6 +121,84 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
         'Drafting an answer from the selected passages',
         'Checking the answer and its source citations',
     ]
+
+
+@pytest.mark.parametrize(
+    ('answer', 'has_citation', 'expected_has_answer'),
+    [
+        ("I couldn't find this information in the provided pages.", True, False),
+        ('  Not found.  ', True, False),
+        ('No relevant visual content found in your accessible documents.', False, False),
+        ('Found matching pages but could not load their images.', False, False),
+        ('', False, False),
+        ('Revenue peaked in July.', False, True),
+        ('Revenue peaked in July.', True, True),
+    ],
+)
+def test_ask_uses_visual_answer_status_independently_of_citations(
+    monkeypatch, answer, has_citation, expected_has_answer
+):
+    service_key = 'test-service-key-12345678901234567890'
+    citation = {
+        'document_id': 'doc-1',
+        'filename': 'revenue.pdf',
+        'page_num': 1,
+        'text': 'July revenue was the highest.',
+    }
+
+    def visual_ask(request):
+        return httpx.Response(200, json={
+            'answer': answer,
+            'citations': [citation] if has_citation else [],
+            'model': 'visual-model',
+        })
+
+    async def fake_text_pipeline(*args):
+        return {
+            'answer': 'No answer from the text pipeline.',
+            'sources': [],
+            'model': 'text-model',
+            'has_answer': False,
+            'pipeline': 'text',
+        }
+
+    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
+    monkeypatch.setattr(main, 'has_visual_docs', lambda rbac_dict: True)
+    monkeypatch.setattr(main, 'run_text_pipeline', fake_text_pipeline)
+    monkeypatch.setattr(
+        main.httpx,
+        'AsyncClient',
+        partial(httpx.AsyncClient, transport=httpx.MockTransport(visual_ask)),
+    )
+
+    response = TestClient(main.app).post(
+        '/ask',
+        json={
+            'query': 'Which month had the maximum revenue?',
+            'rbac': {
+                'org_id': 'org-1',
+                'workspace_id': 'workspace-1',
+                'department_id': 'department-1',
+                'role_id': 'role-admin',
+            },
+            'token': 'test-token',
+            'request_id': 'test-visual-answer-status',
+        },
+        headers={'x-ekip-service-key': service_key},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result['has_answer'] is expected_has_answer
+    assert result['answer'] == (answer if expected_has_answer else 'No answer from the text pipeline.')
+    assert result['sources'] == ([{
+        'id': 'visual-doc-1-1',
+        'document_id': 'doc-1',
+        'filename': 'revenue.pdf',
+        'page': 1,
+        'excerpt': 'July revenue was the highest.',
+        'type': 'visual',
+    }] if expected_has_answer and has_citation else [])
 
 
 def test_visual_timeout_does_not_return_a_no_evidence_answer(monkeypatch):

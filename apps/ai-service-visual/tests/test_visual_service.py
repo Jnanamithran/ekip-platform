@@ -494,19 +494,25 @@ def test_qdrant_search_applies_rbac_filter_before_query(
         assert condition_map["department_id"].match.any == department_ids
 
 
-def test_qdrant_query_points_enforces_rbac_with_in_memory_client(monkeypatch):
-    client = QdrantClient(":memory:")
+def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
+    qdrant = QdrantClient(":memory:")
     vector = torch.eye(128)[:2].tolist()
-    monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: client)
-    monkeypatch.setattr(colpali_embedder, "embed_query", lambda query: torch.tensor(vector))
+    unrelated_vector = torch.eye(128)[2:3]
+    monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: qdrant)
+    monkeypatch.setattr(
+        colpali_embedder,
+        "embed_query",
+        lambda query: torch.tensor(vector) if query == SEARCH_REQUEST["query"] else unrelated_vector,
+    )
+    monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 0.5)
 
     try:
         colpali_embedder.ensure_visual_collection()
-        client.create_collection(
+        qdrant.create_collection(
             colpali_embedder.LEGACY_VISUAL_COLLECTION,
             vectors_config=VectorParams(size=128, distance=Distance.COSINE),
         )
-        client.upsert(
+        qdrant.upsert(
             collection_name=colpali_embedder.VISUAL_COLLECTION,
             points=[
                 PointStruct(
@@ -565,7 +571,7 @@ def test_qdrant_query_points_enforces_rbac_with_in_memory_client(monkeypatch):
                 ),
             ],
         )
-        client.upsert(
+        qdrant.upsert(
             collection_name=colpali_embedder.LEGACY_VISUAL_COLLECTION,
             points=[
                 PointStruct(
@@ -599,10 +605,40 @@ def test_qdrant_query_points_enforces_rbac_with_in_memory_client(monkeypatch):
             "authorized", "partial-match", "legacy",
         ]
         assert [result["score"] for result in results] == pytest.approx([1.0, 2**-0.5, 1.0])
+
+        request_data = {**SEARCH_REQUEST, "department_ids": ["department-1", "department-2"]}
+        monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 1.0)
+        response = client.post("/visual/search", json=request_data, headers=AUTH_HEADERS)
+        assert response.status_code == 200
+        assert [result["document_id"] for result in response.json()["results"]] == ["authorized", "legacy"]
+
+        unrelated_question = "How many moons orbit Jupiter?"
+        search_data = {**request_data, "query": unrelated_question}
+        search_response = client.post("/visual/search", json=search_data, headers=AUTH_HEADERS)
+        assert search_response.status_code == 200
+        assert search_response.json()["results"] == []
+
+        ask_response = client.post(
+            "/visual/ask",
+            json={**request_data, "question": unrelated_question},
+            headers=AUTH_HEADERS,
+        )
+        assert ask_response.status_code == 200
+        assert ask_response.json()["citations"] == []
+        assert ask_response.json()["answer"] == (
+            "No relevant visual content found in your accessible documents."
+        )
+
+        monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 0.0)
+        search_response = client.post("/visual/search", json=search_data, headers=AUTH_HEADERS)
+        assert search_response.status_code == 200
+        assert {result["document_id"] for result in search_response.json()["results"]} == {
+            "authorized", "partial-match", "legacy",
+        }
         assert colpali_embedder.delete_visual_document("legacy") == 1
         assert colpali_embedder.delete_visual_document("authorized") == 1
     finally:
-        client.close()
+        qdrant.close()
 
 
 def test_failed_multivector_ingest_removes_written_batches(monkeypatch, tmp_path):

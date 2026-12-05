@@ -72,7 +72,7 @@ def main() -> None:
     pooled_pages = normalize(torch.stack([page.mean(dim=0).float() for page in pages]))
     page_tokens = [normalize(page.float()) for page in pages]
     pooled_ranks, maxsim_ranks = [], []
-    print("row | mean-pooled rank | MaxSim rank | query")
+    print("row | mean-pooled rank and score | MaxSim rank and score | query")
     for expected, sample in enumerate(samples):
         query = embed_query(sample["query"])
         pooled_scores = pooled_pages @ normalize(query.mean(dim=0).float(), dim=0)
@@ -85,7 +85,13 @@ def main() -> None:
         maxsim_rank = maxsim_scores.argsort(descending=True).tolist().index(expected) + 1
         pooled_ranks.append(pooled_rank)
         maxsim_ranks.append(maxsim_rank)
-        print(f"{sample['row']} | {pooled_rank} | {maxsim_rank} | {sample['query']}", flush=True)
+        pooled_score = pooled_scores[expected]
+        maxsim_score = maxsim_scores[expected] / len(query_tokens)
+        print(
+            f"{sample['row']} | {pooled_rank} ({pooled_score:.3f}) | "
+            f"{maxsim_rank} ({maxsim_score:.3f}) | {sample['query']}",
+            flush=True,
+        )
 
     print(f"Mean-pooled cosine – {summarize(pooled_ranks)}")
     print(f"MaxSim – {summarize(maxsim_ranks)}")

@@ -43,6 +43,12 @@ VECTOR_SIZE       = 128
 QDRANT_URL        = os.getenv("QDRANT_URL", "http://localhost:6333")
 RENDER_DPI        = int(os.getenv("RENDER_DPI", "150"))
 UPSERT_BATCH_SIZE = 8  # Keep page multivectors within Qdrant's REST request limit.
+try:
+    VISUAL_MIN_SCORE = float(os.getenv("VISUAL_MIN_SCORE", "0.5"))
+    if not -1 <= VISUAL_MIN_SCORE <= 1:
+        raise ValueError
+except ValueError as exc:
+    raise ValueError("VISUAL_MIN_SCORE must be a similarity score between -1 and 1") from exc
 
 # Image storage — saved to disk so the backend can stream previews
 VISUAL_STORAGE = Path(os.getenv("VISUAL_STORAGE", "uploads/visual"))
@@ -212,7 +218,7 @@ def search_visual(
     RBAC filter is applied BEFORE the vector search — same rule as the
     text pipeline: unauthorized pages never leave Qdrant.
 
-    Returns a list of payloads for the top_k most visually similar pages.
+    Returns up to top_k visually similar pages that meet VISUAL_MIN_SCORE.
     """
     conditions = [
         FieldCondition(key="org_id", match=MatchValue(value=rbac["org_id"])),
@@ -251,7 +257,10 @@ def search_visual(
         ).points
         # Qdrant sums token matches. Average them to keep the score independent
         # of query length while preserving MaxSim rank within each query.
-        results = [_visual_hit(hit, hit.score / len(query_tokens)) for hit in hits]
+        for hit in hits:
+            score = hit.score / len(query_tokens)
+            if score >= VISUAL_MIN_SCORE:
+                results.append(_visual_hit(hit, score))
 
     if len(results) < top_k and (
         not has_maxsim or client.collection_exists(LEGACY_VISUAL_COLLECTION)
@@ -268,7 +277,7 @@ def search_visual(
         for hit in hits:
             page = _visual_hit(hit, hit.score)
             key = (page["document_id"], page["page_num"])
-            if key not in seen:
+            if hit.score >= VISUAL_MIN_SCORE and key not in seen:
                 results.append(page)
                 seen.add(key)
                 if len(results) == top_k:
