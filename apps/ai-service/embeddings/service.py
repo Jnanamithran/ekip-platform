@@ -10,6 +10,7 @@ enforcing the platform's core rule that authorization is structural, not
 a filter bolted on after retrieval.
 """
 
+import logging
 from typing import Callable, List, Optional, TYPE_CHECKING
 from qdrant_client.models import PointStruct
 
@@ -20,6 +21,9 @@ from .rbac_schema import RBACMetadata
 if TYPE_CHECKING:
     from chunking.schema import Chunk
 
+UPSERT_BATCH_SIZE = 128
+logger = logging.getLogger(__name__)
+
 
 def embed_and_upsert(
     chunks: List["Chunk"],
@@ -28,7 +32,8 @@ def embed_and_upsert(
 ) -> int:
     """
     Embeds all chunks and upserts them into Qdrant with RBAC + citation
-    metadata attached. Returns the number of points written.
+    metadata attached. Writes in batches of up to 128 points and returns
+    the total number of points written.
     """
     if not chunks:
         return 0
@@ -60,6 +65,22 @@ def embed_and_upsert(
     client = get_client()
     if progress_callback:
         progress_callback("Writing chunks to the searchable index")
-    client.upsert(collection_name=COLLECTION_NAME, points=points)
+    attempted_batches = []
+    try:
+        for start in range(0, len(points), UPSERT_BATCH_SIZE):
+            batch = points[start : start + UPSERT_BATCH_SIZE]
+            attempted_batches.append(batch)
+            client.upsert(collection_name=COLLECTION_NAME, points=batch)
+    except Exception:
+        for batch in attempted_batches:
+            try:
+                # A timed-out request may already have written its points.
+                client.delete(
+                    collection_name=COLLECTION_NAME,
+                    points_selector=[point.id for point in batch],
+                )
+            except Exception:
+                logger.exception("Could not remove a failed upsert batch from Qdrant")
+        raise
 
     return len(points)
