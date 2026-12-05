@@ -478,6 +478,7 @@ async def ingest(
             # --- Step 1: parse the uploaded file into pages ---
             await update_document('Parsing document pages', 20)
             ingest_result = ingest_document(str(file_path), filename=filename)
+            page_count = len(ingest_result.pages)
             needs_visual_index = (
                 ingest_result.file_type == FileType.PDF
                 and getattr(ingest_result, 'has_scanned_pages', False)
@@ -489,7 +490,7 @@ async def ingest(
                 f'is_scanned_or_empty={ingest_result.is_scanned_or_empty}'
             )
             await update_document(
-                f'Parsed {len(ingest_result.pages)} page(s)',
+                f'Parsed {page_count} page(s)',
                 35,
             )
 
@@ -509,13 +510,15 @@ async def ingest(
                                      or 'user-' + str(uuid.uuid4())[:8],
                 }
                 try:
+                    visual_timeout = min(
+                        float(os.getenv('VISUAL_INGEST_SECONDS_PER_PAGE', '10')) * page_count,
+                        float(os.getenv('VISUAL_INGEST_TIMEOUT', '600')),
+                    )
                     # The visual service runs in its own container, so the
                     # temp file_path is not shared — forward the bytes
                     # as multipart (the /visual/ingest contract is
                     # rbac + document_id Form fields plus the file upload).
-                    async with httpx.AsyncClient(
-                        timeout=float(os.getenv('VISUAL_INGEST_TIMEOUT', '120')),
-                    ) as visual_client:
+                    async with httpx.AsyncClient(timeout=visual_timeout) as visual_client:
                         visual_response = await visual_client.post(
                             f'{VISUAL_SERVICE_URL}/visual/ingest',
                             headers={'x-ekip-service-key': AI_SERVICE_API_KEY},
