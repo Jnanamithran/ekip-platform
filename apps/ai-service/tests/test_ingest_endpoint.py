@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
@@ -8,10 +9,39 @@ from openpyxl import Workbook
 
 import main
 from chunking import chunk_document
+from embeddings import qdrant_client
 from embeddings import service as embeddings_service
 from embeddings.rbac_schema import RBACMetadata
 from ingestion import ingest_document
 from ingestion.parsers import pdf_parser
+
+
+def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypatch):
+    monkeypatch.setattr(qdrant_client, "_client", None)
+    monkeypatch.setattr(qdrant_client, "_write_client", None)
+    monkeypatch.setattr(qdrant_client, "QDRANT_TIMEOUT", 3)
+    monkeypatch.setattr(qdrant_client, "QDRANT_WRITE_TIMEOUT", 75)
+    requests = []
+
+    def send(_client, request):
+        requests.append((request.method, request.url.path, request.extensions["timeout"]["read"]))
+        if request.method == "GET":
+            result = {"collections": []}
+        elif request.url.path.endswith("/index"):
+            result = {"operation_id": 1, "status": "completed"}
+        else:
+            result = True
+        return httpx.Response(200, json={"result": result, "status": "ok", "time": 0})
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    qdrant_client.ensure_collection()
+
+    collection_path = f"/collections/{qdrant_client.COLLECTION_NAME}"
+    assert requests[:2] == [
+        ("GET", "/collections", 3),
+        ("PUT", collection_path, 75),
+    ]
+    assert requests[2:] == [("PUT", f"{collection_path}/index", 75)] * 5
 
 
 def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
@@ -29,7 +59,7 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
 
     client = Mock()
     monkeypatch.setattr(embeddings_service, "ensure_collection", lambda: None)
-    monkeypatch.setattr(embeddings_service, "get_client", lambda: client)
+    monkeypatch.setattr(embeddings_service, "get_write_client", lambda: client)
     monkeypatch.setattr(embeddings_service, "embed_texts", lambda texts: [[1.0] for _ in texts])
     rbac = RBACMetadata(
         org_id="org-1",

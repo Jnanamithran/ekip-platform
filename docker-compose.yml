@@ -7,6 +7,7 @@ services:
       - "8000:8000"
     environment:
       - QDRANT_URL=http://qdrant:6333
+      - QDRANT_WRITE_TIMEOUT=${QDRANT_WRITE_TIMEOUT:-60}
       - OLLAMA_URL=http://ollama:11434
       - BACKEND_URL=http://backend:5000
       - VISUAL_SERVICE_URL=http://ai-service-visual:8001
