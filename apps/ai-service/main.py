@@ -309,7 +309,8 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
     The token is also forwarded so the AI service can log who asked what.
 
     When the user's accessible documents include visual-indexed pages, the
-    text and visual pipelines run in parallel and their results are merged.
+    text and visual pipelines run in parallel. The response uses the selected
+    pipeline's answer and citations.
     '''
     # Normalize the incoming RBAC shape into the retrieval-layer contract
     allowed_role_ids = req.rbac.allowed_role_ids or [req.rbac.role_id]
@@ -347,7 +348,6 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         )
 
     if visual_available:
-        # Run text and visual in parallel, merge citations
         text_result, visual_result = await asyncio.gather(
             run_text_pipeline(req.query, rbac, req.token, req.request_id),
             run_visual_pipeline(req.query, rbac_dict),
@@ -401,9 +401,6 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
                 ),
             ) from visual_result
 
-        # Merge citations from both pipelines
-        all_citations = text_result['sources'] + visual_result['sources']
-
         # Prefer an answer, using citation count to rank results with the same status.
         primary = max(
             (text_result, visual_result),
@@ -412,7 +409,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
 
         return AskResponse(
             answer=primary['answer'],
-            sources=all_citations,
+            sources=primary['sources'],
             model=primary['model'],
             has_answer=primary['has_answer'],
             pipeline='hybrid',
