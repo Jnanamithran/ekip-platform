@@ -489,15 +489,21 @@ def test_qdrant_search_applies_rbac_filter_before_query(
         assert condition_map["department_id"].match.any == department_ids
 
 
-def test_qdrant_query_points_enforces_rbac_with_in_memory_client(monkeypatch):
-    client = QdrantClient(":memory:")
+def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
+    qdrant = QdrantClient(":memory:")
     vector = [1.0] + [0.0] * 127
-    monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: client)
-    monkeypatch.setattr(colpali_embedder, "embed_query", lambda query: vector)
+    unrelated_vector = [0.0, 1.0] + [0.0] * 126
+    monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: qdrant)
+    monkeypatch.setattr(
+        colpali_embedder,
+        "embed_query",
+        lambda query: vector if query == SEARCH_REQUEST["query"] else unrelated_vector,
+    )
+    monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 1.0)
 
     try:
         colpali_embedder.ensure_visual_collection()
-        client.upsert(
+        qdrant.upsert(
             collection_name=colpali_embedder.VISUAL_COLLECTION,
             points=[
                 PointStruct(
@@ -558,5 +564,33 @@ def test_qdrant_query_points_enforces_rbac_with_in_memory_client(monkeypatch):
         )
 
         assert [result["document_id"] for result in results] == ["authorized"]
+
+        unrelated_question = "How many moons orbit Jupiter?"
+        request_data = {
+            **SEARCH_REQUEST,
+            "department_ids": ["department-1", "department-2"],
+        }
+        search_data = {**request_data, "query": unrelated_question}
+        search_response = client.post("/visual/search", json=search_data, headers=AUTH_HEADERS)
+        assert search_response.status_code == 200
+        assert search_response.json()["results"] == []
+
+        ask_response = client.post(
+            "/visual/ask",
+            json={**request_data, "question": unrelated_question},
+            headers=AUTH_HEADERS,
+        )
+        assert ask_response.status_code == 200
+        assert ask_response.json()["citations"] == []
+        assert ask_response.json()["answer"] == (
+            "No relevant visual content found in your accessible documents."
+        )
+
+        monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 0.0)
+        search_response = client.post("/visual/search", json=search_data, headers=AUTH_HEADERS)
+        assert search_response.status_code == 200
+        assert [result["document_id"] for result in search_response.json()["results"]] == [
+            "authorized"
+        ]
     finally:
-        client.close()
+        qdrant.close()
