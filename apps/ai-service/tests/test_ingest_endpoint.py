@@ -460,6 +460,7 @@ def test_ingest_large_document_upserts_in_batches(monkeypatch, time_out_second_b
     client = QdrantClient(':memory:')
     monkeypatch.setattr(qdrant_client, '_client', client)
     monkeypatch.setattr(qdrant_client, '_write_client', client)
+    monkeypatch.setattr(qdrant_client, 'QDRANT_MAX_RETRIES', 1)
     monkeypatch.setattr(
         embeddings_service, 'embed_texts',
         lambda texts: [[1.0] * qdrant_client.VECTOR_SIZE for _ in texts],
@@ -472,7 +473,7 @@ def test_ingest_large_document_upserts_in_batches(monkeypatch, time_out_second_b
         if len(points) > 128:
             raise TimeoutError('Too many points in a single upsert')
         result = upsert(collection_name=collection_name, points=points)
-        if time_out_second_batch and len(batch_sizes) == 2:
+        if time_out_second_batch and points[0].payload['chunk_index'] == 128:
             raise TimeoutError('Second batch timed out')
         return result
 
@@ -495,7 +496,7 @@ def test_ingest_large_document_upserts_in_batches(monkeypatch, time_out_second_b
     )
 
     if time_out_second_batch:
-        assert batch_sizes == [128, 128]
+        assert batch_sizes == [128, 128, 128]
         assert response.status_code == 500
         assert response.json()['detail'] == 'Second batch timed out'
         assert client.count(qdrant_client.COLLECTION_NAME, exact=True).count == 0

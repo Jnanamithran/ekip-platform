@@ -15,7 +15,7 @@ from typing import Callable, List, Optional, TYPE_CHECKING
 from qdrant_client.models import PointStruct
 
 from .embedder import embed_texts
-from .qdrant_client import get_write_client, ensure_collection, COLLECTION_NAME
+from .qdrant_client import COLLECTION_NAME, _retry_qdrant, ensure_collection, get_write_client
 from .rbac_schema import RBACMetadata
 
 if TYPE_CHECKING:
@@ -70,7 +70,7 @@ def embed_and_upsert(
         for start in range(0, len(points), UPSERT_BATCH_SIZE):
             batch = points[start : start + UPSERT_BATCH_SIZE]
             attempted_batches.append(batch)
-            client.upsert(collection_name=COLLECTION_NAME, points=batch)
+            _retry_qdrant("upsert", client.upsert, collection_name=COLLECTION_NAME, points=batch)
     except Exception:
         for batch in attempted_batches:
             try:
