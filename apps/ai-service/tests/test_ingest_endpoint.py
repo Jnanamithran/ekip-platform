@@ -11,6 +11,7 @@ from chunking import chunk_document
 from embeddings import service as embeddings_service
 from embeddings.rbac_schema import RBACMetadata
 from ingestion import ingest_document
+from ingestion.parsers import pdf_parser
 
 
 def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
@@ -131,21 +132,26 @@ def test_ingest_keeps_text_pdf_with_logo_and_figure_text_only(monkeypatch):
     ]
 
 
-def test_ingest_visual_indexes_scanned_pdf_even_when_ocr_found_text(monkeypatch):
+@pytest.mark.parametrize(
+    ("page_types", "expected_visual", "expected_status"),
+    [("scan", True, 200), ("text-and-blank", False, 200), ("blank", False, 422)],
+)
+def test_ingest_routes_pdf_by_scanned_page_ratio(
+    monkeypatch, page_types, expected_visual, expected_status,
+):
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', 'test-service-key-12345678901234567890')
-    upload_bytes = b'%PDF-1.7 scanned document'
+    monkeypatch.delenv('PDF_SCANNED_PAGE_RATIO_THRESHOLD', raising=False)
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        if page_types == 'scan':
+            pixmap = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 100, 100))
+            pixmap.clear_with(128)
+            page.insert_image(pymupdf.Rect(10, 10, 90, 90), pixmap=pixmap)
+        elif page_types == 'text-and-blank':
+            page.insert_text((72, 100), 'A normal PDF page with searchable text.')
+            doc.new_page()
+        upload_bytes = doc.tobytes()
     visual_calls = []
-
-    def fake_ingest_document(file_path, filename):
-        from ingestion.schema import FileType
-
-        return SimpleNamespace(
-            filename=filename,
-            file_type=FileType.PDF,
-            pages=[SimpleNamespace(page_num=1, text='OCR extracted page text')],
-            is_scanned_or_empty=False,
-            has_scanned_pages=True,
-        )
 
     class FakeVisualResponse:
         def raise_for_status(self):
@@ -168,15 +174,12 @@ def test_ingest_visual_indexes_scanned_pdf_even_when_ocr_found_text(monkeypatch)
     async def fake_report_progress(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(main, 'ingest_document', fake_ingest_document)
+    monkeypatch.setattr(
+        pdf_parser, 'try_ocr_page', lambda *args, **kwargs: 'OCR extracted searchable text',
+    )
     monkeypatch.setattr(main.httpx, 'AsyncClient', lambda **kwargs: FakeVisualClient())
     monkeypatch.setattr(main, 'report_progress', fake_report_progress)
     monkeypatch.setattr(main, 'report_progress_sync', lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        main,
-        'chunk_document',
-        lambda result, document_id: [SimpleNamespace(document_id=document_id)],
-    )
     monkeypatch.setattr(
         'embeddings.service.embed_and_upsert',
         lambda *args, **kwargs: 1,
@@ -197,12 +200,14 @@ def test_ingest_visual_indexes_scanned_pdf_even_when_ocr_found_text(monkeypatch)
         headers={'x-ekip-service-key': 'test-service-key-12345678901234567890'},
     )
 
-    assert response.status_code == 200
-    assert len(visual_calls) == 1
-    url, request = visual_calls[0]
-    assert url.endswith('/visual/ingest')
-    assert request['files']['file'][1] == upload_bytes
-    assert response.json()['chunk_count'] == 1
+    assert response.status_code == expected_status
+    assert len(visual_calls) == int(expected_visual)
+    if expected_visual:
+        url, request = visual_calls[0]
+        assert url.endswith('/visual/ingest')
+        assert request['files']['file'][1] == upload_bytes
+    if expected_status == 200:
+        assert response.json()['chunk_count'] == 1
 
 
 def test_ingest_rejects_empty_content_when_visual_index_is_unavailable(monkeypatch):

@@ -479,10 +479,7 @@ async def ingest(
             ingest_result = ingest_document(str(file_path), filename=filename)
             needs_visual_index = (
                 ingest_result.file_type == FileType.PDF
-                and (
-                    getattr(ingest_result, 'has_scanned_pages', False)
-                    or ingest_result.is_scanned_or_empty
-                )
+                and getattr(ingest_result, 'has_scanned_pages', False)
             )
             print(
                 f'[ai-service] ingest detection: filename={filename!r} '

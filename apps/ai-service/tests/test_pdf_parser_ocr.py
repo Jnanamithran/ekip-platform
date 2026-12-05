@@ -1,11 +1,8 @@
 ﻿"""
 Tests for the OCR fallback applied to scanned / image-only PDFs.
 
-A PDF page whose extracted text is below SCANNED_DOC_CHAR_THRESHOLD is first
-passed through EasyOCR. When OCR returns usable text the page keeps that text
-and remains eligible for visual indexing based on its original text layer.
-When OCR is unavailable or fails, the document is also flagged as empty so it
-can be routed to the ColPali visual pipeline.
+A nonblank PDF page with little native text is passed through EasyOCR. OCR
+text is searchable, and visual indexing uses the original sparse-page ratio.
 """
 
 import sys
@@ -222,15 +219,41 @@ def test_ocr_only_runs_for_pages_below_threshold(tmp_path, monkeypatch):
 # â”€â”€ edge cases â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
-def test_empty_pdf_is_flagged_and_does_not_crash(empty_pdf):
+def test_empty_pdf_is_flagged_as_empty_without_ocr(empty_pdf, monkeypatch):
+    def unexpected_ocr(*args, **kwargs):
+        pytest.fail("blank pages should skip OCR")
+
+    monkeypatch.setattr(pdf_parser, "try_ocr_page", unexpected_ocr)
     result = parse_pdf(str(empty_pdf), "empty.pdf")
 
     assert result.total_pages == 1
     assert result.pages[0].text == ""
     assert result.is_scanned_or_empty is True
-    assert result.has_scanned_pages is True
+    assert result.has_scanned_pages is False
     assert result.warning is not None
-    assert "OCR" in result.warning
+
+
+@pytest.mark.parametrize(
+    ("sparse_pages", "threshold", "expected_scanned"),
+    [(1, None, False), (3, None, False), (4, None, True), (4, "0.50", False)],
+)
+def test_scanned_page_ratio(tmp_path, monkeypatch, sparse_pages, threshold, expected_scanned):
+    monkeypatch.delenv("PDF_SCANNED_PAGE_RATIO_THRESHOLD", raising=False)
+    if threshold is not None:
+        monkeypatch.setenv("PDF_SCANNED_PAGE_RATIO_THRESHOLD", threshold)
+    monkeypatch.setattr(pdf_parser, "try_ocr_page", lambda *args, **kwargs: "")
+    path = tmp_path / "mixed.pdf"
+    with pymupdf.open() as doc:
+        for page_num in range(10):
+            page = doc.new_page()
+            text = "Page title" if page_num < sparse_pages else "A full page with searchable text."
+            page.insert_text((72, 100), text)
+        doc.save(path)
+
+    result = parse_pdf(str(path), "mixed.pdf")
+
+    assert result.has_scanned_pages is expected_scanned
+    assert result.is_scanned_or_empty is False
 
 
 def test_pixmap_conversion_handles_rgb_rgba_and_grayscale():
