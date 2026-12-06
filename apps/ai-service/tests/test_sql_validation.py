@@ -1,0 +1,147 @@
+import pytest
+from sqlglot import exp
+
+from generation.sql_validation import (
+    SqlValidationError,
+    parse_single_select,
+    validate_generated_sql,
+)
+
+
+@pytest.fixture
+def allowed_schema():
+    return {'tables': [
+        {'schema': 'sales', 'name': 'orders', 'columns': [
+            {'name': 'id', 'data_type': 'integer'},
+            {'name': 'customer_id', 'data_type': 'integer'},
+        ]},
+        {'schema': 'sales', 'name': 'customers', 'columns': [
+            {'name': 'id', 'data_type': 'integer'},
+            {'name': 'name', 'data_type': 'text'},
+        ]},
+        {'schema': 'sales', 'name': 'totals', 'columns': []},
+        {'schema': 'Sales Reports', 'name': 'Daily Totals', 'columns': [
+            {'name': 'Gross Total', 'data_type': 'numeric'},
+        ]},
+    ]}
+
+
+@pytest.mark.parametrize('sql', [
+    'SELECT 1',
+    'select customer_id from orders; -- end',
+    "/* leading comment */ SELECT ';' AS punctuation",
+    'WITH selected AS (SELECT 1 AS n) SELECT n FROM selected',
+])
+def test_parse_single_select(sql):
+    assert isinstance(parse_single_select(sql), exp.Select)
+
+
+@pytest.mark.parametrize('sql', [
+    '',
+    '-- comment only',
+    'SELECT (',
+    'SELECT 1; SELECT 2',
+    'SELECT 1; UPDATE orders SET customer_id = 2',
+    'CREATE TABLE sample (id INT)',
+    'DELETE FROM orders',
+    'SELECT 1 INTO new_table',
+    'SELECT customer_id FROM orders FOR UPDATE',
+    'WITH changed AS (UPDATE orders SET customer_id = 2 RETURNING customer_id) '
+    'SELECT customer_id FROM changed',
+])
+def test_parse_rejects_statements_other_than_one_read_only_select(sql):
+    with pytest.raises(SqlValidationError):
+        parse_single_select(sql)
+
+
+@pytest.mark.parametrize('sql', [
+    'SELECT 1',
+    'SELECT ID FROM ORDERS',
+    'SELECT sales.orders.id FROM sales.orders',
+    'SELECT COUNT(*) FROM totals',
+    'SELECT COUNT(*) FROM orders GROUP BY customer_id ORDER BY customer_id',
+    'SELECT o.id, c.name FROM orders o JOIN customers c ON o.customer_id = c.id',
+    'SELECT id AS reference FROM orders WHERE customer_id = 1 ORDER BY reference',
+    'SELECT q.reference FROM (SELECT id AS reference FROM orders) q',
+    'WITH selected(reference) AS (SELECT id FROM orders) SELECT reference FROM selected',
+    'WITH orders AS (SELECT name FROM customers) SELECT name FROM orders',
+    'SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM customers c WHERE c.id = o.customer_id)',
+    'SELECT "Gross Total" FROM "Sales Reports"."Daily Totals"',
+])
+def test_allows_queries_with_only_allowed_references(sql, allowed_schema):
+    validated_sql = validate_generated_sql(sql, allowed_schema, default_schema='sales')
+
+    assert isinstance(parse_single_select(validated_sql), exp.Select)
+
+
+def test_binds_unqualified_tables_and_columns_in_the_returned_sql(allowed_schema):
+    validated_sql = validate_generated_sql(
+        'SELECT ID FROM ORDERS', allowed_schema, default_schema='sales'
+    )
+
+    assert validated_sql == 'SELECT "orders"."id" AS "id" FROM "sales"."orders" AS "orders"'
+
+
+def test_defaults_to_public_for_schema_entries_without_a_namespace():
+    allowed_schema = {'tables': [
+        {'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}]},
+    ]}
+
+    validated_sql = validate_generated_sql('SELECT id FROM orders', allowed_schema)
+
+    assert '"public"."orders"' in validated_sql
+
+
+@pytest.mark.parametrize('sql', [
+    'SELECT id FROM invoices',
+    'SELECT id FROM archive.orders',
+    'SELECT id FROM another_database.sales.orders',
+    'SELECT id FROM "Sales".orders',
+    'SELECT id FROM orders JOIN invoices ON orders.id = invoices.id',
+    'SELECT id FROM orders WHERE EXISTS (SELECT 1 FROM invoices)',
+    'WITH lookup AS (SELECT id FROM invoices) SELECT id FROM lookup',
+    'WITH unused AS (SELECT id FROM invoices) SELECT id FROM orders',
+    'WITH selected AS (SELECT id FROM orders) SELECT id FROM archive.selected',
+    'SELECT internal_note FROM orders',
+    'SELECT o.internal_note FROM orders o',
+    'SELECT id FROM orders WHERE internal_note IS NULL',
+    'SELECT id FROM orders ORDER BY internal_note',
+    'SELECT id FROM orders GROUP BY internal_note',
+    'SELECT id FROM orders GROUP BY id HAVING COUNT(internal_note) > 0',
+    'SELECT id AS internal_note FROM orders ORDER BY LOWER(internal_note)',
+    'SELECT id AS internal_note FROM orders GROUP BY internal_note',
+    'SELECT id AS internal_note FROM orders OFFSET internal_note',
+    'SELECT o.name FROM orders o JOIN customers c ON o.customer_id = c.id',
+    'SELECT o.id FROM orders o JOIN customers c ON o.internal_note = c.id',
+    'SELECT id FROM orders JOIN customers ON orders.customer_id = customers.id',
+    'SELECT q.internal_note FROM (SELECT id FROM orders) q',
+    'WITH q AS (SELECT internal_note AS id FROM orders) SELECT id FROM q',
+    'SELECT o.id FROM orders o '
+    'WHERE EXISTS (SELECT 1 FROM customers c WHERE c.id = o.internal_note)',
+    'SELECT archive.orders.id FROM sales.orders',
+    'SELECT "ID" FROM orders',
+    'SELECT totals.id FROM totals',
+    'SELECT * FROM orders',
+    'SELECT orders.* FROM orders',
+    'SELECT COUNT(orders.*) FROM orders',
+    'SELECT COUNT(*) FILTER (WHERE internal_note IS NULL) FROM orders',
+    'SELECT id FROM (SELECT id FROM orders UNION ALL SELECT id FROM invoices) combined',
+    'SELECT orders FROM orders',
+    'SELECT row_to_json(o) FROM orders o',
+    'SELECT o.id FROM orders o(id)',
+    'SELECT orders.id FROM orders NATURAL JOIN customers',
+    'SELECT orders.id FROM orders JOIN customers USING (internal_note)',
+])
+def test_rejects_disallowed_or_unresolved_references(sql, allowed_schema):
+    with pytest.raises(SqlValidationError):
+        validate_generated_sql(sql, allowed_schema, default_schema='sales')
+
+
+def test_requires_a_schema_for_tables_outside_the_configured_default(allowed_schema):
+    with pytest.raises(SqlValidationError):
+        validate_generated_sql('SELECT id FROM orders', allowed_schema)
+
+
+def test_empty_allowlist_rejects_table_access():
+    with pytest.raises(SqlValidationError):
+        validate_generated_sql('SELECT COUNT(*) FROM orders', {'tables': []})
