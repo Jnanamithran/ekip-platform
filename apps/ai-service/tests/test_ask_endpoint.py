@@ -1,5 +1,9 @@
+import json
+import sqlite3
+from contextlib import closing
 from functools import partial
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -7,6 +11,7 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 from fastapi.testclient import TestClient
 
 import main
+from generation import sql_query
 
 
 @pytest.fixture
@@ -29,6 +34,74 @@ def test_sql_ask_returns_stub(sql_ask_client):
         'row_count': 0,
         'summary': 'No rows were returned. SQL question answering is still under development.',
     }
+
+
+@pytest.mark.parametrize(
+    ('model_queries', 'expected_status'),
+    [
+        (['SELECT COUNT(*) AS total FROM orders'], 200),
+        (['SELECT missing FROM orders', 'SELECT COUNT(*) AS total FROM orders'], 200),
+        (['SELECT missing FROM orders', 'SELECT still_missing FROM orders'], 502),
+    ],
+    ids=['first-query-succeeds', 'one-retry-succeeds', 'one-retry-fails'],
+)
+def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expected_status):
+    chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    example_question = 'Which order IDs exist?'
+    monkeypatch.setenv('SQL_FEW_SHOT_EXAMPLES', json.dumps({
+        'orders': [{'question': example_question, 'sql': 'SELECT id FROM orders'}],
+    }))
+    executed = []
+
+    def execute(sql):
+        executed.append(sql)
+        with closing(sqlite3.connect(':memory:')) as database:
+            database.row_factory = sqlite3.Row
+            database.executescript('CREATE TABLE orders (id INTEGER); INSERT INTO orders VALUES (1)')
+            try:
+                return [dict(row) for row in database.execute(sql)]
+            except sqlite3.OperationalError as error:
+                raise sql_query.SqlExecutionError(str(error)) from error
+
+    def get_source(request: main.SqlAskRequest) -> sql_query.SqlDataSource:
+        assert request.data_source_id == 'orders'
+        return sql_query.SqlDataSource(
+            schema={'tables': [{
+                'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}],
+            }]},
+            execute=execute,
+        )
+
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, get_source)
+    question = 'How many orders are there?'
+    response = sql_ask_client.post('/sql/ask', json={'question': question, 'data_source_id': 'orders'})
+
+    assert response.status_code == expected_status
+    assert executed == model_queries
+    assert chat.call_count == len(model_queries)
+    first_prompt = chat.call_args_list[0].kwargs['messages'][1]['content']
+    assert question in first_prompt
+    assert 'Table "orders"' in first_prompt
+    assert example_question in first_prompt
+    if len(model_queries) == 2:
+        retry_prompt = chat.call_args_list[1].kwargs['messages'][1]['content']
+        assert retry_prompt.startswith(first_prompt)
+        feedback = json.loads(retry_prompt.split('\n\nDatabase execution feedback: ')[1])
+        assert feedback == {
+            'failed_sql': model_queries[0],
+            'database_error': 'no such column: missing',
+        }
+
+    if expected_status == 200:
+        assert response.json() == {
+            'sql': model_queries[-1],
+            'rows': [{'total': 1}],
+            'row_count': 1,
+            'summary': 'Returned 1 row. That row shows 1 for total.',
+        }
+    else:
+        assert response.json() == {'detail': 'SQL query failed after one retry'}
 
 
 @pytest.mark.parametrize(

@@ -31,6 +31,7 @@ from retrieval.schema import RBACContext
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
 from generation.generator import generate_answer
+from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
 from citations.extractor import extract_citations
 from ingestion.service import ingest_document
 from ingestion.schema import FileType
@@ -341,16 +342,34 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
 # Routes
 # ---------------------------------------------------------------------------
 
+def get_sql_data_source(request: SqlAskRequest) -> SqlDataSource | None:
+    """Resolve an authorized source when a provider is configured."""
+    return None
+
+
 @app.post('/sql/ask', response_model=SqlAskResponse)
 def ask_sql(
-    _request: SqlAskRequest,
+    request: SqlAskRequest,
     _service_key: None = Depends(require_backend_service_key),
+    source: SqlDataSource | None = Depends(get_sql_data_source),
 ) -> SqlAskResponse:
-    """Return a placeholder result for a question about a data source."""
+    """Answer a question about a configured data source."""
+    if source is None:
+        return SqlAskResponse(
+            sql=None,
+            rows=[],
+            row_count=0,
+        )
+
+    try:
+        sql, rows = query_with_retry(request.question, request.data_source_id, source)
+    except SqlExecutionError as error:
+        raise HTTPException(status_code=502, detail='SQL query failed after one retry') from error
+
     return SqlAskResponse(
-        sql=None,
-        rows=[],
-        row_count=0,
+        sql=sql,
+        rows=rows,
+        row_count=len(rows),
     )
 
 
