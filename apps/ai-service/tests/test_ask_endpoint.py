@@ -32,7 +32,7 @@ def test_sql_ask_returns_stub(sql_ask_client):
         'sql': None,
         'rows': [],
         'row_count': 0,
-        'summary': 'SQL question answering is not implemented yet.',
+        'summary': 'No rows were returned. SQL question answering is still under development.',
     }
 
 
@@ -46,10 +46,12 @@ def test_sql_ask_returns_stub(sql_ask_client):
     ids=['first-query-succeeds', 'one-retry-succeeds', 'one-retry-fails'],
 )
 def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expected_status):
-    chat = Mock(side_effect=[
-        {'message': {'content': json.dumps({'sql': sql})}} for sql in model_queries
-    ])
+    chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    example_question = 'Which order IDs exist?'
+    monkeypatch.setenv('SQL_FEW_SHOT_EXAMPLES', json.dumps({
+        'orders': [{'question': example_question, 'sql': 'SELECT id FROM orders'}],
+    }))
     executed = []
 
     def execute(sql):
@@ -81,6 +83,7 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
     first_prompt = chat.call_args_list[0].kwargs['messages'][1]['content']
     assert question in first_prompt
     assert 'Table "orders"' in first_prompt
+    assert example_question in first_prompt
     if len(model_queries) == 2:
         retry_prompt = chat.call_args_list[1].kwargs['messages'][1]['content']
         assert retry_prompt.startswith(first_prompt)
@@ -95,10 +98,42 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
             'sql': model_queries[-1],
             'rows': [{'total': 1}],
             'row_count': 1,
-            'summary': 'Query completed.',
+            'summary': 'Returned 1 row. That row shows 1 for total.',
         }
     else:
         assert response.json() == {'detail': 'SQL query failed after one retry'}
+
+
+@pytest.mark.parametrize(
+    ('rows', 'summary'),
+    [
+        ([], 'No rows were returned.'),
+        ([{'open_orders': 12}], 'Returned 1 row. That row shows 12 for open orders.'),
+        (
+            [{'status': 'open', 'order_count': 12}, {'status': 'closed', 'order_count': 7}],
+            'Returned 2 rows. The first row shows "open" for status and 12 for order count.',
+        ),
+        (
+            [{'customer': None, 'active': False}],
+            'Returned 1 row. That row shows null for customer and false for active.',
+        ),
+    ],
+)
+def test_sql_result_summary_matches_rows(rows, summary):
+    response = main.SqlAskResponse(sql='SELECT * FROM orders', rows=rows, row_count=len(rows))
+
+    assert response.model_dump()['summary'] == summary
+
+
+def test_sql_result_summary_is_bounded():
+    rows = [{'notes': 'x' * 1000, 'order_count': 12, 'status': 'open'}]
+    response = main.SqlAskResponse(sql='SELECT * FROM orders', rows=rows, row_count=1)
+
+    result = response.model_dump()
+    assert result['rows'] == rows
+    assert result['summary'] == (
+        f'Returned 1 row. That row shows "{"x" * 40}…" for notes and 12 for order count.'
+    )
 
 
 @pytest.mark.parametrize('field', ['question', 'data_source_id'])
