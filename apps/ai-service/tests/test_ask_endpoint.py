@@ -27,8 +27,40 @@ def test_sql_ask_returns_stub(sql_ask_client):
         'sql': None,
         'rows': [],
         'row_count': 0,
-        'summary': 'SQL question answering is not implemented yet.',
+        'summary': 'No rows were returned. SQL question answering is still under development.',
     }
+
+
+@pytest.mark.parametrize(
+    ('rows', 'summary'),
+    [
+        ([], 'No rows were returned.'),
+        ([{'open_orders': 12}], 'Returned 1 row. That row shows 12 for open orders.'),
+        (
+            [{'status': 'open', 'order_count': 12}, {'status': 'closed', 'order_count': 7}],
+            'Returned 2 rows. The first row shows "open" for status and 12 for order count.',
+        ),
+        (
+            [{'customer': None, 'active': False}],
+            'Returned 1 row. That row shows null for customer and false for active.',
+        ),
+    ],
+)
+def test_sql_result_summary_matches_rows(rows, summary):
+    response = main.SqlAskResponse(sql='SELECT * FROM orders', rows=rows, row_count=len(rows))
+
+    assert response.model_dump()['summary'] == summary
+
+
+def test_sql_result_summary_is_bounded():
+    rows = [{'notes': 'x' * 1000, 'order_count': 12, 'status': 'open'}]
+    response = main.SqlAskResponse(sql='SELECT * FROM orders', rows=rows, row_count=1)
+
+    result = response.model_dump()
+    assert result['rows'] == rows
+    assert result['summary'] == (
+        f'Returned 1 row. That row shows "{"x" * 40}…" for notes and 12 for order count.'
+    )
 
 
 @pytest.mark.parametrize('field', ['question', 'data_source_id'])
