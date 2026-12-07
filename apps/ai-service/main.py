@@ -58,6 +58,7 @@ VISUAL_COLLECTIONS = ("ekip_visual_documents_maxsim", "ekip_visual_documents")
 VISUAL_SERVICE_URL = os.getenv("VISUAL_SERVICE_URL", "http://ai-service-visual:8001")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
 VISUAL_ASK_TIMEOUT = float(os.getenv("VISUAL_ASK_TIMEOUT", "1800"))
+SQL_RESULT_ROW_LIMIT = 100
 # Qwen's instructed no-answer reply and the visual service's fallback replies.
 VISUAL_NO_ANSWER_MESSAGES = {
     "i couldn't find this information in the provided pages",
@@ -122,6 +123,7 @@ class SqlAskResponse(BaseModel):
     sql: str | None
     rows: list[dict[str, JsonValue]]
     row_count: int
+    truncated: bool = False
 
     @computed_field
     @property
@@ -369,10 +371,13 @@ def ask_sql(
     except SqlExecutionError as error:
         raise HTTPException(status_code=502, detail='SQL query failed after one retry') from error
 
+    truncated = len(rows) > SQL_RESULT_ROW_LIMIT
+    rows = rows[:SQL_RESULT_ROW_LIMIT]
     return SqlAskResponse(
         sql=sql,
         rows=rows,
         row_count=len(rows),
+        truncated=truncated,
     )
 
 
