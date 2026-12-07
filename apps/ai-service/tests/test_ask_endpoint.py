@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import closing
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -12,6 +12,9 @@ from fastapi.testclient import TestClient
 
 import main
 from generation import sql_query
+
+
+SQL_TENANT = {'org_id': 'org-1', 'workspace_id': 'workspace-1'}
 
 
 @pytest.fixture
@@ -38,24 +41,16 @@ def test_sql_ask_returns_stub(sql_ask_client):
 
 
 @pytest.mark.parametrize(
-    ('model_queries', 'expected_executed', 'expected_status'),
+    ('model_queries', 'expected_status'),
     [
-        (['SELECT COUNT(*) AS total FROM orders'], [
-            'SELECT COUNT(*) AS "total" FROM "sales"."orders" AS "orders"',
-        ], 200),
-        (['SELECT missing FROM orders', 'SELECT COUNT(*) AS total FROM orders'], [
-            'SELECT "orders"."missing" AS "missing" FROM "sales"."orders" AS "orders"',
-            'SELECT COUNT(*) AS "total" FROM "sales"."orders" AS "orders"',
-        ], 200),
-        (['SELECT missing FROM orders', 'SELECT still_missing FROM orders'], [
-            'SELECT "orders"."missing" AS "missing" FROM "sales"."orders" AS "orders"',
-            'SELECT "orders"."still_missing" AS "still_missing" FROM "sales"."orders" AS "orders"',
-        ], 502),
+        (['SELECT COUNT(*) AS total FROM orders'], 200),
+        (['SELECT missing FROM orders', 'SELECT COUNT(*) AS total FROM orders'], 200),
+        (['SELECT missing FROM orders', 'SELECT still_missing FROM orders'], 502),
     ],
     ids=['first-query-succeeds', 'one-retry-succeeds', 'one-retry-fails'],
 )
 def test_sql_ask_database_retry(
-    sql_ask_client, monkeypatch, model_queries, expected_executed, expected_status
+    sql_ask_client, monkeypatch, model_queries, expected_status
 ):
     chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
@@ -65,21 +60,24 @@ def test_sql_ask_database_retry(
     }))
     executed = []
 
-    def execute(sql):
-        executed.append(sql)
+    def execute(sql, params):
+        executed.append((sql, params))
         with closing(sqlite3.connect(':memory:')) as database:
             database.row_factory = sqlite3.Row
             database.executescript(
                 "ATTACH DATABASE ':memory:' AS sales; "
-                'CREATE TABLE sales.orders (id INTEGER); INSERT INTO sales.orders VALUES (1)'
+                'CREATE TABLE sales.orders (id INTEGER, org_id TEXT, workspace_id TEXT); '
+                "INSERT INTO sales.orders VALUES (1, 'org-1', 'workspace-1'), "
+                "(2, 'org-1', 'workspace-2'), (3, 'org-2', 'workspace-1')"
             )
             try:
-                return [dict(row) for row in database.execute(sql)]
+                return [dict(row) for row in database.execute(sql, params)]
             except sqlite3.OperationalError as error:
                 raise sql_query.SqlExecutionError(str(error)) from error
 
     def get_source(request: main.SqlAskRequest) -> sql_query.SqlDataSource:
         assert request.data_source_id == 'orders'
+        assert request.tenant.model_dump() == SQL_TENANT
         return sql_query.SqlDataSource(
             # The allowlist can be ahead of the test database during a schema change.
             schema=json.dumps({'tables': [{
@@ -88,7 +86,7 @@ def test_sql_ask_database_retry(
                 'columns': [
                     {'name': name, 'data_type': 'integer'}
                     for name in ('id', 'missing', 'still_missing')
-                ],
+                ] + [{'name': name, 'data_type': 'text'} for name in SQL_TENANT],
             }]}),
             execute=execute,
             default_schema='sales',
@@ -96,10 +94,15 @@ def test_sql_ask_database_retry(
 
     monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, get_source)
     question = 'How many orders are there?'
-    response = sql_ask_client.post('/sql/ask', json={'question': question, 'data_source_id': 'orders'})
+    response = sql_ask_client.post('/sql/ask', json={
+        'question': question, 'data_source_id': 'orders', 'tenant': SQL_TENANT,
+    })
 
     assert response.status_code == expected_status
-    assert executed == expected_executed
+    assert len(executed) == len(model_queries)
+    for sql, params in executed:
+        assert 'FROM "sales"."orders" WHERE "org_id" = $1 AND "workspace_id" = $2' in sql
+        assert params == ('org-1', 'workspace-1')
     assert chat.call_count == len(model_queries)
     first_prompt = chat.call_args_list[0].kwargs['messages'][1]['content']
     assert question in first_prompt
@@ -110,13 +113,13 @@ def test_sql_ask_database_retry(
         assert retry_prompt.startswith(first_prompt)
         feedback = json.loads(retry_prompt.split('\n\nDatabase execution feedback: ')[1])
         assert feedback == {
-            'failed_sql': expected_executed[0],
+            'failed_sql': model_queries[0],
             'database_error': 'no such column: orders.missing',
         }
 
     if expected_status == 200:
         assert response.json() == {
-            'sql': expected_executed[-1],
+            'sql': executed[-1][0],
             'rows': [{'total': 1}],
             'row_count': 1,
             'truncated': False,
@@ -127,25 +130,16 @@ def test_sql_ask_database_retry(
 
 
 @pytest.mark.parametrize(
-    ('model_queries', 'expected_execution_calls'),
+    ('model_queries', 'expected_executions'),
     [
-        (['DROP TABLE orders'], []),
-        ([''], []),
-        (['SELECT relname FROM pg_class'], []),
-        (
-            ['SELECT id FROM orders', 'SELECT set_config()'],
-            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"')],
-        ),
-        (
-            ['SELECT id FROM orders', 'SELECT id FROM orders; DELETE FROM orders'],
-            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"')],
-        ),
-        (['SELECT id FROM invoices'], []),
-        (['SELECT internal_note FROM orders'], []),
-        (
-            ['SELECT id FROM orders', 'SELECT internal_note FROM orders'],
-            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"')],
-        ),
+        (['DROP TABLE orders'], 0),
+        ([''], 0),
+        (['SELECT relname FROM pg_class'], 0),
+        (['SELECT id FROM orders', 'SELECT set_config()'], 1),
+        (['SELECT id FROM orders', 'SELECT id FROM orders; DELETE FROM orders'], 1),
+        (['SELECT id FROM invoices'], 0),
+        (['SELECT internal_note FROM orders'], 0),
+        (['SELECT id FROM orders', 'SELECT internal_note FROM orders'], 1),
     ],
     ids=[
         'first-query-rejected', 'empty-query-rejected', 'system-table-rejected',
@@ -154,27 +148,54 @@ def test_sql_ask_database_retry(
     ],
 )
 def test_sql_ask_rejects_invalid_generated_sql(
-    sql_ask_client, monkeypatch, model_queries, expected_execution_calls,
+    sql_ask_client, monkeypatch, model_queries, expected_executions,
 ):
     chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
     execute = Mock(side_effect=sql_query.SqlExecutionError('Unknown column'))
     source = sql_query.SqlDataSource(
         schema={'tables': [{
-            'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}],
+            'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}] + [
+                {'name': name, 'data_type': 'text'} for name in SQL_TENANT
+            ],
         }]},
         execute=execute,
     )
     monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
 
     response = sql_ask_client.post(
-        '/sql/ask', json={'question': 'How many orders are there?', 'data_source_id': 'orders'},
+        '/sql/ask', json={
+            'question': 'List the order IDs', 'data_source_id': 'orders', 'tenant': SQL_TENANT,
+        },
     )
 
     assert response.status_code == 502
     assert response.json() == {'detail': 'Generated SQL failed validation'}
-    assert execute.call_args_list == expected_execution_calls
+    assert execute.call_count == expected_executions
     assert chat.call_count == len(model_queries)
+    for args in execute.call_args_list:
+        sql, params = args.args
+        assert 'WHERE "org_id" = $1 AND "workspace_id" = $2' in sql
+        assert params == ('org-1', 'workspace-1')
+
+
+@pytest.mark.parametrize(('tenant', 'status'), [
+    (None, 403), ({'org_id': 'org-1'}, 422), ({**SQL_TENANT, 'workspace_id': ' '}, 422),
+])
+def test_configured_sql_ask_requires_complete_tenant_scope(sql_ask_client, monkeypatch, tenant, status):
+    chat = Mock()
+    execute = Mock()
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    source = sql_query.SqlDataSource(schema={'tables': []}, execute=execute)
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+
+    response = sql_ask_client.post('/sql/ask', json={
+        'question': 'List the order IDs', 'data_source_id': 'orders', 'tenant': tenant,
+    })
+
+    assert response.status_code == status
+    chat.assert_not_called()
+    execute.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -215,18 +236,18 @@ def test_sql_result_summary_is_bounded():
     ids=['at-cap', 'over-cap'],
 )
 def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, result_size, truncated):
-    sql = 'SELECT id FROM orders ORDER BY id'
+    sql = 'SELECT 1 AS "id"'
     rows = [{'id': index} for index in range(result_size)]
     source = sql_query.SqlDataSource(
-        schema={'tables': [{
-            'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}],
-        }]},
-        execute=lambda _: rows,
+        schema={'tables': []},
+        execute=lambda _sql, _params: rows,
     )
     monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', Mock(return_value={'message': {'content': sql}}))
 
-    response = sql_ask_client.post('/sql/ask', json={'question': 'List orders', 'data_source_id': 'orders'})
+    response = sql_ask_client.post('/sql/ask', json={
+        'question': 'List orders', 'data_source_id': 'orders', 'tenant': SQL_TENANT,
+    })
 
     assert response.status_code == 200
     assert response.json() == {

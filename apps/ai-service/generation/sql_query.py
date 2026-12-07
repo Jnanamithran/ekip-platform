@@ -11,7 +11,7 @@ from data_sources.postgres import SqlExecutionError, execute_read_only_query
 from generation.generator import DEFAULT_MODEL, OLLAMA_CLIENT
 from generation.schema_prompt import DatabaseSchema
 from generation.sql_prompt import build_sql_prompt
-from generation.sql_validation import validate_generated_sql
+from generation.tenant_sql import SqlTenantScope, validate_tenant_sql
 
 
 SYSTEM_PROMPT = """Answer the question with one PostgreSQL SELECT using the supplied schema.
@@ -26,12 +26,13 @@ Return only the SQL query."""
 class SqlDataSource:
     """Trusted schema allowlist and executor for an authorized source.
 
-    The executor enforces connection and transaction restrictions. It raises
-    SqlExecutionError for a rejected statement after cleaning up its transaction.
+    The executor binds native PostgreSQL positional parameters, uses a trusted
+    search path for built-in routines, and enforces connection and transaction
+    restrictions. It raises SqlExecutionError after cleaning up a rejected transaction.
     """
 
     schema: DatabaseSchema | str
-    execute: Callable[[str], list[dict[str, JsonValue]]]
+    execute: Callable[[str, tuple[str, ...]], list[dict[str, JsonValue]]]
     default_schema: str = 'public'
 
     @classmethod
@@ -60,21 +61,23 @@ def _generate_sql(prompt: str) -> str:
 
 
 def query_with_retry(
-    question: str, data_source_id: str, source: SqlDataSource,
+    question: str, data_source_id: str, source: SqlDataSource, tenant: SqlTenantScope,
 ) -> tuple[str, list[dict[str, JsonValue]]]:
     schema = json.loads(source.schema) if isinstance(source.schema, str) else source.schema
     prompt = build_sql_prompt(question, data_source_id, schema)
-    sql = validate_generated_sql(
-        _generate_sql(prompt), schema, default_schema=source.default_schema,
+    generated_sql = _generate_sql(prompt)
+    sql, params = validate_tenant_sql(
+        generated_sql, schema, tenant, default_schema=source.default_schema,
     )
     try:
-        return sql, source.execute(sql)
+        return sql, source.execute(sql, params)
     except SqlExecutionError as error:
-        feedback = json.dumps({"failed_sql": sql, "database_error": str(error)})
+        feedback = json.dumps({"failed_sql": generated_sql, "database_error": str(error)})
 
-    corrected_sql = validate_generated_sql(
+    corrected_sql, params = validate_tenant_sql(
         _generate_sql(f"{prompt}\n\nDatabase execution feedback: {feedback}"),
         schema,
+        tenant,
         default_schema=source.default_schema,
     )
-    return corrected_sql, source.execute(corrected_sql)
+    return corrected_sql, source.execute(corrected_sql, params)
