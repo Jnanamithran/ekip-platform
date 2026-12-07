@@ -956,10 +956,11 @@ async function deleteDocument(req, res) {
       }
     }
 
+    for (const collection of VISUAL_VECTOR_COLLECTIONS) {
+      await deleteDocumentVectors(collection, id, req.user.org_id);
+    }
+
     if (document) {
-      for (const collection of VISUAL_VECTOR_COLLECTIONS) {
-        await deleteDocumentVectors(collection, id, req.user.org_id);
-      }
       if (document.storage_key) {
         try {
           await fs.unlink(storedDocumentPath(document.storage_key));
