@@ -16,6 +16,11 @@ from generation.sql_validation import (
         "SELECT 'a;b', $$c;d$$",
         "WITH recent AS (SELECT id FROM orders) SELECT * FROM recent",
         "SELECT id FROM orders WHERE EXISTS (SELECT 1 FROM customers)",
+        "SELECT COUNT(*), SUM(total), LOWER(MAX(status)) FROM orders",
+        "SELECT current_setting, order_pg_code FROM orders",
+        "SELECT 'pg_class', $$set_config()$$, 'lo_import()' /* pg_catalog */",
+        "WITH dblink(id) AS (SELECT 1) SELECT id FROM dblink",
+        'SELECT u & "flags" FROM orders',
     ],
 )
 def test_accepts_a_single_select(sql):
@@ -64,6 +69,55 @@ def test_rejects_writes_inside_select(sql):
 def test_rejects_invalid_sql(sql):
     with pytest.raises(SqlValidationError, match="could not be parsed"):
         validate_sql(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM pg_class",
+        'SELECT relname FROM "PG_Catalog"."PG_Class"',
+        "SELECT pg_type FROM orders",
+        "SELECT pg_typeof(id) FROM orders",
+        "SELECT id FROM orders WHERE EXISTS (SELECT 1 FROM pg_class)",
+        "WITH sample AS (SELECT relname FROM pg_class) SELECT * FROM sample",
+        "SELECT pg_catalog.count(*) FROM orders",
+    ],
+)
+def test_rejects_pg_prefixed_references(sql):
+    with pytest.raises(SqlValidationError, match=r"pg_\* objects"):
+        validate_sql(sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SET_CONFIG()",
+        'SELECT public."current_setting" /* comment */ ()',
+        "SELECT * FROM public.dblink()",
+        "SELECT public.dblink_connect()",
+        "SELECT lo_import()",
+        "SELECT lowrite()",
+        "SELECT COALESCE(nextval(), 0)",
+        "SELECT setval()",
+        "SELECT query_to_xml()",
+        "SELECT database_to_xmlschema()",
+        "SELECT to_regclass()",
+        "SELECT regclass('orders')",
+    ],
+)
+def test_rejects_restricted_functions(sql):
+    with pytest.raises(SqlValidationError, match="restricted functions"):
+        validate_sql(sql)
+
+
+def test_rejects_postgres_object_identifier_casts():
+    with pytest.raises(SqlValidationError, match="object identifier types"):
+        validate_sql("SELECT 'orders'::regclass")
+
+
+def test_rejects_unicode_escaped_identifiers():
+    with pytest.raises(SqlValidationError, match="Unicode-escaped identifiers"):
+        validate_sql(r'SELECT U&"order\005fcode" FROM orders')
 
 
 @pytest.fixture

@@ -129,6 +129,11 @@ def test_sql_ask_database_retry(
     [
         (['DROP TABLE orders'], []),
         ([''], []),
+        (['SELECT relname FROM pg_class'], []),
+        (
+            ['SELECT id FROM orders', 'SELECT set_config()'],
+            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"')],
+        ),
         (
             ['SELECT id FROM orders', 'SELECT id FROM orders; DELETE FROM orders'],
             [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"')],
@@ -141,7 +146,8 @@ def test_sql_ask_database_retry(
         ),
     ],
     ids=[
-        'first-query-rejected', 'empty-query-rejected', 'retry-query-rejected',
+        'first-query-rejected', 'empty-query-rejected', 'system-table-rejected',
+        'restricted-function-on-retry-rejected', 'retry-query-rejected',
         'table-rejected', 'column-rejected', 'retry-column-rejected',
     ],
 )
