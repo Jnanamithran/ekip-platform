@@ -59,6 +59,8 @@ def test_sql_ask_database_retry(
 ):
     chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    monkeypatch.setenv('SQL_MAX_ROWS', '2')
+    expected_executed = [f'{sql} LIMIT 2' for sql in expected_executed]
     example_question = 'Which order IDs exist?'
     monkeypatch.setenv('SQL_FEW_SHOT_EXAMPLES', json.dumps({
         'orders': [{'question': example_question, 'sql': 'SELECT id FROM orders'}],
@@ -127,6 +129,51 @@ def test_sql_ask_database_retry(
 
 
 @pytest.mark.parametrize(
+    ('clause', 'expected_limit', 'expected_ids'),
+    [('', 2, [2, 3]), (' LIMIT 8', 2, [2, 3]), (' LIMIT 1', 1, [2]), (' LIMIT 0', 0, [])],
+)
+def test_sql_ask_caps_database_query(sql_ask_client, monkeypatch, clause, expected_limit, expected_ids):
+    query = f'SELECT id FROM orders ORDER BY id{clause} OFFSET 1'
+    chat = Mock(return_value={'message': {'content': query}})
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    monkeypatch.setenv('SQL_MAX_ROWS', '2')
+
+    def execute(sql):
+        with closing(sqlite3.connect(':memory:')) as database:
+            database.row_factory = sqlite3.Row
+            database.executescript(
+                "ATTACH DATABASE ':memory:' AS sales; "
+                'CREATE TABLE sales.orders (id INTEGER); '
+                'INSERT INTO sales.orders VALUES (1), (2), (3), (4)'
+            )
+            return [dict(row) for row in database.execute(sql)]
+
+    executor = Mock(side_effect=execute)
+    source = sql_query.SqlDataSource(
+        schema={'tables': [{'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}]}]},
+        execute=executor,
+        default_schema='sales',
+    )
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+
+    response = sql_ask_client.post(
+        '/sql/ask', json={'question': 'Which orders are there?', 'data_source_id': 'orders'},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    expected_sql = (
+        'SELECT "orders"."id" AS "id" FROM "sales"."orders" AS "orders" '
+        f'ORDER BY "id" LIMIT {expected_limit} OFFSET 1'
+    )
+    executor.assert_called_once_with(expected_sql)
+    assert result['sql'] == expected_sql
+    assert result['rows'] == [{'id': order_id} for order_id in expected_ids]
+    assert result['row_count'] == len(expected_ids)
+    assert result['truncated'] is False
+
+
+@pytest.mark.parametrize(
     ('model_queries', 'expected_execution_calls'),
     [
         (['DROP TABLE orders'], []),
@@ -134,17 +181,17 @@ def test_sql_ask_database_retry(
         (['SELECT relname FROM pg_class'], []),
         (
             ['SELECT id FROM orders', 'SELECT set_config()'],
-            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"')],
+            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders" LIMIT 1000')],
         ),
         (
             ['SELECT id FROM orders', 'SELECT id FROM orders; DELETE FROM orders'],
-            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"')],
+            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders" LIMIT 1000')],
         ),
         (['SELECT id FROM invoices'], []),
         (['SELECT internal_note FROM orders'], []),
         (
             ['SELECT id FROM orders', 'SELECT internal_note FROM orders'],
-            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"')],
+            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders" LIMIT 1000')],
         ),
     ],
     ids=[
@@ -156,6 +203,7 @@ def test_sql_ask_database_retry(
 def test_sql_ask_rejects_invalid_generated_sql(
     sql_ask_client, monkeypatch, model_queries, expected_execution_calls,
 ):
+    monkeypatch.delenv('SQL_MAX_ROWS', raising=False)
     chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
     execute = Mock(side_effect=sql_query.SqlExecutionError('Unknown column'))
@@ -216,6 +264,7 @@ def test_sql_result_summary_is_bounded():
 )
 def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, result_size, truncated):
     sql = 'SELECT id FROM orders ORDER BY id'
+    monkeypatch.delenv('SQL_MAX_ROWS', raising=False)
     rows = [{'id': index} for index in range(result_size)]
     source = sql_query.SqlDataSource(
         schema={'tables': [{
@@ -231,7 +280,7 @@ def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, result_size, tr
     assert response.status_code == 200
     assert response.json() == {
         'sql': 'SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders" '
-        'ORDER BY "id"',
+        'ORDER BY "id" LIMIT 1000',
         'rows': rows[:100],
         'row_count': 100,
         'truncated': truncated,
