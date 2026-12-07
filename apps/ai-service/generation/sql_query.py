@@ -3,9 +3,11 @@
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 from pydantic import JsonValue
 
+from data_sources.postgres import SqlExecutionError, execute_read_only_query
 from generation.generator import DEFAULT_MODEL, OLLAMA_CLIENT
 from generation.schema_prompt import DatabaseSchema
 from generation.sql_prompt import build_sql_prompt
@@ -19,10 +21,6 @@ If execution feedback is supplied, correct the failed query while answering the 
 Return only the SQL query."""
 
 
-class SqlExecutionError(Exception):
-    """A rejected query with a database diagnostic suitable to share with the model."""
-
-
 @dataclass(frozen=True)
 class SqlDataSource:
     """Schema and executor for an authorized source.
@@ -33,6 +31,16 @@ class SqlDataSource:
 
     schema: DatabaseSchema | str
     execute: Callable[[str], list[dict[str, JsonValue]]]
+
+    @classmethod
+    def postgres(
+        cls, schema: DatabaseSchema | str, dsn: str, *, statement_timeout_ms: int = 5_000,
+    ) -> "SqlDataSource":
+        """Build an executor for a PostgreSQL source the caller has authorized."""
+        return cls(
+            schema=schema,
+            execute=partial(execute_read_only_query, dsn, statement_timeout_ms=statement_timeout_ms),
+        )
 
 
 def _generate_sql(prompt: str) -> str:
