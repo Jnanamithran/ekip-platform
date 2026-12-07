@@ -107,6 +107,40 @@ Ingestion takes the file, document identifier, RBAC metadata, and the
 forwarded user token. Ask requests include query, RBAC context, token, and
 request/progress information as used by the backend.
 
+#### Structured SQL results
+
+The planned structured result for `POST /sql/ask` carries the data for the
+results table and chart. The current endpoint returns `sql`, `rows`,
+`row_count`, and `summary`.
+
+| Field | Format |
+| --- | --- |
+| `columns` | Array of unique column names in display order. |
+| `rows` | Array of JSON objects. Each row has one value for every name in `columns`, with SQL `NULL` represented as JSON `null`. Use `[]` for an empty result and retain the column names. |
+| `truncated` | Boolean. `true` when the row cap omits at least one row from the query result. `false` when all rows are included, even if the result size equals the cap. |
+| `chart_hint` | Optional chart recommendation, represented by `null` or an object with `type` (`bar`, `line`, or `pie`), `label_column`, and `value_column`. Both column names must appear in `columns`, and the value column supplies numeric data. |
+
+All four fields are present. Use `chart_hint: null` when there is no chart
+recommendation. The table always uses `columns` to order cells.
+
+An example result for “How many orders are open in each region?”
+
+```json
+{
+  "columns": ["region", "open_orders"],
+  "rows": [
+    {"region": "North", "open_orders": 42},
+    {"region": "South", "open_orders": 27}
+  ],
+  "truncated": false,
+  "chart_hint": {
+    "type": "bar",
+    "label_column": "region",
+    "value_column": "open_orders"
+  }
+}
+```
+
 ### Visual service (`:8001`)
 
 | Method and path | Purpose |
