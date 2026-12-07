@@ -1,0 +1,33 @@
+"""Execute generated queries against PostgreSQL."""
+
+import psycopg
+from psycopg.rows import dict_row
+from pydantic import JsonValue
+from pydantic_core import to_jsonable_python
+
+
+class SqlExecutionError(Exception):
+    """A rejected query with a database diagnostic suitable to share with the model."""
+
+
+def execute_read_only_query(
+    dsn: str, sql: str, *, statement_timeout_ms: int,
+) -> list[dict[str, JsonValue]]:
+    """Execute one statement in a fresh, time-limited, read-only transaction."""
+    if statement_timeout_ms <= 0:
+        raise ValueError("statement_timeout_ms must be positive")
+
+    try:
+        with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as connection:
+            with connection.transaction(force_rollback=True):
+                connection.execute("SET TRANSACTION READ ONLY")
+                connection.execute(
+                    "SELECT pg_catalog.set_config('statement_timeout', %s, true)",
+                    (f"{statement_timeout_ms}ms",),
+                )
+                # The extended query protocol accepts only one statement.
+                rows = connection.execute(sql, prepare=True).fetchall()
+    except psycopg.Error as error:
+        raise SqlExecutionError(error.diag.message_primary or "PostgreSQL query failed") from error
+
+    return to_jsonable_python(rows, bytes_mode="base64", fallback=str)
