@@ -32,6 +32,7 @@ def test_sql_ask_returns_stub(sql_ask_client):
         'sql': None,
         'rows': [],
         'row_count': 0,
+        'truncated': False,
         'summary': 'No rows were returned. SQL question answering is still under development.',
     }
 
@@ -118,6 +119,7 @@ def test_sql_ask_database_retry(
             'sql': expected_executed[-1],
             'rows': [{'total': 1}],
             'row_count': 1,
+            'truncated': False,
             'summary': 'Returned 1 row. That row shows 1 for total.',
         }
     else:
@@ -205,6 +207,35 @@ def test_sql_result_summary_is_bounded():
     assert result['summary'] == (
         f'Returned 1 row. That row shows "{"x" * 40}…" for notes and 12 for order count.'
     )
+
+
+@pytest.mark.parametrize(
+    ('result_size', 'truncated'),
+    [(100, False), (101, True)],
+    ids=['at-cap', 'over-cap'],
+)
+def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, result_size, truncated):
+    sql = 'SELECT id FROM orders ORDER BY id'
+    rows = [{'id': index} for index in range(result_size)]
+    source = sql_query.SqlDataSource(
+        schema={'tables': [{
+            'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}],
+        }]},
+        execute=lambda _: rows,
+    )
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', Mock(return_value={'message': {'content': sql}}))
+
+    response = sql_ask_client.post('/sql/ask', json={'question': 'List orders', 'data_source_id': 'orders'})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        'sql': sql,
+        'rows': rows[:100],
+        'row_count': 100,
+        'truncated': truncated,
+        'summary': 'Returned 100 rows. The first row shows 0 for id.',
+    }
 
 
 @pytest.mark.parametrize('field', ['question', 'data_source_id'])
