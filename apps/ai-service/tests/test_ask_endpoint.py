@@ -48,6 +48,7 @@ def test_sql_ask_returns_stub(sql_ask_client):
 def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expected_status):
     chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    monkeypatch.setenv('SQL_MAX_ROWS', '2')
     example_question = 'Which order IDs exist?'
     monkeypatch.setenv('SQL_FEW_SHOT_EXAMPLES', json.dumps({
         'orders': [{'question': example_question, 'sql': 'SELECT id FROM orders'}],
@@ -78,7 +79,7 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
     response = sql_ask_client.post('/sql/ask', json={'question': question, 'data_source_id': 'orders'})
 
     assert response.status_code == expected_status
-    assert executed == model_queries
+    assert executed == [f'{sql} LIMIT 2' for sql in model_queries]
     assert chat.call_count == len(model_queries)
     first_prompt = chat.call_args_list[0].kwargs['messages'][1]['content']
     assert question in first_prompt
@@ -89,13 +90,13 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
         assert retry_prompt.startswith(first_prompt)
         feedback = json.loads(retry_prompt.split('\n\nDatabase execution feedback: ')[1])
         assert feedback == {
-            'failed_sql': model_queries[0],
+            'failed_sql': executed[0],
             'database_error': 'no such column: missing',
         }
 
     if expected_status == 200:
         assert response.json() == {
-            'sql': model_queries[-1],
+            'sql': executed[-1],
             'rows': [{'total': 1}],
             'row_count': 1,
             'summary': 'Returned 1 row. That row shows 1 for total.',
@@ -105,13 +106,49 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
 
 
 @pytest.mark.parametrize(
+    ('clause', 'expected_limit', 'expected_ids'),
+    [('', 2, [2, 3]), (' LIMIT 8', 2, [2, 3]), (' LIMIT 1', 1, [2]), (' LIMIT 0', 0, [])],
+)
+def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, clause, expected_limit, expected_ids):
+    select = 'SELECT id FROM orders ORDER BY id'
+    query = f'{select}{clause} OFFSET 1'
+    chat = Mock(return_value={'message': {'content': query}})
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    monkeypatch.setenv('SQL_MAX_ROWS', '2')
+
+    def execute(sql):
+        with closing(sqlite3.connect(':memory:')) as database:
+            database.row_factory = sqlite3.Row
+            database.executescript(
+                'CREATE TABLE orders (id INTEGER); INSERT INTO orders VALUES (1), (2), (3), (4)'
+            )
+            return [dict(row) for row in database.execute(sql)]
+
+    executor = Mock(side_effect=execute)
+    source = sql_query.SqlDataSource(schema={'tables': []}, execute=executor)
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+
+    response = sql_ask_client.post(
+        '/sql/ask', json={'question': 'Which orders are there?', 'data_source_id': 'orders'},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    expected_sql = f'{select} LIMIT {expected_limit} OFFSET 1'
+    executor.assert_called_once_with(expected_sql)
+    assert result['sql'] == expected_sql
+    assert result['rows'] == [{'id': order_id} for order_id in expected_ids]
+    assert result['row_count'] == len(expected_ids)
+
+
+@pytest.mark.parametrize(
     ('model_queries', 'expected_execution_calls'),
     [
         (['DROP TABLE orders'], []),
         ([''], []),
         (
             ['SELECT missing FROM orders', 'SELECT id FROM orders; DELETE FROM orders'],
-            [call('SELECT missing FROM orders')],
+            [call('SELECT missing FROM orders LIMIT 1000')],
         ),
     ],
     ids=['first-query-rejected', 'empty-query-rejected', 'retry-query-rejected'],
@@ -119,6 +156,7 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
 def test_sql_ask_rejects_invalid_generated_sql(
     sql_ask_client, monkeypatch, model_queries, expected_execution_calls,
 ):
+    monkeypatch.delenv('SQL_MAX_ROWS', raising=False)
     chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
     execute = Mock(side_effect=sql_query.SqlExecutionError('Unknown column'))
