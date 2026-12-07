@@ -44,9 +44,9 @@ is missing or incorrect.
 Then build and start:
 
 ```powershell
-docker compose --profile ai up --build -d
-docker compose ps
-docker compose exec ollama ollama pull llama3.2:3b
+docker compose up --build -d frontend ai-service
+docker compose --profile ai ps
+docker compose --profile ai exec ollama ollama pull llama3.2:3b
 ```
 
 The backend container applies Prisma migrations at startup. Initial image
@@ -59,13 +59,9 @@ builds and model downloads can take a while. Once ready:
 
 ### GPU limitation and text-only development
 
-The Compose `ai` profile includes the visual service, which reserves an
-NVIDIA GPU. If the host does not provide a compatible GPU runtime, that
-service can prevent the full profile from starting. For text-only work, either
-run the application processes locally with PostgreSQL, Qdrant, and Ollama
-installed on Windows or adjust the local Compose profile to omit the visual
-service. Scanned-page visual indexing will not be available in a text-only
-setup.
+The startup command above selects the text stack. For scanned-page indexing,
+add `ai-service-visual` to the `up` command on a host with an NVIDIA GPU and
+Docker GPU support.
 
 Do not concurrently run a Compose service and a local instance of that same
 service; both attempt to bind the same host port.
@@ -154,10 +150,10 @@ GPU-enabled Docker setup or run without the visual service.
 ## Stop and persistence
 
 ```powershell
-docker compose down
+docker compose --profile ai down
 ```
 
-This stops containers but preserves named volumes. `docker compose down -v`
+This stops containers and preserves named volumes. `docker compose --profile ai down -v`
 deletes persisted database, Qdrant, Ollama, and upload data. Use it only when
 you explicitly intend to discard all of that data.
 

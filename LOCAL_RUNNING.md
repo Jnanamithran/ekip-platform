@@ -1,7 +1,9 @@
-﻿# Running EKIP Fully Locally (No Docker)
+# Running EKIP Fully Locally (No Docker)
 
 This guide runs every part of EKIP on your Windows machine without Docker:
 frontend, backend, text AI service, optional visual AI service, PostgreSQL, Qdrant, and Ollama.
+
+Start each terminal in the repository root unless a step changes directories.
 
 ## 0. Quick start (offline / already installed)
 
@@ -26,26 +28,26 @@ ollama serve
 
 ### Terminal 4 — Backend
 ```powershell
-cd d:\Program\ekip-platform\apps\backend
+Set-Location .\apps\backend
 npm run dev
 ```
 
 ### Terminal 5 — Text AI service
 ```powershell
-cd d:\Program\ekip-platform\apps\ai-service
+Set-Location .\apps\ai-service
 .\.venv\Scripts\activate
 python -m uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
 ### Terminal 6 — Frontend
 ```powershell
-cd d:\Program\ekip-platform\apps\frontend
+Set-Location .\apps\frontend
 npm run dev
 ```
 
 ### Terminal 7 — Optional visual AI service (GPU required)
 ```powershell
-cd d:\Program\ekip-platform\apps\ai-service-visual
+Set-Location .\apps\ai-service-visual
 .\.venv\Scripts\activate
 python -m uvicorn main:app --host 0.0.0.0 --port 8001
 ```
@@ -58,29 +60,18 @@ Then open `http://localhost:5173`.
 
 Install these once:
 
-- **Node.js 18+** and npm
-- **Python 3.11+** and pip
-- **PostgreSQL 15/16** (running locally on `:5432`)
+- **Node.js 20.19+ on the 20.x line or 22.12+** and npm
+- **Python 3.11** and pip
+- **PostgreSQL 16** (running locally on `:5432`)
 - **Qdrant** binary (runs on `:6333`)
 - **Ollama** (runs on `:11434`) with model `llama3.2:3b`
 - Optional for visual service: NVIDIA GPU + CUDA + torch
 
 ## 2. Environment files
 
-From the repository root:
-
-```powershell
-cd d:\Program\ekip-platform
-```
-
-### Root `.env`
-
-```powershell
-@"
-JWT_SECRET=change-this-to-a-long-random-string-minimum-32-chars
-AI_SERVICE_API_KEY=generate-a-random-shared-service-key
-"@ | Set-Content -Path .env -Encoding ASCII
-```
+Generate separate random values for `JWT_SECRET` and `AI_SERVICE_API_KEY`
+with the [PowerShell example](README.md#quickstart). Use those values in the
+service-specific files below.
 
 ### Backend `apps/backend/.env`
 
@@ -136,15 +127,15 @@ If you run the visual service, create its env file with at least:
 ```dotenv
 AI_SERVICE_API_KEY=generate-a-random-shared-service-key
 QDRANT_URL=http://localhost:6333
-VISUAL_STORAGE=d:/Program/ekip-platform/apps/backend/uploads/visual
+VISUAL_STORAGE=C:/path/to/ekip-platform/apps/backend/uploads/visual
 COLPALI_MODEL=vidore/colpali-v1.2
 QWEN_MODEL=Qwen/Qwen2-VL-2B-Instruct
-HF_HOME=D:/HF-Cache
+HF_HOME=C:/path/to/hugging-face-cache
 ```
 
-> **Storage sharing:** the backend serves page images from
-> `UPLOAD_STORAGE_DIR/visual/...`. Keep `VISUAL_STORAGE` pointing at the
-> same directory (the default `uploads/visual` only matches in Docker).
+Replace the example paths with your local paths. The backend serves page
+images from `UPLOAD_STORAGE_DIR/visual/...`, so point `VISUAL_STORAGE` to the
+same directory.
 
 ## 3. PostgreSQL
 
@@ -178,31 +169,36 @@ Start-Process -FilePath "$env:USERPROFILE\Desktop\qdrant.exe" -WorkingDirectory 
 
 ## 5. Ollama
 
-Start Ollama and pull the model:
+Keep Ollama running in its own terminal.
 
 ```powershell
 ollama serve
+```
+
+Use another terminal to download the model.
+
+```powershell
 ollama pull llama3.2:3b
 ```
 
-Keep `ollama serve` running in its own terminal.
 ## 6. Backend (Express + Prisma)
 
 ```powershell
-cd d:\Program\ekip-platform\apps\backend
+Set-Location .\apps\backend
 npm ci
 npx prisma migrate deploy --schema src/prisma/schema.prisma
-node src/prisma/seed.js
 npm run dev
 ```
 
 - Backend runs at `http://localhost:5000`.
-- `seed.js` creates the demo admin account using `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` from `.env`.
+- Create the first Owner account through signup. To seed a demo account instead,
+  set `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` in `.env` and run
+  `node src/prisma/seed.js` from `apps/backend`.
 
 ## 7. Text AI service (FastAPI)
 
 ```powershell
-cd d:\Program\ekip-platform\apps\ai-service
+Set-Location .\apps\ai-service
 python -m venv .venv
 .\.venv\Scripts\activate
 pip install -r requirements.txt
@@ -221,8 +217,8 @@ Text AI service runs at `http://localhost:8000`.
 ## 8. Frontend (React + Vite)
 
 ```powershell
-cd d:\Program\ekip-platform\apps\frontend
-npm install
+Set-Location .\apps\frontend
+npm ci
 npm run dev
 ```
 
@@ -233,7 +229,7 @@ Frontend runs at `http://localhost:5173`.
 Requires a CUDA-capable GPU. Install torch first:
 
 ```powershell
-cd d:\Program\ekip-platform\apps\ai-service-visual
+Set-Location .\apps\ai-service-visual
 python -m venv .venv
 .\.venv\Scripts\activate
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
@@ -279,7 +275,7 @@ GPU memory, so loading weights into GPU memory may still take time per request.
 After all services are running:
 
 1. Open `http://localhost:5173`
-2. Sign up or log in (demo admin: `admin@test.com` / `Pla@thottam1` if seeded)
+2. Sign up or log in with the demo account you seeded
 3. Upload a PDF, DOCX, XLSX, or TXT document
 4. Wait for indexing to finish
 5. Ask a question on the search page
@@ -386,11 +382,11 @@ After resetting Qdrant or PostgreSQL, restart the services that use them:
 
 ```powershell
 # Backend
-cd d:\Program\ekip-platform\apps\backend
+Set-Location .\apps\backend
 npm run dev
 
 # Text AI service
-cd d:\Program\ekip-platform\apps\ai-service
+Set-Location .\apps\ai-service
 python -m uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
@@ -407,40 +403,45 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000
 
 ---
 
-## 17. Verified local run (no Docker)
+## Tests
 
-The following commands were verified on this machine:
+Run the same text AI unit tests as CI from the repository root. This selection
+uses mocked services. Other scripts in the test directory need live services or
+local fixtures.
 
-### Services
 ```powershell
-# Text AI service
-cd d:\Program\ekip-platform\apps\ai-service
-.\.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000
-
-# Visual AI service
-cd d:\Program\ekip-platform\apps\ai-service-visual
-.\.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8001
+Push-Location .\apps\ai-service
+.\.venv\Scripts\python.exe -m pip install pytest pytest-asyncio
+$unitTests = @(
+    'tests/test_ask_endpoint.py'
+    'tests/test_citation_extractor.py'
+    'tests/test_ingest_endpoint.py'
+    'tests/test_pdf_parser_ocr.py'
+    'tests/test_retrieval.py'
+    'tests/test_qdrant_retry.py'
+    'tests/test_schema_prompt.py'
+    'tests/test_sql_prompt.py'
+    'tests/test_sql_validation.py'
+    'tests/test_tenant_sql.py'
+)
+.\.venv\Scripts\python.exe -m pytest @unitTests -q
+Pop-Location
 ```
 
-### Health checks
-```powershell
-curl.exe -s http://localhost:8000/health
-curl.exe -s http://localhost:8001/health
-```
+Run the optional visual tests after installing the visual service dependencies.
 
-### Tests
 ```powershell
-cd d:\Program\ekip-platform\apps\ai-service
+Push-Location .\apps\ai-service-visual
+.\.venv\Scripts\python.exe -m pip install pytest pytest-asyncio
 .\.venv\Scripts\python.exe -m pytest -q
-
-cd d:\Program\ekip-platform\apps\ai-service-visual
-.\.venv\Scripts\python.exe -m pytest -q
+Pop-Location
 ```
-Visual service tests: **18 passed**. Text AI service tests: **39 passed**.
 
-### Visual ingest (ColPali)
-```powershell
-cd d:\Program\ekip-platform
-.\apps\ai-service-visual\.venv\Scripts\python.exe -c "import httpx,json,uuid; rbac={'org_id':'org-1','workspace_id':'workspace-1','department_id':'department-1','allowed_role_ids':['role-1'],'uploaded_by':'user-1'}; doc_id=str(uuid.uuid4()); files={'file':('test.pdf',open('apps/ai-service/tests/fixtures/test.pdf','rb'),'application/pdf')}; data={'rbac':json.dumps(rbac),'document_id':doc_id}; h={'x-ekip-service-key':'<AI_SERVICE_API_KEY>'}; r=httpx.Client(timeout=300).post('http://localhost:8001/visual/ingest',data=data,files=files,headers=h); print(r.status_code); print(r.text)"
-```
-Expected: HTTP 200 with `pages_upserted` (3 for the bundled test PDF) and `pipeline: visual`.
+See the [CI workflow](.github/workflows/ci.yml) for the PostgreSQL integration
+test setup.
+
+### Visual ingest smoke check
+
+Start the visual service, upload a sample image-only PDF from **Documents**,
+and verify that indexing finishes. Ask a question in **Search** and open the
+cited page.

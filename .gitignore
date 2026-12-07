@@ -40,4 +40,5 @@ apps/ai-service/tests/fixtures/*.docx
 apps/ai-service/tests/fixtures/*.xlsx
 
 # Local Git worktrees
+/.worktrees/
 /.*-worktree/
