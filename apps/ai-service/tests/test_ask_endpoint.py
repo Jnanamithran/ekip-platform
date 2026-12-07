@@ -146,12 +146,20 @@ def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, clause, expecte
     [
         (['DROP TABLE orders'], []),
         ([''], []),
+        (['SELECT relname FROM pg_class'], []),
+        (
+            ['SELECT missing FROM orders', 'SELECT set_config()'],
+            [call('SELECT missing FROM orders LIMIT 1000')],
+        ),
         (
             ['SELECT missing FROM orders', 'SELECT id FROM orders; DELETE FROM orders'],
             [call('SELECT missing FROM orders LIMIT 1000')],
         ),
     ],
-    ids=['first-query-rejected', 'empty-query-rejected', 'retry-query-rejected'],
+    ids=[
+        'first-query-rejected', 'empty-query-rejected', 'system-table-rejected',
+        'restricted-function-on-retry-rejected', 'retry-query-rejected',
+    ],
 )
 def test_sql_ask_rejects_invalid_generated_sql(
     sql_ask_client, monkeypatch, model_queries, expected_execution_calls,
