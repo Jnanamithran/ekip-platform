@@ -37,11 +37,13 @@ class SqlDataSource:
     @classmethod
     def postgres(
         cls, schema: DatabaseSchema | str, dsn: str, *, statement_timeout_ms: int = 5_000,
+        default_schema: str = 'public',
     ) -> "SqlDataSource":
         """Build an executor for a PostgreSQL source the caller has authorized."""
         return cls(
             schema=schema,
             execute=partial(execute_read_only_query, dsn, statement_timeout_ms=statement_timeout_ms),
+            default_schema=default_schema,
         )
 
 

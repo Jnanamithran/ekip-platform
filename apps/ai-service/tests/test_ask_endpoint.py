@@ -230,7 +230,8 @@ def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, result_size, tr
 
     assert response.status_code == 200
     assert response.json() == {
-        'sql': sql,
+        'sql': 'SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders" '
+        'ORDER BY "id"',
         'rows': rows[:100],
         'row_count': 100,
         'truncated': truncated,
