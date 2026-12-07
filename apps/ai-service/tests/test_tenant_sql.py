@@ -92,7 +92,7 @@ def postgres():
 ])
 def test_postgres_reads_only_the_authenticated_tenant(postgres, generated_sql, expected):
     dsn, schema = postgres
-    sql, params = validate_tenant_sql(generated_sql, SCHEMA, TENANT, default_schema=schema)
+    sql, params = validate_tenant_sql(generated_sql, SCHEMA, TENANT, default_schema=schema, max_rows=2)
 
     assert TENANT.org_id not in sql
     assert params == (TENANT.org_id, TENANT.workspace_id)

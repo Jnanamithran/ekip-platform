@@ -31,10 +31,13 @@ class SqlTenantScope(BaseModel):
 
 def validate_tenant_sql(
     sql: str, allowed_schema: DatabaseSchema, tenant: SqlTenantScope, *, default_schema: str,
+    max_rows: int | None = None,
 ) -> tuple[str, tuple[str, ...]]:
     """Return executable SQL and its native PostgreSQL positional parameters."""
     params = (tenant.org_id, tenant.workspace_id)
-    select = validate_generated_select(sql, allowed_schema, default_schema=default_schema)
+    select = validate_generated_select(
+        sql, allowed_schema, default_schema=default_schema, max_rows=max_rows,
+    )
     if select.find(exp.Parameter, exp.Placeholder):
         raise SqlValidationError('Generated SQL cannot supply bind parameters.')
     if select.find(exp.Anonymous, exp.Operator) or any(

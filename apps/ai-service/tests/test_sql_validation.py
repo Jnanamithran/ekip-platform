@@ -72,6 +72,38 @@ def test_rejects_invalid_sql(sql):
 
 
 @pytest.mark.parametrize(
+    ("clause", "expected_clause"),
+    [
+        ("", " LIMIT 3"),
+        (" LIMIT ALL", " LIMIT 3"),
+        (" LIMIT NULL", " LIMIT 3"),
+        (" LIMIT 20 OFFSET 1", " LIMIT 3 OFFSET 1"),
+        (" LIMIT 3", " LIMIT 3"),
+        (" limit 2; -- already capped", " LIMIT 2"),
+        (" LIMIT 0", " LIMIT 0"),
+        (" LIMIT (1 + 1)", " LIMIT LEAST((1 + 1), CAST(3 AS BIGINT))"),
+        (" LIMIT -1", " LIMIT LEAST(-1, CAST(3 AS BIGINT))"),
+        (" FETCH FIRST 20 ROWS ONLY", " LIMIT 3"),
+        (" OFFSET 1 ROWS FETCH NEXT ROW ONLY", " OFFSET 1 FETCH NEXT ROWS ONLY"),
+        (" FETCH FIRST 2 ROWS WITH TIES", " LIMIT 2"),
+        (" FETCH FIRST 20 ROWS WITH TIES", " LIMIT 3"),
+    ],
+)
+def test_enforces_top_level_row_limit(allowed_schema, clause, expected_clause):
+    select = "SELECT id FROM orders ORDER BY id"
+    original = validate_generated_sql(select, allowed_schema, default_schema='sales')
+    capped = validate_generated_sql(select + clause, allowed_schema, default_schema='sales', max_rows=3)
+    assert capped == original + expected_clause
+
+
+def test_leaves_nested_limits_in_place(allowed_schema):
+    select = "WITH recent AS (SELECT id FROM orders LIMIT 7) SELECT id FROM recent"
+    original = validate_generated_sql(select, allowed_schema, default_schema='sales')
+    capped = validate_generated_sql(select, allowed_schema, default_schema='sales', max_rows=3)
+    assert capped == original + " LIMIT 3"
+
+
+@pytest.mark.parametrize(
     "sql",
     [
         "SELECT * FROM pg_class",

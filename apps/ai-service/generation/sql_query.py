@@ -1,6 +1,7 @@
 """Generate SQL and retry it once with feedback from the database."""
 
 import json
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -63,11 +64,16 @@ def _generate_sql(prompt: str) -> str:
 def query_with_retry(
     question: str, data_source_id: str, source: SqlDataSource, tenant: SqlTenantScope,
 ) -> tuple[str, list[dict[str, JsonValue]]]:
+    max_rows = int(os.getenv("SQL_MAX_ROWS", "1000"))
+    if not 0 < max_rows <= 2**63 - 1:
+        raise ValueError("SQL_MAX_ROWS must be a positive PostgreSQL bigint")
+
     schema = json.loads(source.schema) if isinstance(source.schema, str) else source.schema
     prompt = build_sql_prompt(question, data_source_id, schema)
     generated_sql = _generate_sql(prompt)
     sql, params = validate_tenant_sql(
         generated_sql, schema, tenant, default_schema=source.default_schema,
+        max_rows=max_rows,
     )
     try:
         return sql, source.execute(sql, params)
@@ -79,5 +85,6 @@ def query_with_retry(
         schema,
         tenant,
         default_schema=source.default_schema,
+        max_rows=max_rows,
     )
     return corrected_sql, source.execute(corrected_sql, params)
