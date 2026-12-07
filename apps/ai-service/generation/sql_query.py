@@ -9,6 +9,7 @@ from pydantic import JsonValue
 from generation.generator import DEFAULT_MODEL, OLLAMA_CLIENT
 from generation.schema_prompt import DatabaseSchema
 from generation.sql_prompt import build_sql_prompt
+from generation.sql_validation import validate_sql
 
 
 SYSTEM_PROMPT = """Write one PostgreSQL SELECT query to answer the question using the supplied schema.
@@ -43,8 +44,7 @@ def _generate_sql(prompt: str) -> str:
         options={"temperature": 0},
     )
     sql = response["message"]["content"].strip()
-    if not sql:
-        raise ValueError("The model did not return a SQL query")
+    validate_sql(sql)
     return sql
 
 

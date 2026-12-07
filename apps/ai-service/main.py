@@ -32,6 +32,7 @@ from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
 from generation.generator import generate_answer
 from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
+from generation.sql_validation import SqlValidationError
 from citations.extractor import extract_citations
 from ingestion.service import ingest_document
 from ingestion.schema import FileType
@@ -363,6 +364,8 @@ def ask_sql(
 
     try:
         sql, rows = query_with_retry(request.question, request.data_source_id, source)
+    except SqlValidationError as error:
+        raise HTTPException(status_code=502, detail='Generated SQL failed validation') from error
     except SqlExecutionError as error:
         raise HTTPException(status_code=502, detail='SQL query failed after one retry') from error
 
