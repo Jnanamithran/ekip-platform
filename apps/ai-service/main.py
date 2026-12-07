@@ -33,6 +33,7 @@ from reranking.reranker import rerank
 from generation.generator import generate_answer
 from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
 from generation.sql_validation import SqlValidationError
+from generation.tenant_sql import SqlTenantScope
 from citations.extractor import extract_citations
 from ingestion.service import ingest_document
 from ingestion.schema import FileType
@@ -117,6 +118,7 @@ class AskResponse(BaseModel):
 class SqlAskRequest(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     data_source_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    tenant: SqlTenantScope | None = None
 
 
 class SqlAskResponse(BaseModel):
@@ -346,7 +348,7 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def get_sql_data_source(request: SqlAskRequest) -> SqlDataSource | None:
-    """Resolve an authorized source when a provider is configured."""
+    """Resolve a source authorized for the backend-supplied tenant when configured."""
     return None
 
 
@@ -363,9 +365,11 @@ def ask_sql(
             rows=[],
             row_count=0,
         )
+    if request.tenant is None:
+        raise HTTPException(status_code=403, detail='SQL queries require an organization and workspace')
 
     try:
-        sql, rows = query_with_retry(request.question, request.data_source_id, source)
+        sql, rows = query_with_retry(request.question, request.data_source_id, source, request.tenant)
     except SqlValidationError as error:
         raise HTTPException(status_code=502, detail='Generated SQL failed validation') from error
     except SqlExecutionError as error:

@@ -127,6 +127,21 @@ def validate_generated_sql(
     Use trusted schema metadata for the selected data source. Unqualified table
     names refer to default_schema, independently of the connection's search path.
     """
+    try:
+        return validate_generated_select(
+            sql, allowed_schema, default_schema=default_schema, max_rows=max_rows,
+        ).sql(
+            dialect='postgres', unsupported_level=sqlglot.ErrorLevel.RAISE,
+        )
+    except (SqlglotError, RecursionError) as error:
+        raise SqlValidationError('Generated SQL could not be rendered.') from error
+
+
+def validate_generated_select(
+    sql: str, allowed_schema: DatabaseSchema, *, default_schema: str,
+    max_rows: int | None = None,
+) -> exp.Select:
+    """Bind the parsed SELECT to the trusted table and column allowlist."""
     select = normalize_identifiers(validate_sql(sql), dialect='postgres')
     allowed: dict[str, dict[str, dict[str, str]]] = {}
     for table in allowed_schema['tables']:
@@ -147,7 +162,7 @@ def validate_generated_sql(
         _check_columns(qualified, allowed)
         if max_rows is not None:
             _apply_row_limit(qualified, max_rows)
-        return qualified.sql(dialect='postgres', unsupported_level=sqlglot.ErrorLevel.RAISE)
+        return qualified
     except (SqlglotError, RecursionError) as error:
         raise SqlValidationError('Generated SQL has an unresolved table or column.') from error
 
