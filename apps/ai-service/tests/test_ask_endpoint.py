@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import closing
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import httpx
 import pytest
@@ -102,6 +102,37 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
         }
     else:
         assert response.json() == {'detail': 'SQL query failed after one retry'}
+
+
+@pytest.mark.parametrize(
+    ('model_queries', 'expected_execution_calls'),
+    [
+        (['DROP TABLE orders'], []),
+        ([''], []),
+        (
+            ['SELECT missing FROM orders', 'SELECT id FROM orders; DELETE FROM orders'],
+            [call('SELECT missing FROM orders')],
+        ),
+    ],
+    ids=['first-query-rejected', 'empty-query-rejected', 'retry-query-rejected'],
+)
+def test_sql_ask_rejects_invalid_generated_sql(
+    sql_ask_client, monkeypatch, model_queries, expected_execution_calls,
+):
+    chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    execute = Mock(side_effect=sql_query.SqlExecutionError('Unknown column'))
+    source = sql_query.SqlDataSource(schema={'tables': []}, execute=execute)
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+
+    response = sql_ask_client.post(
+        '/sql/ask', json={'question': 'How many orders are there?', 'data_source_id': 'orders'},
+    )
+
+    assert response.status_code == 502
+    assert response.json() == {'detail': 'Generated SQL failed validation'}
+    assert execute.call_args_list == expected_execution_calls
+    assert chat.call_count == len(model_queries)
 
 
 @pytest.mark.parametrize(
