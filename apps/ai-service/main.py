@@ -20,16 +20,18 @@ import tempfile
 import uuid
 import asyncio
 import httpx
+from itertools import islice
 from pathlib import Path
 from typing import Annotated, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from pydantic import BaseModel, JsonValue, StringConstraints, ValidationError
+from pydantic import BaseModel, JsonValue, StringConstraints, ValidationError, computed_field
 
 from retrieval.schema import RBACContext
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
 from generation.generator import generate_answer
+from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
 from citations.extractor import extract_citations
 from ingestion.service import ingest_document
 from ingestion.schema import FileType
@@ -119,7 +121,34 @@ class SqlAskResponse(BaseModel):
     sql: str | None
     rows: list[dict[str, JsonValue]]
     row_count: int
-    summary: str
+
+    @computed_field
+    @property
+    def summary(self) -> str:
+        if not self.rows:
+            if self.sql is None:
+                return 'No rows were returned. SQL question answering is still under development.'
+            return 'No rows were returned.'
+
+        row_count = len(self.rows)
+        result = 'Returned 1 row.' if row_count == 1 else f'Returned {row_count} rows.'
+        if not self.rows[0]:
+            return result
+
+        fields = []
+        for column, value in islice(self.rows[0].items(), 2):
+            label = column.replace('_', ' ')
+            if len(label) > 40:
+                label = label[:40] + '…'
+            if isinstance(value, str) and len(value) > 40:
+                value = value[:40] + '…'
+            value_text = json.dumps(value, ensure_ascii=False)
+            if len(value_text) > 48:
+                value_text = value_text[:48] + '…'
+            fields.append(f'{value_text} for {label}')
+
+        row_label = 'That row' if row_count == 1 else 'The first row'
+        return f"{result} {row_label} shows {' and '.join(fields)}."
 
 
 async def report_progress(token: str, endpoint: str, **details):
@@ -313,17 +342,34 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
 # Routes
 # ---------------------------------------------------------------------------
 
+def get_sql_data_source(request: SqlAskRequest) -> SqlDataSource | None:
+    """Resolve an authorized source when a provider is configured."""
+    return None
+
+
 @app.post('/sql/ask', response_model=SqlAskResponse)
 def ask_sql(
-    _request: SqlAskRequest,
+    request: SqlAskRequest,
     _service_key: None = Depends(require_backend_service_key),
+    source: SqlDataSource | None = Depends(get_sql_data_source),
 ) -> SqlAskResponse:
-    """Return a placeholder result for a question about a data source."""
+    """Answer a question about a configured data source."""
+    if source is None:
+        return SqlAskResponse(
+            sql=None,
+            rows=[],
+            row_count=0,
+        )
+
+    try:
+        sql, rows = query_with_retry(request.question, request.data_source_id, source)
+    except SqlExecutionError as error:
+        raise HTTPException(status_code=502, detail='SQL query failed after one retry') from error
+
     return SqlAskResponse(
-        sql=None,
-        rows=[],
-        row_count=0,
-        summary='SQL question answering is not implemented yet.',
+        sql=sql,
+        rows=rows,
+        row_count=len(rows),
     )
 
 

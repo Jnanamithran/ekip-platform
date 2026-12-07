@@ -51,7 +51,7 @@ jobs:
           cd apps/ai-service
           pytest tests/test_ask_endpoint.py tests/test_citation_extractor.py tests/test_ingest_endpoint.py \
             tests/test_pdf_parser_ocr.py tests/test_retrieval.py tests/test_qdrant_retry.py \
-            tests/test_schema_prompt.py tests/test_sql_validation.py -v --tb=short
+            tests/test_schema_prompt.py tests/test_sql_prompt.py tests/test_sql_validation.py -v --tb=short
 
   postgres-schema-test:
     name: PostgreSQL Schema — Integration Test
