@@ -69,13 +69,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Run schema introspection against a sample database
+      - name: Run PostgreSQL schema and query execution tests
         working-directory: apps/ai-service
         env:
           EKIP_SCHEMA_TEST_DSN: postgresql://postgres:schema_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
         run: |
-          python -m pip install pytest 'psycopg[binary]'
-          python -m pytest tests/test_postgres_schema.py -v --tb=short
+          python -m pip install pytest 'psycopg[binary]==3.2.13' 'pydantic==2.7.1'
+          python -m pytest tests/test_postgres_schema.py tests/test_postgres_query.py -v --tb=short
 
   backend-lint:
     name: Backend — Lint
