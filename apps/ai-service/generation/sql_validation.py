@@ -16,7 +16,7 @@ class SqlValidationError(ValueError):
 
 
 def parse_single_select(sql: str) -> exp.Select:
-    """Parse one PostgreSQL SELECT, including any read-only subqueries and CTEs."""
+    """Parse one PostgreSQL SELECT without writing statements or locking clauses."""
     try:
         # sqlglot represents a semicolon with trailing comments as a separate node.
         statements = [

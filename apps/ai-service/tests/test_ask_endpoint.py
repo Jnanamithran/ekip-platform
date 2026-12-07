@@ -37,15 +37,25 @@ def test_sql_ask_returns_stub(sql_ask_client):
 
 
 @pytest.mark.parametrize(
-    ('model_queries', 'expected_status'),
+    ('model_queries', 'expected_executed', 'expected_status'),
     [
-        (['SELECT COUNT(*) AS total FROM orders'], 200),
-        (['SELECT missing FROM orders', 'SELECT COUNT(*) AS total FROM orders'], 200),
-        (['SELECT missing FROM orders', 'SELECT still_missing FROM orders'], 502),
+        (['SELECT COUNT(*) AS total FROM orders'], [
+            'SELECT COUNT(*) AS "total" FROM "sales"."orders" AS "orders"',
+        ], 200),
+        (['SELECT missing FROM orders', 'SELECT COUNT(*) AS total FROM orders'], [
+            'SELECT "orders"."missing" AS "missing" FROM "sales"."orders" AS "orders"',
+            'SELECT COUNT(*) AS "total" FROM "sales"."orders" AS "orders"',
+        ], 200),
+        (['SELECT missing FROM orders', 'SELECT still_missing FROM orders'], [
+            'SELECT "orders"."missing" AS "missing" FROM "sales"."orders" AS "orders"',
+            'SELECT "orders"."still_missing" AS "still_missing" FROM "sales"."orders" AS "orders"',
+        ], 502),
     ],
     ids=['first-query-succeeds', 'one-retry-succeeds', 'one-retry-fails'],
 )
-def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expected_status):
+def test_sql_ask_database_retry(
+    sql_ask_client, monkeypatch, model_queries, expected_executed, expected_status
+):
     chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
     example_question = 'Which order IDs exist?'
@@ -58,7 +68,10 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
         executed.append(sql)
         with closing(sqlite3.connect(':memory:')) as database:
             database.row_factory = sqlite3.Row
-            database.executescript('CREATE TABLE orders (id INTEGER); INSERT INTO orders VALUES (1)')
+            database.executescript(
+                "ATTACH DATABASE ':memory:' AS sales; "
+                'CREATE TABLE sales.orders (id INTEGER); INSERT INTO sales.orders VALUES (1)'
+            )
             try:
                 return [dict(row) for row in database.execute(sql)]
             except sqlite3.OperationalError as error:
@@ -67,10 +80,17 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
     def get_source(request: main.SqlAskRequest) -> sql_query.SqlDataSource:
         assert request.data_source_id == 'orders'
         return sql_query.SqlDataSource(
-            schema={'tables': [{
-                'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}],
-            }]},
+            # The allowlist can be ahead of the test database during a schema change.
+            schema=json.dumps({'tables': [{
+                'schema': 'sales',
+                'name': 'orders',
+                'columns': [
+                    {'name': name, 'data_type': 'integer'}
+                    for name in ('id', 'missing', 'still_missing')
+                ],
+            }]}),
             execute=execute,
+            default_schema='sales',
         )
 
     monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, get_source)
@@ -78,30 +98,64 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
     response = sql_ask_client.post('/sql/ask', json={'question': question, 'data_source_id': 'orders'})
 
     assert response.status_code == expected_status
-    assert executed == model_queries
+    assert executed == expected_executed
     assert chat.call_count == len(model_queries)
     first_prompt = chat.call_args_list[0].kwargs['messages'][1]['content']
     assert question in first_prompt
-    assert 'Table "orders"' in first_prompt
+    assert 'Table "sales"."orders"' in first_prompt
     assert example_question in first_prompt
     if len(model_queries) == 2:
         retry_prompt = chat.call_args_list[1].kwargs['messages'][1]['content']
         assert retry_prompt.startswith(first_prompt)
         feedback = json.loads(retry_prompt.split('\n\nDatabase execution feedback: ')[1])
         assert feedback == {
-            'failed_sql': model_queries[0],
-            'database_error': 'no such column: missing',
+            'failed_sql': expected_executed[0],
+            'database_error': 'no such column: orders.missing',
         }
 
     if expected_status == 200:
         assert response.json() == {
-            'sql': model_queries[-1],
+            'sql': expected_executed[-1],
             'rows': [{'total': 1}],
             'row_count': 1,
             'summary': 'Returned 1 row. That row shows 1 for total.',
         }
     else:
         assert response.json() == {'detail': 'SQL query failed after one retry'}
+
+
+@pytest.mark.parametrize('model_queries', [
+    ['SELECT id FROM invoices'],
+    ['SELECT internal_note FROM orders'],
+    ['SELECT id FROM orders', 'SELECT internal_note FROM orders'],
+])
+def test_sql_ask_rejects_disallowed_queries_before_execution(
+    sql_ask_client, monkeypatch, model_queries
+):
+    chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    execute = Mock(side_effect=sql_query.SqlExecutionError('test database failure'))
+    source = sql_query.SqlDataSource(
+        schema={'tables': [{
+            'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}],
+        }]},
+        execute=execute,
+    )
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+
+    response = sql_ask_client.post(
+        '/sql/ask', json={'question': 'List the order IDs', 'data_source_id': 'orders'}
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {'detail': 'Generated SQL was rejected'}
+    assert chat.call_count == len(model_queries)
+    if len(model_queries) == 2:
+        execute.assert_called_once_with(
+            'SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"'
+        )
+    else:
+        execute.assert_not_called()
 
 
 @pytest.mark.parametrize(
