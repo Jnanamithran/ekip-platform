@@ -109,12 +109,20 @@ def test_sql_ask_database_retry(sql_ask_client, monkeypatch, model_queries, expe
     [
         (['DROP TABLE orders'], []),
         ([''], []),
+        (['SELECT relname FROM pg_class'], []),
+        (
+            ['SELECT missing FROM orders', 'SELECT set_config()'],
+            [call('SELECT missing FROM orders')],
+        ),
         (
             ['SELECT missing FROM orders', 'SELECT id FROM orders; DELETE FROM orders'],
             [call('SELECT missing FROM orders')],
         ),
     ],
-    ids=['first-query-rejected', 'empty-query-rejected', 'retry-query-rejected'],
+    ids=[
+        'first-query-rejected', 'empty-query-rejected', 'system-table-rejected',
+        'restricted-function-on-retry-rejected', 'retry-query-rejected',
+    ],
 )
 def test_sql_ask_rejects_invalid_generated_sql(
     sql_ask_client, monkeypatch, model_queries, expected_execution_calls,
