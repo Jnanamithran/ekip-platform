@@ -365,7 +365,7 @@ def ask_sql(
     try:
         sql, rows = query_with_retry(request.question, request.data_source_id, source)
     except SqlValidationError as error:
-        raise HTTPException(status_code=422, detail='Generated SQL was rejected') from error
+        raise HTTPException(status_code=502, detail='Generated SQL failed validation') from error
     except SqlExecutionError as error:
         raise HTTPException(status_code=502, detail='SQL query failed after one retry') from error
 

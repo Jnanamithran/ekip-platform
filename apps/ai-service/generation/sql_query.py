@@ -45,10 +45,7 @@ def _generate_sql(prompt: str) -> str:
         ],
         options={"temperature": 0},
     )
-    sql = response["message"]["content"].strip()
-    if not sql:
-        raise ValueError("The model did not return a SQL query")
-    return sql
+    return response["message"]["content"].strip()
 
 
 def query_with_retry(

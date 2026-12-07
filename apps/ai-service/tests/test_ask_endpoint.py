@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import closing
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import httpx
 import pytest
@@ -124,17 +124,33 @@ def test_sql_ask_database_retry(
         assert response.json() == {'detail': 'SQL query failed after one retry'}
 
 
-@pytest.mark.parametrize('model_queries', [
-    ['SELECT id FROM invoices'],
-    ['SELECT internal_note FROM orders'],
-    ['SELECT id FROM orders', 'SELECT internal_note FROM orders'],
-])
-def test_sql_ask_rejects_disallowed_queries_before_execution(
-    sql_ask_client, monkeypatch, model_queries
+@pytest.mark.parametrize(
+    ('model_queries', 'expected_execution_calls'),
+    [
+        (['DROP TABLE orders'], []),
+        ([''], []),
+        (
+            ['SELECT id FROM orders', 'SELECT id FROM orders; DELETE FROM orders'],
+            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"')],
+        ),
+        (['SELECT id FROM invoices'], []),
+        (['SELECT internal_note FROM orders'], []),
+        (
+            ['SELECT id FROM orders', 'SELECT internal_note FROM orders'],
+            [call('SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"')],
+        ),
+    ],
+    ids=[
+        'first-query-rejected', 'empty-query-rejected', 'retry-query-rejected',
+        'table-rejected', 'column-rejected', 'retry-column-rejected',
+    ],
+)
+def test_sql_ask_rejects_invalid_generated_sql(
+    sql_ask_client, monkeypatch, model_queries, expected_execution_calls,
 ):
     chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
-    execute = Mock(side_effect=sql_query.SqlExecutionError('test database failure'))
+    execute = Mock(side_effect=sql_query.SqlExecutionError('Unknown column'))
     source = sql_query.SqlDataSource(
         schema={'tables': [{
             'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}],
@@ -144,18 +160,13 @@ def test_sql_ask_rejects_disallowed_queries_before_execution(
     monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
 
     response = sql_ask_client.post(
-        '/sql/ask', json={'question': 'List the order IDs', 'data_source_id': 'orders'}
+        '/sql/ask', json={'question': 'How many orders are there?', 'data_source_id': 'orders'},
     )
 
-    assert response.status_code == 422
-    assert response.json() == {'detail': 'Generated SQL was rejected'}
+    assert response.status_code == 502
+    assert response.json() == {'detail': 'Generated SQL failed validation'}
+    assert execute.call_args_list == expected_execution_calls
     assert chat.call_count == len(model_queries)
-    if len(model_queries) == 2:
-        execute.assert_called_once_with(
-            'SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders"'
-        )
-    else:
-        execute.assert_not_called()
 
 
 @pytest.mark.parametrize(

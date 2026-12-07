@@ -12,27 +12,28 @@ from generation.schema_prompt import DatabaseSchema
 
 
 class SqlValidationError(ValueError):
-    """The generated SQL cannot be safely accepted."""
+    """Raised when generated SQL fails statement validation."""
 
 
-def parse_single_select(sql: str) -> exp.Select:
-    """Parse one PostgreSQL SELECT without writing statements or locking clauses."""
+def validate_sql(sql: str) -> exp.Select:
+    """Parse and return a single PostgreSQL SELECT with no nested writes."""
     try:
-        # sqlglot represents a semicolon with trailing comments as a separate node.
-        statements = [
-            statement
-            for statement in sqlglot.parse(sql, read='postgres')
-            if not isinstance(statement, exp.Semicolon)
-        ]
-    except SqlglotError as error:
-        raise SqlValidationError('Generated SQL could not be parsed.') from error
+        parsed = sqlglot.parse(sql, read="postgres")
+    except (SqlglotError, RecursionError) as exc:
+        raise SqlValidationError("Generated SQL could not be parsed.") from exc
 
+    # SQLGlot emits placeholders for empty statements and comments after semicolons.
+    statements = [
+        node for node in parsed if node is not None and not isinstance(node, exp.Semicolon)
+    ]
     if len(statements) != 1 or not isinstance(statements[0], exp.Select):
-        raise SqlValidationError('Generated SQL must be a single SELECT statement.')
+        raise SqlValidationError("Generated SQL must contain exactly one SELECT statement.")
 
     select = statements[0]
-    if select.find(exp.DDL, exp.DML, exp.Into, exp.Lock, exp.Command):
-        raise SqlValidationError('Generated SQL must be a read-only SELECT statement.')
+    # A SELECT can contain a write in a CTE or create a table with SELECT INTO.
+    if select.find(exp.DDL, exp.DML, exp.Into, exp.Command) is not None:
+        raise SqlValidationError("Generated SQL must not contain a write or command.")
+
     return select
 
 
@@ -44,7 +45,7 @@ def validate_generated_sql(
     Use trusted schema metadata for the selected data source. Unqualified table
     names refer to default_schema, independently of the connection's search path.
     """
-    select = normalize_identifiers(parse_single_select(sql), dialect='postgres')
+    select = normalize_identifiers(validate_sql(sql), dialect='postgres')
     allowed: dict[str, dict[str, dict[str, str]]] = {}
     for table in allowed_schema['tables']:
         allowed.setdefault(table.get('schema', default_schema), {})[table['name']] = {
@@ -63,11 +64,14 @@ def validate_generated_sql(
         )
         _check_columns(qualified, allowed)
         return qualified.sql(dialect='postgres', unsupported_level=sqlglot.ErrorLevel.RAISE)
-    except SqlglotError as error:
+    except (SqlglotError, RecursionError) as error:
         raise SqlValidationError('Generated SQL has an unresolved table or column.') from error
 
 
 def _check_query_shape(select: exp.Select) -> None:
+    if select.find(exp.Lock):
+        raise SqlValidationError('Generated SQL cannot lock rows.')
+
     # PostgreSQL truncates identifiers to 63 bytes before resolving names.
     identifiers = select.find_all(exp.Identifier)
     if any(len(identifier.name.encode('utf-8')) > 63 for identifier in identifiers):
