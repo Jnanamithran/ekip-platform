@@ -66,12 +66,16 @@ async function login(req, res) {
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) {
       // Count the failure; the 5th one locks the account for 15 minutes
-      const failed_login_attempts = user.failed_login_attempts + 1;
-      const data = { failed_login_attempts };
-      if (failed_login_attempts >= MAX_FAILED_ATTEMPTS) {
-        data.locked_until = new Date(Date.now() + LOCKOUT_MS);
-      }
-      await prisma.user.update({ where: { id: user.id }, data });
+      const failedLoginAttempts = user.locked_until ? 1 : user.failed_login_attempts + 1;
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          failed_login_attempts: failedLoginAttempts,
+          locked_until: failedLoginAttempts >= MAX_FAILED_ATTEMPTS
+            ? new Date(Date.now() + LOCKOUT_MS)
+            : null,
+        },
+      });
       return res.status(401).json({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
     }
 
