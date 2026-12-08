@@ -512,6 +512,33 @@ async function setDocumentVectorAccess(collection, documentId, orgId, roleIds, d
   }
 }
 
+async function writeDocumentAccess(document, orgId, roleIds, departmentId) {
+  const { id } = document;
+
+  // Revoke indexed access before changing the saved roles or department.
+  for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
+    await setDocumentVectorAccess(collection, id, orgId, []);
+  }
+
+  const updates = [
+    prisma.documentRoleAccess.deleteMany({ where: { document_id: id } }),
+    prisma.documentRoleAccess.createMany({
+      data: roleIds.map((role_id) => ({ document_id: id, role_id })),
+    }),
+  ];
+  if (departmentId !== document.department_id) {
+    updates.push(prisma.document.update({
+      where: { id },
+      data: { department_id: departmentId },
+    }));
+  }
+  await prisma.$transaction(updates);
+
+  for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
+    await setDocumentVectorAccess(collection, id, orgId, roleIds, departmentId);
+  }
+}
+
 async function updateDocumentAccess(req, res) {
   const { id } = req.params;
   const { allowed_role_ids: allowedRoleIds } = req.body || {};
@@ -544,41 +571,28 @@ async function updateDocumentAccess(req, res) {
     );
     if (access.error) return res.status(400).json({ error: access.error });
 
-    for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-      await setDocumentVectorAccess(collection, id, req.user.org_id, []);
-    }
-
-    const updates = [
-      prisma.documentRoleAccess.deleteMany({ where: { document_id: id } }),
-      prisma.documentRoleAccess.createMany({
-        data: access.roleIds.map((role_id) => ({ document_id: id, role_id })),
-      }),
-    ];
-    if (targetDepartmentId !== document.department_id) {
-      updates.push(prisma.document.update({
-        where: { id },
-        data: { department_id: targetDepartmentId },
-      }));
-    }
-    await prisma.$transaction(updates);
-
-    for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-      await setDocumentVectorAccess(
-        collection,
-        id,
-        req.user.org_id,
-        access.roleIds,
-        targetDepartmentId
-      );
-    }
-    return res.json({
-      updated: true,
-      allowed_role_ids: access.roleIds,
-      department_id: targetDepartmentId,
-    });
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+          await writeDocumentAccess(document, req.user.org_id, access.roleIds, targetDepartmentId);
+          break;
+        } catch (err) {
+          console.error('[ai] document access synchronization failed', { id, attempt, error: err.message });
+          if (attempt === 2) {
+            return res.status(500).json({
+              code: 'DOCUMENT_ACCESS_SYNC_FAILED',
+              error: 'Document access may be out of sync. Save the access settings again. If the problem persists, ask an administrator to re-index the document using its saved access settings.',
+            });
+          }
+        }
+      }
+      return res.json({
+        updated: true,
+        allowed_role_ids: access.roleIds,
+        department_id: targetDepartmentId,
+      });
   } catch (err) {
     console.error('[ai] document access update failed:', err.message);
-    return res.status(500).json({ error: 'Failed to update document access; re-index the document if search access is incomplete' });
+      return res.status(500).json({ error: 'Failed to load document access settings. Try again.' });
   }
 }
 
