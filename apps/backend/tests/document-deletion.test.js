@@ -6,7 +6,28 @@ jest.mock('@prisma/client', () => ({
 }));
 
 const axios = require('axios');
-const { deleteDocument } = require('../src/controllers/ai.controller');
+const fs = require('fs/promises');
+const os = require('os');
+const path = require('path');
+
+let deleteDocument;
+let storageDir;
+
+beforeAll(async () => {
+  storageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ekip-document-deletion-'));
+  const previousStorageDir = process.env.UPLOAD_STORAGE_DIR;
+  process.env.UPLOAD_STORAGE_DIR = storageDir;
+  try {
+    ({ deleteDocument } = require('../src/controllers/ai.controller'));
+  } finally {
+    if (previousStorageDir === undefined) delete process.env.UPLOAD_STORAGE_DIR;
+    else process.env.UPLOAD_STORAGE_DIR = previousStorageDir;
+  }
+});
+
+afterAll(async () => {
+  await fs.rmdir(storageDir);
+});
 
 it('retries visual cleanup using the text chunk when the Prisma row is missing', async () => {
   const textCollection = 'ekip_documents';
@@ -47,4 +68,31 @@ it('retries visual cleanup using the text chunk when the Prisma row is missing',
   expect(retryResponse.status).not.toHaveBeenCalled();
   expect(retryResponse.json).toHaveBeenCalledWith({ message: 'Document deleted', id: 'document-1' });
   expect(remainingPoints.size).toBe(0);
+});
+
+it('deletes only the rendered pages of the authorized document', async () => {
+  const visualDir = path.join(storageDir, 'visual');
+  await fs.mkdir(visualDir);
+  const pages = ['document-1_page1.jpg', 'document-1_page20.jpg', 'document-10_page1.jpg'];
+  try {
+    await Promise.all(pages.map((page) => fs.writeFile(path.join(visualDir, page), '')));
+    axios.post.mockImplementation(async (url) => url.endsWith('/scroll')
+      ? { data: { result: { points: [{ id: 'text-point' }] } } }
+      : { data: { status: 'ok' } });
+    axios.get.mockResolvedValue({ data: { status: 'ok' } });
+    const req = {
+      params: { id: 'document-1' },
+      user: { org_id: 'org-1', workspace_id: 'workspace-1', is_owner: true },
+    };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+
+    await deleteDocument(req, res);
+
+    expect(res.json).toHaveBeenCalledWith({ message: 'Document deleted', id: 'document-1' });
+    expect(await fs.readdir(visualDir)).toEqual(['document-10_page1.jpg']);
+  } finally {
+    const remaining = await fs.readdir(visualDir);
+    await Promise.all(remaining.map((page) => fs.unlink(path.join(visualDir, page))));
+    await fs.rmdir(visualDir);
+  }
 });
