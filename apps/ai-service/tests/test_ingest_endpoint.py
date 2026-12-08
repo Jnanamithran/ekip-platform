@@ -261,11 +261,18 @@ def test_ingest_keeps_text_pdf_with_logo_and_figure_text_only(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("page_types", "expected_visual", "expected_status"),
-    [("scan", True, 200), ("text-and-blank", False, 200), ("blank", False, 422)],
+    ('page_types', 'visual_result', 'ocr_text', 'expected_status', 'visual_warning'),
+    [
+        ('scan', 1, 'OCR extracted searchable text', 200, None),
+        ('scan', 'error', 'OCR extracted searchable text', 200, 'Visual ingest failed.'),
+        ('scan', 'error', '', 422, 'Visual ingest failed.'),
+        ('scan', 0, 'OCR extracted searchable text', 200, 'Visual ingest failed to index any pages.'),
+        ('text-and-blank', None, '', 200, None),
+        ('blank', None, '', 422, None),
+    ],
 )
 def test_ingest_routes_pdf_by_scanned_page_ratio(
-    monkeypatch, page_types, expected_visual, expected_status,
+    monkeypatch, page_types, visual_result, ocr_text, expected_status, visual_warning,
 ):
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', 'test-service-key-12345678901234567890')
     monkeypatch.delenv('PDF_SCANNED_PAGE_RATIO_THRESHOLD', raising=False)
@@ -283,10 +290,11 @@ def test_ingest_routes_pdf_by_scanned_page_ratio(
 
     class FakeVisualResponse:
         def raise_for_status(self):
-            return None
+            if visual_result == 'error':
+                raise main.httpx.ReadTimeout('Visual service timed out')
 
         def json(self):
-            return {'pages_upserted': 1}
+            return {'pages_upserted': visual_result}
 
     class FakeVisualClient:
         async def __aenter__(self):
@@ -303,7 +311,7 @@ def test_ingest_routes_pdf_by_scanned_page_ratio(
         return None
 
     monkeypatch.setattr(
-        pdf_parser, 'try_ocr_page', lambda *args, **kwargs: 'OCR extracted searchable text',
+        pdf_parser, 'try_ocr_page', lambda *args, **kwargs: ocr_text,
     )
     monkeypatch.setattr(main.httpx, 'AsyncClient', lambda **kwargs: FakeVisualClient())
     monkeypatch.setattr(main, 'report_progress', fake_report_progress)
@@ -329,13 +337,16 @@ def test_ingest_routes_pdf_by_scanned_page_ratio(
     )
 
     assert response.status_code == expected_status
-    assert len(visual_calls) == int(expected_visual)
-    if expected_visual:
+    assert len(visual_calls) == int(visual_result is not None)
+    if visual_result is not None:
         url, request = visual_calls[0]
         assert url.endswith('/visual/ingest')
         assert request['files']['file'][1] == upload_bytes
     if expected_status == 200:
         assert response.json()['chunk_count'] == 1
+    if visual_warning:
+        field = 'warning' if expected_status == 200 else 'detail'
+        assert response.json()[field].startswith(visual_warning)
 
 
 @pytest.mark.parametrize(

@@ -542,6 +542,7 @@ async def ingest(
 
     try:
         visual_indexed = False
+        visual_warning = None
 
         async def update_document(stage: str, progress: int, chunk_count=None):
             details = {'stage': stage, 'progress': progress}
@@ -621,17 +622,21 @@ async def ingest(
                         visual_payload = visual_response.json()
                         pages_indexed = visual_payload.get('pages_upserted', 0)
                         visual_indexed = pages_indexed > 0
+                        if not visual_indexed:
+                            visual_warning = 'Visual ingest failed to index any pages.'
                         print(
                             f'[ai-service] visual ingestion completed for '
                             f'{filename!r}: pages_indexed={pages_indexed}'
                         )
                 except Exception as exc:
-                    # Non-fatal: text indexing below still proceeds, and the
-                    # document remains searchable through the text pipeline.
+                    visual_warning = 'Visual ingest failed.'
                     print(
                         f'[ai-service] visual ingest failed for '
                         f'{document_id}: {exc}'
                     )
+
+            # The backend saves warnings on the document even when text indexing succeeds.
+            warning = ' '.join(filter(None, (visual_warning, ingest_result.warning))) or None
 
             # --- Steps 2-3: chunk + embed + upsert into Qdrant with RBAC ---
             from embeddings.service import embed_and_upsert
@@ -656,7 +661,7 @@ async def ingest(
             if not chunks and not visual_indexed:
                 raise HTTPException(
                     status_code=422,
-                    detail=ingest_result.warning or 'No searchable content was extracted from this document.',
+                    detail=warning or 'No searchable content was extracted from this document.',
                 )
             await update_document(
                 f'Generating embeddings for {len(chunks)} chunk(s)',
@@ -681,7 +686,7 @@ async def ingest(
                 'filename': ingest_result.filename,
                 'chunk_count': len(chunks),
                 'status': 'Indexed',
-                'warning': ingest_result.warning,
+                'warning': warning,
             }
     except HTTPException:
         raise
