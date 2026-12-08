@@ -469,19 +469,27 @@ async function deleteDocumentVectors(collection, documentId, orgId, versionFilte
   }
 }
 
-async function cleanReindexVersion(documentId, orgId, version, keepVersion) {
-  const match = { key: 'index_version', match: { value: version } };
-  const filter = keepVersion ? { must_not: [match] } : { must: [match] };
+async function cleanReindexVectors(documentId, orgId, version) {
+  const versionCondition = version == null
+    ? { is_empty: { key: 'index_version' } }
+    : { key: 'index_version', match: { value: version } };
   try {
     for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-      await deleteDocumentVectors(collection, documentId, orgId, filter);
+      await deleteDocumentVectors(collection, documentId, orgId, { must: [versionCondition] });
     }
-    await deleteDocumentPageImages(
-      documentId,
-      (imageVersion) => (imageVersion === version) !== keepVersion
-    );
   } catch (err) {
     console.error('[ai] could not clean up document index versions:', err.message);
+  }
+}
+
+async function cleanReindexPageImages(documentId, version) {
+  try {
+    await deleteDocumentPageImages(
+      documentId,
+      (imageVersion) => (imageVersion ?? null) === (version ?? null)
+    );
+  } catch (err) {
+    console.error('[ai] could not clean up re-indexed page images:', err.message);
   }
 }
 
@@ -638,6 +646,7 @@ async function reindexDocument(req, res) {
         id,
         ...documentAccessWhere(req.user),
         status: { not: 'Processing' },
+        index_version: document.index_version,
       },
       data: {
         status: 'Processing',
@@ -646,11 +655,10 @@ async function reindexDocument(req, res) {
       },
     });
     if (!claimed.count) {
-      return res.status(409).json({ error: 'Document is already being processed.' });
+      return res.status(409).json({ error: 'Document changed while preparing to re-index. Retry the request.' });
     }
 
     const version = randomUUID();
-    let indexedDocument;
     try {
       const form = new FORM_DATA();
       form.append('rbac', JSON.stringify({
@@ -675,21 +683,16 @@ async function reindexDocument(req, res) {
         timeout: AI_INGEST_TIMEOUT_MS,
       });
 
-      indexedDocument = {
+      const indexedDocument = {
         status: response.data.status || 'Indexed',
         stage: response.data.warning || 'Complete',
         progress: 100,
         chunk_count: response.data.chunk_count || 0,
         index_version: version,
       };
-      // Publish the new page images while retaining the processing claim.
-      await prisma.document.update({
-        where: { id },
-        data: { index_version: version },
-      });
+      await prisma.document.update({ where: { id }, data: indexedDocument });
     } catch (err) {
       console.error('[ai] document re-index failed:', err.message);
-      await cleanReindexVersion(id, req.user.org_id, version, false);
       await prisma.document.update({
         where: { id },
         data: {
@@ -700,6 +703,9 @@ async function reindexDocument(req, res) {
           index_version: document.index_version,
         },
       });
+      await cleanReindexVectors(id, req.user.org_id, version);
+      await cleanReindexPageImages(id, version);
+
       if (err.response && err.config?.url === `${AI_SERVICE_URL}/ingest`) {
         return res.status(err.response.status).json({
           error: err.response.data?.detail || 'AI service rejected the document',
@@ -713,8 +719,9 @@ async function reindexDocument(req, res) {
       return res.status(500).json({ error: 'Failed to re-index document' });
     }
 
-    await cleanReindexVersion(id, req.user.org_id, version, true);
-    await prisma.document.update({ where: { id }, data: indexedDocument });
+    // A new reindex can now start. Remove only the version this attempt replaced.
+    await cleanReindexVectors(id, req.user.org_id, document.index_version);
+    await cleanReindexPageImages(id, document.index_version);
     return res.json({ message: 'Re-indexing complete.', id });
   } catch (err) {
     console.error('[ai] /documents/:id/reindex failed:', err.message);

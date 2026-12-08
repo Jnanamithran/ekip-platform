@@ -65,7 +65,7 @@ function documentScope() {
   ];
 }
 
-test('deletes older and unversioned points only after successful replacement ingest', async () => {
+test('deletes the previously active points only after publishing the replacement', async () => {
   const ingest = mockIngest(() => ({ data: { chunk_count: 7 } }));
 
   await reindexDocument(req, res);
@@ -75,8 +75,7 @@ test('deletes older and unversioned points only after successful replacement ing
   expect(ingest.deletes).toHaveLength(3);
   for (const filter of ingest.deletes) {
     expect(filter).toEqual({
-      must: documentScope(),
-      must_not: [{ key: 'index_version', match: { value: ingest.version() } }],
+      must: [...documentScope(), { key: 'index_version', match: { value: oldVersion } }],
     });
   }
   expect(document.update).toHaveBeenLastCalledWith({
