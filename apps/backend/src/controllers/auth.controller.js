@@ -36,6 +36,8 @@ async function createRefreshToken(userId) {
 const MAX_FAILED_ATTEMPTS = 5;
 // ... for this long (15 minutes)
 const LOCKOUT_MS = 15 * 60 * 1000;
+// Match the bcrypt cost used for account passwords even when no user exists.
+const DUMMY_PASSWORD_HASH = '$2b$10$8O7jVAAI8Qc3sKCdkfufX.YBcE3uhpsyCAiG8O7Z50EgP.OjPRBzW';
 
 async function login(req, res) {
   try {
@@ -51,6 +53,7 @@ async function login(req, res) {
 
     // Unknown email and wrong password answer the same way
     if (!user) {
+      await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
       return res.status(401).json({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
     }
 
