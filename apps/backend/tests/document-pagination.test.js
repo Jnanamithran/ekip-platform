@@ -1,3 +1,4 @@
+jest.mock('../src/utils/audit');
 jest.mock('axios');
 jest.mock('@prisma/client', () => ({
   PrismaClient: jest.fn(() => ({ document: { findMany: jest.fn() } })),
