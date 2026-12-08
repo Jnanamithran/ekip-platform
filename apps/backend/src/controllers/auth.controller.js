@@ -180,13 +180,13 @@ async function refresh(req, res) {
     });
 
     if (!record) {
-      return res.status(401).json({ error: 'Invalid refresh token' });
+      return res.status(401).json({ error: 'Refresh token is invalid or has already been used' });
     }
 
     // Consume the token before rotating it, even if it has expired.
     const { count } = await prisma.refreshToken.deleteMany({ where: { id: record.id } });
     if (count !== 1) {
-      return res.status(401).json({ error: 'Invalid refresh token' });
+      return res.status(401).json({ error: 'Refresh token is invalid or has already been used' });
     }
 
     if (record.expires_at < new Date()) {
