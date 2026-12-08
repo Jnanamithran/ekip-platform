@@ -913,6 +913,29 @@ async function getDocumentPageImage(req, res) {
   }
 }
 
+async function deleteDocumentPageImages(documentId) {
+  const visualDir = path.join(UPLOAD_STORAGE_DIR, 'visual');
+  let entries;
+  try {
+    entries = await fs.readdir(visualDir, { withFileTypes: true });
+  } catch (err) {
+    if (err.code === 'ENOENT') return;
+    throw err;
+  }
+
+  const prefix = `${documentId}_page`;
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.startsWith(prefix) ||
+        !/^\d+\.jpg$/.test(entry.name.slice(prefix.length))) continue;
+
+    try {
+      await fs.unlink(path.join(visualDir, entry.name));
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
+  }
+}
+
 async function deleteDocument(req, res) {
   const { id } = req.params;
   let document;
@@ -949,6 +972,8 @@ async function deleteDocument(req, res) {
     for (const collection of VISUAL_VECTOR_COLLECTIONS) {
       await deleteDocumentVectors(collection, id, req.user.org_id);
     }
+
+    await deleteDocumentPageImages(id);
 
     if (hasIndexedChunks) {
       const deletion = await axios.post(
