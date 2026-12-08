@@ -37,13 +37,13 @@ async function invoke(handler, id, body) {
 }
 
 function expectAudit(action, type, id, before, after) {
-  expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
-  expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
-    data: expect.objectContaining({
-      actor_id: 'owner', action, resource_type: type, resource_id: id,
-      metadata: { before, after },
-    }),
-  });
+  const events = mockPrisma.auditLog.create.mock.calls
+    .map(([{ data }]) => data)
+    .filter((data) => data.action === action);
+  expect(events).toEqual([expect.objectContaining({
+    actor_id: 'owner', action, resource_type: type, resource_id: id,
+    metadata: { before, after },
+  })]);
 }
 
 beforeEach(() => {
@@ -89,6 +89,10 @@ test('records membership changes including removal of a redundant department gra
   await invoke(updateUser, 'target', { role_id: 'new-role', department_id: 'new-dept' });
 
   expectAudit('user.access.update', 'user', 'target', before, after);
+  expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(2);
+  expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+    data: expect.objectContaining({ action: 'user.update', resource_id: 'target' }),
+  });
 });
 
 test('records stored department metadata after normalization', async () => {
