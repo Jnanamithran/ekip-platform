@@ -2,6 +2,7 @@ require('dotenv').config();
 const { STATUS_CODES } = require('node:http');
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 const { MulterError } = require('multer');
 
 const app = express();
@@ -14,8 +15,9 @@ const frontendOrigins = (
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+app.use(helmet());
 app.use(cors({ origin: frontendOrigins }));
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
 
 // Authentication and RBAC routes
 app.use('/auth', require('./routes/auth.routes'));
