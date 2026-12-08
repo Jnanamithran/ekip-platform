@@ -3,7 +3,7 @@ const { PrismaClient } = require('@prisma/client');
 const crypto = require('crypto');
 const { validatePassword } = require('../utils/passwordPolicy');
 const { PERMISSIONS } = require('../utils/permissions');
-const { logChange } = require('../utils/audit');
+const audit = require('../utils/audit');
 const prisma = new PrismaClient();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -199,6 +199,7 @@ async function createUser(req, res) {
       },
     });
 
+    await audit.log(req, 'user.create', { type: 'user', id: user.id });
     res.status(201).json({
       user: {
         ...user,
@@ -531,8 +532,9 @@ async function updateUser(req, res) {
         active: true,
       },
     });
-    await logChange(req, 'user.access.update', { type: 'user', id: user.id },
+    await audit.logChange(req, 'user.access.update', { type: 'user', id: user.id },
       userAccessAuditValues(target), userAccessAuditValues(user));
+    await audit.log(req, 'user.update', { type: 'user', id: user.id });
     res.json({
       user: {
         ...user,
@@ -612,6 +614,7 @@ async function setActive(req, res, active) {
         prisma.refreshToken.deleteMany({ where: { user_id: target.id } }),
       ]);
     }
+    await audit.log(req, active ? 'user.reactivate' : 'user.deactivate', { type: 'user', id: target.id });
     res.json({ message: active ? 'User reactivated.' : 'User deactivated.' });
   } catch (err) {
     console.error(err);
@@ -810,7 +813,7 @@ async function createDepartment(req, res) {
       },
     });
 
-    await logChange(req, 'department.create', { type: 'department', id: department.id }, null,
+    await audit.logChange(req, 'department.create', { type: 'department', id: department.id }, null,
       departmentAuditValues(department));
     res.status(201).json({ department });
   } catch (err) {
@@ -882,7 +885,7 @@ async function updateDepartment(req, res) {
       },
     });
 
-    await logChange(req, 'department.update', { type: 'department', id: updatedDept.id },
+    await audit.logChange(req, 'department.update', { type: 'department', id: updatedDept.id },
       departmentAuditValues(department), departmentAuditValues(updatedDept));
     res.json({ department: updatedDept });
   } catch (err) {
@@ -938,7 +941,7 @@ async function deleteDepartment(req, res) {
     const deleted = await prisma.department.delete({
       where: { id: departmentId },
     });
-    await logChange(req, 'department.delete', { type: 'department', id: departmentId },
+    await audit.logChange(req, 'department.delete', { type: 'department', id: departmentId },
       departmentAuditValues(deleted), null);
 
     res.json({ message: 'Department deleted successfully', id: departmentId });
