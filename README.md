@@ -39,7 +39,7 @@ git clone https://github.com/Jnanamithran/ekip-platform.git
 cd ekip-platform
 ```
 
-From the repository root, generate two private values for the root `.env` file.
+From the repository root, generate three private values for the root `.env` file. You can also use `.env.example` as a template.
 
 <details open>
 <summary>PowerShell</summary>
@@ -52,10 +52,13 @@ if (-not (Test-Path .env)) {
     $jwtSecret = [Convert]::ToBase64String($bytes)
     $rng.GetBytes($bytes)
     $aiServiceKey = [Convert]::ToBase64String($bytes)
+    $rng.GetBytes($bytes)
+    $postgresPassword = -join ($bytes | ForEach-Object { $_.ToString('x2') })
     $rng.Dispose()
     Set-Content -Path .env -Encoding ASCII -Value @(
         "JWT_SECRET=$jwtSecret"
         "AI_SERVICE_API_KEY=$aiServiceKey"
+        "POSTGRES_PASSWORD=$postgresPassword"
     )
 }
 ```
@@ -69,13 +72,15 @@ if (-not (Test-Path .env)) {
 if [ ! -e .env ]; then
     jwt_secret=$(openssl rand -hex 32) &&
     ai_service_key=$(openssl rand -hex 32) &&
-    (umask 077; printf 'JWT_SECRET=%s\nAI_SERVICE_API_KEY=%s\n' "$jwt_secret" "$ai_service_key" > .env)
+    postgres_password=$(openssl rand -hex 32) &&
+    (umask 077; printf 'JWT_SECRET=%s\nAI_SERVICE_API_KEY=%s\nPOSTGRES_PASSWORD=%s\n' \
+        "$jwt_secret" "$ai_service_key" "$postgres_password" > .env)
 fi
 ```
 
 </details>
 
-If you already have a root `.env`, make sure it contains both `JWT_SECRET` and `AI_SERVICE_API_KEY` with separate random values. Keep the file local.
+Keep `.env` local. An existing `.env` needs separate values for `JWT_SECRET`, `AI_SERVICE_API_KEY`, and `POSTGRES_PASSWORD`. For a new PostgreSQL password, the commands above generate a value safe for use in the database URL. If you already have a Compose database volume, use the password configured for that database. To change it, update the PostgreSQL role password before restarting with the new value.
 
 Start the frontend and text AI service along with their dependencies. The backend applies the database migrations at startup.
 

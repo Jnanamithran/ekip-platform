@@ -23,24 +23,12 @@ backups, scaling, and observability require additional design and validation.
 
 ## Docker Compose startup
 
-From the repository root, create a private `.env` file containing a
-`JWT_SECRET` and an `AI_SERVICE_API_KEY`. Generate both values in PowerShell:
+Follow the [Quickstart](../README.md#quickstart) to configure
+`JWT_SECRET`, `AI_SERVICE_API_KEY`, and `POSTGRES_PASSWORD` in the root
+`.env` file. The same private AI service key must be available to the backend
+and both AI services. Protected AI endpoints fail closed if it is missing or
+incorrect.
 
-```powershell
-$bytes = New-Object byte[] 32
-$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$secret = [Convert]::ToBase64String($bytes)
-$rng.GetBytes($bytes)
-$aiKey = [Convert]::ToBase64String($bytes)
-$rng.Dispose()
-Set-Content -Path .env -Value "JWT_SECRET=$secret`nAI_SERVICE_API_KEY=$aiKey" -Encoding ASCII
-```
-
-If `.env` already exists, add a separate random `AI_SERVICE_API_KEY` value
-without overwriting its other settings. The same private key must be available
-to the backend and both AI services. Protected AI endpoints fail closed if it
-is missing or incorrect.
 Then build and start:
 
 ```powershell
