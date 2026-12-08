@@ -469,12 +469,13 @@ async function deleteDocumentVectors(collection, documentId, orgId, versionFilte
   }
 }
 
-async function cleanReindexVersion(documentId, orgId, version, keepVersion) {
-  const match = { key: 'index_version', match: { value: version } };
-  const filter = keepVersion ? { must_not: [match] } : { must: [match] };
+async function cleanReindexVectors(documentId, orgId, version) {
+  const versionCondition = version == null
+    ? { is_empty: { key: 'index_version' } }
+    : { key: 'index_version', match: { value: version } };
   try {
     for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-      await deleteDocumentVectors(collection, documentId, orgId, filter);
+      await deleteDocumentVectors(collection, documentId, orgId, { must: [versionCondition] });
     }
   } catch (err) {
     console.error('[ai] could not clean up document index versions:', err.message);
@@ -658,7 +659,6 @@ async function reindexDocument(req, res) {
     }
 
     const version = randomUUID();
-    let replacementIngested = false;
     try {
       const form = new FORM_DATA();
       form.append('rbac', JSON.stringify({
@@ -682,7 +682,6 @@ async function reindexDocument(req, res) {
         headers: { ...form.getHeaders(), ...AI_SERVICE_HEADERS },
         timeout: AI_INGEST_TIMEOUT_MS,
       });
-      replacementIngested = true;
 
       const indexedDocument = {
         status: response.data.status || 'Indexed',
@@ -691,14 +690,9 @@ async function reindexDocument(req, res) {
         chunk_count: response.data.chunk_count || 0,
         index_version: version,
       };
-      await cleanReindexVersion(id, req.user.org_id, version, true);
       await prisma.document.update({ where: { id }, data: indexedDocument });
     } catch (err) {
       console.error('[ai] document re-index failed:', err.message);
-      if (!replacementIngested) {
-        await cleanReindexVersion(id, req.user.org_id, version, false);
-        await cleanReindexPageImages(id, version);
-      }
       await prisma.document.update({
         where: { id },
         data: {
@@ -709,6 +703,9 @@ async function reindexDocument(req, res) {
           index_version: document.index_version,
         },
       });
+      await cleanReindexVectors(id, req.user.org_id, version);
+      await cleanReindexPageImages(id, version);
+
       if (err.response && err.config?.url === `${AI_SERVICE_URL}/ingest`) {
         return res.status(err.response.status).json({
           error: err.response.data?.detail || 'AI service rejected the document',
@@ -723,6 +720,7 @@ async function reindexDocument(req, res) {
     }
 
     // A new reindex can now start. Remove only the version this attempt replaced.
+    await cleanReindexVectors(id, req.user.org_id, document.index_version);
     await cleanReindexPageImages(id, document.index_version);
     return res.json({ message: 'Re-indexing complete.', id });
   } catch (err) {

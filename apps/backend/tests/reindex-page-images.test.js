@@ -69,13 +69,16 @@ test.each([
     allowed_roles: [{ role_id: 'role-1' }],
     department: { workspace_id: 'workspace-1', workspace: { org_id: 'org-1' } },
   });
-  let newPage;
+  let newVersion;
+  const vectorDeletes = [];
   const laterPage = pageName(laterVersion);
   axios.post.mockImplementation(async (url, data) => {
-    if (!url.endsWith('/ingest')) return { data: { status: 'ok' } };
-    const [, version] = data.getBuffer().toString()
-      .match(/name="index_version"\r\n\r\n([^\r\n]+)/);
-    newPage = pageName(version);
+    if (!url.endsWith('/ingest')) {
+      vectorDeletes.push(data.filter);
+      return { data: { status: 'ok' } };
+    }
+    newVersion = data.getBuffer().toString().match(/name="index_version"\r\n\r\n([^\r\n]+)/)[1];
+    const newPage = pageName(newVersion);
     await fs.writeFile(path.join(visualDir, newPage), 'new image');
     expect(await fs.readFile(path.join(visualDir, oldPage), 'utf8')).toBe('old image');
     if (outcome === 'ingest fails') throw new Error('Ingest failed after rendering');
@@ -84,6 +87,7 @@ test.each([
   mockDocument.update.mockImplementation(async ({ data }) => {
     if (data.index_version && data.index_version !== oldVersion && data.status === 'Indexed') {
       expect(await fs.readFile(path.join(visualDir, oldPage), 'utf8')).toBe('old image');
+      expect(vectorDeletes).toHaveLength(0);
       if (outcome === 'publishing fails') throw new Error('Could not save index');
       // A later reindex may stage images as soon as this write releases the claim.
       await fs.writeFile(path.join(visualDir, laterPage), 'later image');
@@ -98,13 +102,27 @@ test.each([
   const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
   await reindexDocument(req, res);
 
+  const deletedVersion = outcome === 'reindex succeeds' ? oldVersion : newVersion;
+  const versionCondition = deletedVersion == null
+    ? { is_empty: { key: 'index_version' } }
+    : { key: 'index_version', match: { value: deletedVersion } };
+  expect(vectorDeletes).toHaveLength(3);
+  for (const filter of vectorDeletes) {
+    expect(filter).toEqual({
+      must: [
+        { key: 'document_id', match: { value: id } },
+        { key: 'org_id', match: { value: 'org-1' } },
+        versionCondition,
+      ],
+    });
+  }
+
   if (outcome === 'reindex succeeds') {
     expect(res.status).not.toHaveBeenCalled();
-    expect((await fs.readdir(visualDir)).sort()).toEqual([newPage, laterPage].sort());
+    expect((await fs.readdir(visualDir)).sort()).toEqual([pageName(newVersion), laterPage].sort());
   } else {
     expect(res.status).toHaveBeenCalledWith(500);
-    const expectedPages = outcome === 'ingest fails' ? [oldPage] : [oldPage, newPage];
-    expect((await fs.readdir(visualDir)).sort()).toEqual(expectedPages.sort());
+    expect(await fs.readdir(visualDir)).toEqual([oldPage]);
     expect(await fs.readFile(path.join(visualDir, oldPage), 'utf8')).toBe('old image');
     expect(mockDocument.update).toHaveBeenLastCalledWith({
       where: { id },
