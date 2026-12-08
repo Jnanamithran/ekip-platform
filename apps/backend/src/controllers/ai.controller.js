@@ -764,7 +764,7 @@ async function listDocuments(req, res) {
         for (const point of result.points) {
           const payload = point.payload || {};
           const id = payload.document_id;
-          if (!id) continue;
+          if (typeof id !== 'string' || !id) continue;
 
           const document = indexedDocuments.get(id) || {
             id,
@@ -782,6 +782,16 @@ async function listDocuments(req, res) {
       } while (offset !== null && offset !== undefined);
 
       const savedIds = new Set(savedDocuments.map((document) => document.id));
+      const candidateIds = [...indexedDocuments.keys()].filter((id) => !savedIds.has(id));
+      const lookupBatchSize = 1000;
+      for (let start = 0; start < candidateIds.length; start += lookupBatchSize) {
+        const existingDocuments = await prisma.document.findMany({
+          where: { id: { in: candidateIds.slice(start, start + lookupBatchSize) } },
+          select: { id: true },
+        });
+        // A saved document may be outside the current page or access scope.
+        for (const { id } of existingDocuments) savedIds.add(id);
+      }
       const legacyDocuments = [...indexedDocuments.values()].filter(
         (document) => !savedIds.has(document.id)
       );
