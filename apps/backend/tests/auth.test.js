@@ -114,6 +114,37 @@ describe('Auth middleware', () => {
 });
 
 describe('Login protection', () => {
+  test('unknown emails and wrong passwords both run a bcrypt comparison at the same cost', async () => {
+    const passwordHash = bcrypt.hashSync('Password1!', 10);
+    mockPrisma.user.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      ...makeUser(),
+      password_hash: passwordHash,
+      failed_login_attempts: 0,
+      locked_until: null,
+    });
+    const compare = jest.spyOn(bcrypt, 'compare');
+
+    try {
+      const unknown = await request(app).post('/auth/login')
+        .send({ email: 'unknown@test.com', password: 'wrong' });
+      const known = await request(app).post('/auth/login')
+        .send({ email: 'a@test.com', password: 'wrong' });
+
+      expect(unknown.status).toBe(401);
+      expect(known.status).toBe(401);
+      expect(unknown.body).toEqual(known.body);
+      expect(compare).toHaveBeenCalledTimes(2);
+      const [[unknownPassword, dummyHash], [knownPassword, storedHash]] = compare.mock.calls;
+      expect(unknownPassword).toBe('wrong');
+      expect(knownPassword).toBe('wrong');
+      expect(storedHash).toBe(passwordHash);
+      expect(dummyHash).toMatch(/^\$2[aby]\$10\$[./A-Za-z0-9]{53}$/);
+      expect(bcrypt.getRounds(dummyHash)).toBe(bcrypt.getRounds(storedHash));
+    } finally {
+      compare.mockRestore();
+    }
+  });
+
   test('unknown, locked, and wrong-password logins return the same response', async () => {
     const user = {
       ...makeUser(),
