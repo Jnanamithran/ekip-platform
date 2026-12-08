@@ -98,7 +98,7 @@ Protected `/ai` endpoints include:
 | `GET /ai/history`, `DELETE /ai/history` | List or clear the current user's answer history |
 | `POST /ai/ingest` | Upload and index a document |
 | `POST /ai/documents/:id/reindex` | Reprocess a retained document; Admin or Manager |
-| `GET /ai/documents` | List documents visible to the current user |
+| `GET /ai/documents` | List documents visible to the current user. Set `limit` to 1-100 (default 100). Send the response's `nextCursor` as `cursor` for the next page. A null cursor marks the last page. |
 | `GET /ai/documents/:id/preview` | Stream an authorized retained original |
 | `GET /ai/documents/:id/page-image/:page_num` | Stream a rendered visual-page image |
 | `DELETE /ai/documents/:id` | Delete an authorized document and indexed data |
