@@ -120,6 +120,30 @@ model DocumentRoleAccess {
   @@index([role_id])
 }
 
+model AuditLog {
+  id            String   @id @default(uuid())
+  org_id        String?
+  workspace_id  String?
+  actor_id      String?
+  actor_email   String?
+  action        String
+  resource_type String?
+  resource_id   String?
+  metadata      Json?
+  ip            String?
+  user_agent    String?
+  request_id    String?
+  status        String   @default("success")
+  created_at    DateTime @default(now())
+
+  @@index([org_id, created_at])
+  @@index([org_id, action, created_at])
+  @@index([workspace_id, created_at])
+  @@index([actor_id, created_at])
+  @@index([resource_type, resource_id])
+  @@index([request_id])
+}
+
 model AiRequestProgress {
   request_id String   @id
   user_id    String
