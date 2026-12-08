@@ -3,6 +3,7 @@ const { PrismaClient } = require('@prisma/client');
 const crypto = require('crypto');
 const { validatePassword } = require('../utils/passwordPolicy');
 const { PERMISSIONS } = require('../utils/permissions');
+const audit = require('../utils/audit');
 const prisma = new PrismaClient();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -184,6 +185,7 @@ async function createUser(req, res) {
       },
     });
 
+    await audit.log(req, 'user.create', { type: 'user', id: user.id });
     res.status(201).json({
       user: {
         ...user,
@@ -516,6 +518,7 @@ async function updateUser(req, res) {
         active: true,
       },
     });
+    await audit.log(req, 'user.update', { type: 'user', id: user.id });
     res.json({
       user: {
         ...user,
@@ -595,6 +598,7 @@ async function setActive(req, res, active) {
         prisma.refreshToken.deleteMany({ where: { user_id: target.id } }),
       ]);
     }
+    await audit.log(req, active ? 'user.reactivate' : 'user.deactivate', { type: 'user', id: target.id });
     res.json({ message: active ? 'User reactivated.' : 'User deactivated.' });
   } catch (err) {
     console.error(err);
