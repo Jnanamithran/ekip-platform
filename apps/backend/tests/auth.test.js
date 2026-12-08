@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 
 const mockPrisma = {
+  auditLog: { create: jest.fn() },
   user: { findUnique: jest.fn(), update: jest.fn() },
   refreshToken: {
     create: jest.fn(),
@@ -62,6 +63,8 @@ function makeUser({ role = ROLE_MANAGER, isOwner = false } = {}) {
 const sign = (data, options) => jwt.sign(data, process.env.JWT_SECRET, options);
 
 beforeEach(() => {
+  mockPrisma.auditLog.create.mockReset();
+  mockPrisma.refreshToken.create.mockClear();
   mockPrisma.user.findUnique.mockReset();
   mockPrisma.user.update.mockReset();
 });
@@ -114,6 +117,54 @@ describe('Auth middleware', () => {
 });
 
 describe('Login protection', () => {
+  test.each([
+    ['success', undefined, 200, {}],
+    ['failure', 'wrong_password', 401, {}],
+    ['failure', 'unknown_email', 401, null],
+    ['failure', 'missing_credentials', 400, null],
+    ['failure', 'account_deactivated', 403, { active: false }],
+    ['lockout', 'lockout_started', 401, { failed_login_attempts: 4 }],
+    ['lockout', 'account_locked', 401, { locked_until: new Date('2099-01-01') }],
+  ])('writes one %s audit row (%s)', async (status, reason, httpStatus, userFields) => {
+    const email = `${reason || 'success'}@test.com`;
+    const user = userFields && {
+      ...makeUser(),
+      email,
+      password_hash: bcrypt.hashSync('Password1!', 4),
+      failed_login_attempts: 0,
+      locked_until: null,
+      ...userFields,
+    };
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+    let password = 'Password1!';
+    if (reason === 'wrong_password' || reason === 'lockout_started') password = 'wrong';
+    if (reason === 'missing_credentials') password = undefined;
+
+    const res = await request(app).post('/auth/login')
+      .set('X-Request-Id', 'login-audit-test')
+      .set('User-Agent', 'auth-test')
+      .send({ email, password });
+
+    expect(res.status).toBe(httpStatus);
+    expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: `login.${status}`,
+        status,
+        actor_id: user?.id,
+        actor_email: user?.email,
+        org_id: user?.department.workspace.org_id,
+        workspace_id: user?.department.workspace_id,
+        resource_type: 'user',
+        resource_id: user?.id,
+        metadata: reason ? { status, reason } : { status },
+        ip: expect.any(String),
+        user_agent: 'auth-test',
+        request_id: 'login-audit-test',
+      }),
+    });
+  });
+
   test('unknown emails and wrong passwords both run a bcrypt comparison at the same cost', async () => {
     const passwordHash = bcrypt.hashSync('Password1!', 10);
     mockPrisma.user.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
