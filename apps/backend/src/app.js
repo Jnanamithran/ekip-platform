@@ -2,6 +2,7 @@ require('dotenv').config();
 const { STATUS_CODES } = require('node:http');
 const express = require('express');
 const cors = require('cors');
+const { MulterError } = require('multer');
 
 const app = express();
 const frontendOrigins = (
@@ -36,7 +37,12 @@ app.get('/health', (req, res) => {
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
 
-  const errorStatus = err.status || err.statusCode;
+  let errorStatus = err.status || err.statusCode;
+  if (err instanceof MulterError && err.code === 'LIMIT_FILE_SIZE') {
+    errorStatus = 413;
+  } else if (err.type === 'entity.parse.failed') {
+    errorStatus = 400;
+  }
   const status = Number.isInteger(errorStatus) && errorStatus >= 400 && errorStatus < 600
     ? errorStatus
     : 500;
