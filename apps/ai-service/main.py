@@ -520,6 +520,7 @@ async def ingest(
     document_id: str = Form(...),
     token: str = Form(...),
     file: UploadFile = File(...),
+    index_version: uuid.UUID | None = Form(None),
 ):
     '''
     Document ingestion pipeline:
@@ -609,6 +610,7 @@ async def ingest(
                             data={
                                 'rbac':        json.dumps(visual_rbac),
                                 'document_id': document_id,
+                                **({'index_version': str(index_version)} if index_version else {}),
                             },
                             files={
                                 'file': (
@@ -634,6 +636,9 @@ async def ingest(
                         f'[ai-service] visual ingest failed for '
                         f'{document_id}: {exc}'
                     )
+
+            if index_version and visual_warning:
+                raise HTTPException(status_code=502, detail=visual_warning)
 
             # The backend saves warnings on the document even when text indexing succeeds.
             warning = ' '.join(filter(None, (visual_warning, ingest_result.warning))) or None
@@ -678,6 +683,7 @@ async def ingest(
                     progress=90,
                     chunk_count=len(chunks),
                 ),
+                **({'index_version': str(index_version)} if index_version else {}),
             )
 
             return {

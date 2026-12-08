@@ -11,6 +11,7 @@ a filter bolted on after retrieval.
 """
 
 import logging
+import uuid
 from typing import Callable, List, Optional, TYPE_CHECKING
 from qdrant_client.models import PointStruct
 
@@ -29,6 +30,7 @@ def embed_and_upsert(
     chunks: List["Chunk"],
     rbac: RBACMetadata,
     progress_callback: Optional[Callable[[str], None]] = None,
+    index_version: Optional[str] = None,
 ) -> int:
     """
     Embeds all chunks and upserts them into Qdrant with RBAC + citation
@@ -48,6 +50,7 @@ def embed_and_upsert(
         payload = {
             # citation fields (Step 9 needs these to trace an answer back)
             "document_id": chunk.document_id,
+            "index_version": index_version or chunk.document_id,
             "filename": chunk.filename,
             "file_type": chunk.file_type,
             "page_num": chunk.page_num,
@@ -58,9 +61,10 @@ def embed_and_upsert(
         }
         if chunk.sheet_name is not None:
             payload["sheet_name"] = chunk.sheet_name
-        points.append(
-            PointStruct(id=chunk.chunk_id, vector=vector, payload=payload)
-        )
+        point_id = chunk.chunk_id
+        if index_version:
+            point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{index_version}/{point_id}"))
+        points.append(PointStruct(id=point_id, vector=vector, payload=payload))
 
     client = get_write_client()
     if progress_callback:

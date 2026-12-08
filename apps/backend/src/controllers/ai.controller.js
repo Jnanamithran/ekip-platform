@@ -443,7 +443,7 @@ const VISUAL_VECTOR_COLLECTIONS = [
 ];
 const DOCUMENT_VECTOR_COLLECTIONS = ['ekip_documents', ...VISUAL_VECTOR_COLLECTIONS];
 
-async function deleteDocumentVectors(collection, documentId, orgId) {
+async function deleteDocumentVectors(collection, documentId, orgId, versionFilter = {}) {
   try {
     await axios.get(`${QDRANT_URL}/collections/${collection}`);
   } catch (err) {
@@ -455,15 +455,33 @@ async function deleteDocumentVectors(collection, documentId, orgId) {
     `${QDRANT_URL}/collections/${collection}/points/delete?wait=true`,
     {
       filter: {
+        ...versionFilter,
         must: [
           { key: 'document_id', match: { value: documentId } },
           { key: 'org_id', match: { value: orgId } },
+          ...(versionFilter.must || []),
         ],
       },
     }
   );
   if (deletion.data.status !== 'ok') {
     throw new Error(`Qdrant did not confirm deletion from ${collection}`);
+  }
+}
+
+async function cleanReindexVersion(documentId, orgId, version, keepVersion) {
+  const match = { key: 'index_version', match: { value: version } };
+  const filter = keepVersion ? { must_not: [match] } : { must: [match] };
+  try {
+    for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
+      await deleteDocumentVectors(collection, documentId, orgId, filter);
+    }
+    await deleteDocumentPageImages(
+      documentId,
+      (imageVersion) => (imageVersion === version) !== keepVersion
+    );
+  } catch (err) {
+    console.error('[ai] could not clean up document index versions:', err.message);
   }
 }
 
@@ -625,18 +643,15 @@ async function reindexDocument(req, res) {
         status: 'Processing',
         stage: 'Preparing document for re-indexing',
         progress: 0,
-        chunk_count: 0,
       },
     });
     if (!claimed.count) {
       return res.status(409).json({ error: 'Document is already being processed.' });
     }
 
+    const version = randomUUID();
+    let indexedDocument;
     try {
-      for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-        await deleteDocumentVectors(collection, id, req.user.org_id);
-      }
-
       const form = new FORM_DATA();
       form.append('rbac', JSON.stringify({
         org_id: document.department.workspace.org_id,
@@ -649,6 +664,7 @@ async function reindexDocument(req, res) {
       }));
       form.append('token', req.headers['x-ai-token'] || '');
       form.append('document_id', id);
+      form.append('index_version', version);
       form.append('file', buffer, {
         filename: document.filename,
         contentType: mimetype,
@@ -659,23 +675,29 @@ async function reindexDocument(req, res) {
         timeout: AI_INGEST_TIMEOUT_MS,
       });
 
+      indexedDocument = {
+        status: response.data.status || 'Indexed',
+        stage: response.data.warning || 'Complete',
+        progress: 100,
+        chunk_count: response.data.chunk_count || 0,
+        index_version: version,
+      };
+      // Publish the new page images while retaining the processing claim.
       await prisma.document.update({
         where: { id },
-        data: {
-          status: response.data.status || 'Indexed',
-          stage: response.data.warning || 'Complete',
-          progress: 100,
-          chunk_count: response.data.chunk_count || 0,
-        },
+        data: { index_version: version },
       });
-      return res.json({ message: 'Re-indexing complete.', id });
     } catch (err) {
       console.error('[ai] document re-index failed:', err.message);
+      await cleanReindexVersion(id, req.user.org_id, version, false);
       await prisma.document.update({
         where: { id },
         data: {
-          status: err.code === 'ECONNABORTED' ? 'Timed out' : 'Failed',
-          stage: documentFailureStage(err),
+          status: document.status,
+          stage: `Re-index failed. ${documentFailureStage(err)}`,
+          progress: document.progress,
+          chunk_count: document.chunk_count,
+          index_version: document.index_version,
         },
       });
       if (err.response && err.config?.url === `${AI_SERVICE_URL}/ingest`) {
@@ -690,6 +712,10 @@ async function reindexDocument(req, res) {
       }
       return res.status(500).json({ error: 'Failed to re-index document' });
     }
+
+    await cleanReindexVersion(id, req.user.org_id, version, true);
+    await prisma.document.update({ where: { id }, data: indexedDocument });
+    return res.json({ message: 'Re-indexing complete.', id });
   } catch (err) {
     console.error('[ai] /documents/:id/reindex failed:', err.message);
     return res.status(500).json({ error: 'Failed to re-index document' });
@@ -873,19 +899,17 @@ async function getDocumentPageImage(req, res) {
         id,
         ...documentAccessWhere(req.user),
       },
-      select: { id: true },
+      select: { id: true, index_version: true },
     });
     if (!document) {
       return res.status(404).json({ error: 'Document not found' });
     }
 
-    // Page images are rendered by the visual AI service during ingestion of
-    // scanned PDFs and persisted to the shared document_uploads volume at
-    // uploads/visual/{document_id}_page{N}.jpg (mounted at UPLOAD_STORAGE_DIR).
+    const version = document.index_version;
     const imagePath = path.join(
       UPLOAD_STORAGE_DIR,
       'visual',
-      `${id}_page${pageNum}.jpg`
+      `${id}${version ? `_${version}` : ''}_page${pageNum}.jpg`
     );
     await fs.access(imagePath);
 
@@ -913,7 +937,7 @@ async function getDocumentPageImage(req, res) {
   }
 }
 
-async function deleteDocumentPageImages(documentId) {
+async function deleteDocumentPageImages(documentId, shouldDelete = () => true) {
   const visualDir = path.join(UPLOAD_STORAGE_DIR, 'visual');
   let entries;
   try {
@@ -923,10 +947,11 @@ async function deleteDocumentPageImages(documentId) {
     throw err;
   }
 
-  const prefix = `${documentId}_page`;
+  const prefix = `${documentId}_`;
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.startsWith(prefix) ||
-        !/^\d+\.jpg$/.test(entry.name.slice(prefix.length))) continue;
+    if (!entry.isFile() || !entry.name.startsWith(prefix)) continue;
+    const match = /^(?:([0-9a-f-]+)_)?page\d+\.jpg$/i.exec(entry.name.slice(prefix.length));
+    if (!match || (match[1] && !UUID_RE.test(match[1])) || !shouldDelete(match[1])) continue;
 
     try {
       await fs.unlink(path.join(visualDir, entry.name));

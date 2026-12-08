@@ -163,6 +163,7 @@ def embed_and_upsert_visual(
     filename:    str,
     rbac:        dict,   # keys: org_id, workspace_id, department_id, allowed_role_ids, uploaded_by
     total_pages: int,
+    index_version: str | None = None,
 ) -> int:
     """
     Render all pages of a scanned PDF, embed with ColPali, and upsert
@@ -174,6 +175,7 @@ def embed_and_upsert_visual(
     client = get_qdrant()
     batch = []
     attempted_ids = []
+    image_prefix = f"{document_id}_{index_version}" if index_version else document_id
 
     try:
         with pymupdf.open(pdf_path) as doc:
@@ -181,14 +183,15 @@ def embed_and_upsert_visual(
                 print(f"[colpali] Embedding page {page_num}/{total_pages} …")
                 image = _render_document_page(doc, page_num)
 
-                image_path = str(VISUAL_STORAGE / f"{document_id}_page{page_num}.jpg")
+                image_path = str(VISUAL_STORAGE / f"{image_prefix}_page{page_num}.jpg")
                 image.save(image_path, "JPEG", quality=85)
 
                 batch.append(PointStruct(
-                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{VISUAL_COLLECTION}/{document_id}/{page_num}")),
+                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{VISUAL_COLLECTION}/{image_prefix}/{page_num}")),
                     vector=embed_image(image).float().tolist(),
                     payload={
                         "document_id": document_id,
+                        "index_version": index_version or document_id,
                         "filename": filename,
                         "page_num": page_num,
                         "image_path": image_path,

@@ -63,6 +63,7 @@ const sign = (data, options) => jwt.sign(data, process.env.JWT_SECRET, options);
 
 beforeEach(() => {
   mockPrisma.user.findUnique.mockReset();
+  mockPrisma.user.update.mockReset();
 });
 
 describe('Auth middleware', () => {
@@ -142,6 +143,63 @@ describe('Login protection', () => {
     } finally {
       compare.mockRestore();
     }
+  });
+
+  test('unknown, locked, and wrong-password logins return the same response', async () => {
+    const user = {
+      ...makeUser(),
+      password_hash: bcrypt.hashSync('Password1!', 4),
+      failed_login_attempts: 0,
+      locked_until: null,
+    };
+    const lockedUntil = new Date(Date.now() + 60_000);
+    mockPrisma.user.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...user, locked_until: lockedUntil })
+      .mockResolvedValueOnce(user);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      for (const [email, password] of [
+        ['unknown@test.com', 'wrong'],
+        [user.email, 'Password1!'],
+        [user.email, 'wrong'],
+      ]) {
+        const res = await request(app).post('/auth/login').send({ email, password });
+        expect(res.status).toBe(401);
+        expect(res.body).toEqual({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
+      }
+      expect(warn.mock.calls.map(([, details]) => details)).toEqual([
+        { reason: 'unknown_email' },
+        { reason: 'account_locked', user_id: user.id, locked_until: lockedUntil },
+        { reason: 'wrong_password', user_id: user.id, failed_login_attempts: 1, locked_until: null },
+      ]);
+      expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a wrong password after the lock expires counts as the first failure', async () => {
+    const user = {
+      ...makeUser(),
+      password_hash: bcrypt.hashSync('Password1!', 4),
+      failed_login_attempts: 5,
+      locked_until: new Date(Date.now() - 60_000),
+    };
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+
+    const res = await request(app)
+      .post('/auth/login')
+      .send({ email: user.email, password: 'wrong' });
+
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe('INVALID_CREDENTIALS');
+    expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: user.id },
+      data: { failed_login_attempts: 1, locked_until: null },
+    });
   });
 
   test('deactivated account -> 403 ACCOUNT_DEACTIVATED', async () => {
