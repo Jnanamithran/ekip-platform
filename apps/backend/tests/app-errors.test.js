@@ -6,6 +6,7 @@ jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn() }));
 jest.mock('../src/routes/auth.routes', () => {
   const router = require('express').Router();
   const upload = require('multer')({ limits: { fileSize: 4 } });
+  router.post('/test-json', (req, res) => res.sendStatus(204));
   router.post('/test-upload', upload.single('file'), (req, res) => res.sendStatus(204));
   router.get('/test-error', () => {
     throw new Error('private error detail');
@@ -14,6 +15,31 @@ jest.mock('../src/routes/auth.routes', () => {
 });
 
 const app = require('../src/app');
+
+test('health responses include security headers', async () => {
+  const res = await request(app).get('/health');
+
+  expect(res.status).toBe(200);
+  expect(res.headers['content-security-policy']).toBeDefined();
+  expect(res.headers['x-content-type-options']).toBe('nosniff');
+  expect(res.headers['x-frame-options']).toBe('SAMEORIGIN');
+  expect(res.headers['x-powered-by']).toBeUndefined();
+});
+
+test('JSON bodies are accepted at 100 KiB and rejected above it', async () => {
+  const body = JSON.stringify({ text: '' });
+  const text = 'a'.repeat(100 * 1024 - Buffer.byteLength(body));
+  await request(app).post('/auth/test-json').send({ text }).expect(204);
+
+  const res = await request(app).post('/auth/test-json')
+    .set('Origin', 'http://frontend.test')
+    .send({ text: text + 'a' });
+
+  expect(res.status).toBe(413);
+  expect(res.body).toEqual({ error: 'Payload Too Large' });
+  expect(res.headers['access-control-allow-origin']).toBe('http://frontend.test');
+  expect(res.headers['x-content-type-options']).toBe('nosniff');
+});
 
 test('an oversized upload returns 413 JSON', async () => {
   const res = await request(app).post('/auth/test-upload')
