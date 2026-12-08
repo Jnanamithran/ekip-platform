@@ -25,7 +25,9 @@ test('lists only Qdrant documents with no corresponding database row as legacy',
   const res = { json: jest.fn(), status: jest.fn().mockReturnThis() };
   document.findMany
     .mockResolvedValueOnce([savedDocument])
-    .mockResolvedValueOnce([{ id: 'saved-other-page' }, { id: 'saved-outside-scope' }]);
+    .mockResolvedValueOnce([
+      { id: 'saved-page' }, { id: 'saved-other-page' }, { id: 'saved-outside-scope' },
+    ]);
   axios.post.mockResolvedValue({
     data: {
       result: {
@@ -41,7 +43,7 @@ test('lists only Qdrant documents with no corresponding database row as legacy',
 
   expect(res.status).not.toHaveBeenCalled();
   expect(document.findMany).toHaveBeenNthCalledWith(2, {
-    where: { id: { in: expect.arrayContaining(['saved-other-page', 'saved-outside-scope', 'legacy']) } },
+    where: { id: { in: expect.arrayContaining(['saved-page', 'saved-other-page', 'saved-outside-scope', 'legacy']) } },
     select: { id: true },
   });
   expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
