@@ -614,27 +614,30 @@ async function queryAnalytics(req, res) {
     const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
     const firstDayStart = todayStart - (DAYS - 1) * DAY_MS;
 
-    // History rows only store user_id, so find this organization's users first.
-    // The org comes from the token, never from the request.
-    const users = await prisma.user.findMany({
-      where: {
-        department: {
-          workspace: { org_id: req.user.org_id },
-          ...(manageableDepartmentIds(req.user) && {
-            id: { in: manageableDepartmentIds(req.user) },
-          }),
-        },
-      },
-      select: { id: true },
-    });
-    const userIds = users.map((u) => u.id);
-
-    const rows = userIds.length
-      ? await prisma.aiAnswerHistory.findMany({
-          where: { user_id: { in: userIds }, created_at: { gte: new Date(firstDayStart) } },
-          select: { created_at: true },
+    const departmentIds = manageableDepartmentIds(req.user);
+    const scopedActors = departmentIds
+      ? await prisma.user.findMany({
+          where: {
+            department: {
+              id: { in: departmentIds },
+              workspace: { org_id: req.user.org_id },
+            },
+          },
+          select: { id: true },
         })
-      : [];
+      : null;
+
+    const rows = scopedActors?.length === 0
+      ? []
+      : await prisma.auditLog.findMany({
+          where: {
+            org_id: req.user.org_id,
+            action: 'search',
+            created_at: { gte: new Date(firstDayStart), lt: new Date(todayStart + DAY_MS) },
+            ...(scopedActors && { actor_id: { in: scopedActors.map(({ id }) => id) } }),
+          },
+          select: { created_at: true },
+        });
 
     // Count rows per day
     const counts = {};
