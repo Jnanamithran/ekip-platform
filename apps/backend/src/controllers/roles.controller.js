@@ -1,8 +1,19 @@
 const { PrismaClient } = require('@prisma/client');
 const { PERMISSIONS } = require('../utils/permissions');
+const { logChange } = require('../utils/audit');
 
 const prisma = new PrismaClient();
 const MAX_ROLE_NAME_LENGTH = 48;
+
+function roleAuditValues(role) {
+  return {
+    name: role.name,
+    permissions: [...role.permissions].sort(),
+    scope: role.scope,
+    department_id: role.department_id,
+    scope_review_required: role.scope_review_required,
+  };
+}
 
 function validateRoleInput(name, permissions) {
   if (
@@ -136,6 +147,8 @@ async function createRole(req, res) {
         department_id: true, department: { select: { name: true } },
       },
     });
+    await logChange(req, 'role.create', { type: 'role', id: role.id }, null,
+      roleAuditValues({ ...role, scope_review_required: false }));
     res.status(201).json({ role });
   } catch (err) {
     if (err.code === 'P2002') {
@@ -226,6 +239,8 @@ async function updateRole(req, res) {
         department_id: true, department: { select: { name: true } },
       },
     });
+    await logChange(req, 'role.update', { type: 'role', id: role.id }, roleAuditValues(role),
+      roleAuditValues({ ...updated, scope_review_required: false }));
     res.json({ role: updated });
   } catch (err) {
     if (err.code === 'P2002') {
@@ -267,7 +282,8 @@ async function deleteRole(req, res) {
       });
     }
 
-    await prisma.organizationRole.delete({ where: { id: req.params.id } });
+    const deleted = await prisma.organizationRole.delete({ where: { id: req.params.id } });
+    await logChange(req, 'role.delete', { type: 'role', id: role.id }, roleAuditValues(deleted), null);
     res.json({ deleted: true });
   } catch (err) {
     console.error('[roles] delete failed:', err.message);
