@@ -154,6 +154,7 @@ async def ingest(
     rbac:        str        = Form(...),   # JSON-encoded RBACInfo
     document_id: str        = Form(...),
     file:        UploadFile = File(...),
+    index_version: uuid.UUID | None = Form(None),
 ):
     """
     Receive a scanned PDF, render every page as an image,
@@ -204,6 +205,7 @@ async def ingest(
                 filename    = filename,
                 rbac        = rbac_dict,
                 total_pages = total_pages,
+                **({"index_version": str(index_version)} if index_version else {}),
             )
 
         return IngestResponse(
