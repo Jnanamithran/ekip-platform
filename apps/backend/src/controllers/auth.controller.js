@@ -36,6 +36,13 @@ async function createRefreshToken(userId) {
 const MAX_FAILED_ATTEMPTS = 5;
 // ... for this long (15 minutes)
 const LOCKOUT_MS = 15 * 60 * 1000;
+// Match the bcrypt cost used for account passwords even when no user exists.
+const DUMMY_PASSWORD_HASH = '$2b$10$8O7jVAAI8Qc3sKCdkfufX.YBcE3uhpsyCAiG8O7Z50EgP.OjPRBzW';
+
+function rejectLogin(res, reason, details = {}) {
+  console.warn('[auth] Login rejected', { reason, ...details });
+  return res.status(401).json({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
+}
 
 async function login(req, res) {
   try {
@@ -49,34 +56,30 @@ async function login(req, res) {
       include: withOrg,
     });
 
-    // Unknown email and wrong password answer the same way
+    const ok = await bcrypt.compare(password, user ? user.password_hash : DUMMY_PASSWORD_HASH);
     if (!user) {
-      return res.status(401).json({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
+      return rejectLogin(res, 'unknown_email');
     }
 
     // Locked accounts cannot log in, even with the correct password
     if (user.locked_until && user.locked_until > new Date()) {
-      return res.status(423).json({
-        error: 'Account locked due to too many failed attempts. Try again later.',
-        code: 'ACCOUNT_LOCKED',
+      return rejectLogin(res, 'account_locked', {
+        user_id: user.id,
         locked_until: user.locked_until,
       });
     }
 
-    const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) {
       // Count the failure; the 5th one locks the account for 15 minutes
       const failedLoginAttempts = user.locked_until ? 1 : user.failed_login_attempts + 1;
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          failed_login_attempts: failedLoginAttempts,
-          locked_until: failedLoginAttempts >= MAX_FAILED_ATTEMPTS
-            ? new Date(Date.now() + LOCKOUT_MS)
-            : null,
-        },
-      });
-      return res.status(401).json({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
+      const data = {
+        failed_login_attempts: failedLoginAttempts,
+        locked_until: failedLoginAttempts >= MAX_FAILED_ATTEMPTS
+          ? new Date(Date.now() + LOCKOUT_MS)
+          : null,
+      };
+      await prisma.user.update({ where: { id: user.id }, data });
+      return rejectLogin(res, 'wrong_password', { user_id: user.id, ...data });
     }
 
     // Deactivated accounts cannot log in
