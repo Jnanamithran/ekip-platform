@@ -5,7 +5,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 
 const mockPrisma = {
-  user: { findUnique: jest.fn() },
+  user: { findUnique: jest.fn(), update: jest.fn() },
   refreshToken: {
     create: jest.fn(),
     findUnique: jest.fn(),
@@ -63,6 +63,7 @@ const sign = (data, options) => jwt.sign(data, process.env.JWT_SECRET, options);
 
 beforeEach(() => {
   mockPrisma.user.findUnique.mockReset();
+  mockPrisma.user.update.mockReset();
 });
 
 describe('Auth middleware', () => {
@@ -113,6 +114,28 @@ describe('Auth middleware', () => {
 });
 
 describe('Login protection', () => {
+  test('a wrong password after the lock expires counts as the first failure', async () => {
+    const user = {
+      ...makeUser(),
+      password_hash: bcrypt.hashSync('Password1!', 4),
+      failed_login_attempts: 5,
+      locked_until: new Date(Date.now() - 60_000),
+    };
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+
+    const res = await request(app)
+      .post('/auth/login')
+      .send({ email: user.email, password: 'wrong' });
+
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe('INVALID_CREDENTIALS');
+    expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: user.id },
+      data: { failed_login_attempts: 1, locked_until: null },
+    });
+  });
+
   test('deactivated account -> 403 ACCOUNT_DEACTIVATED', async () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: 'user-2',
