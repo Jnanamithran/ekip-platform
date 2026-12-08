@@ -27,7 +27,7 @@ from .hybrid_search import reciprocal_rank_fusion
 # Dense search imports — embedder + Qdrant client live in the embeddings module.
 # Retrieval calls into embeddings here; embeddings never calls into retrieval.
 from embeddings.embedder import embed_texts
-from embeddings.qdrant_client import get_client, COLLECTION_NAME
+from embeddings.qdrant_client import COLLECTION_NAME, _retry_qdrant, get_client
 from qdrant_client.models import Filter, FieldCondition, MatchAny, MatchValue
 
 
@@ -48,17 +48,30 @@ def _dense_search(
     """
     query_vector = embed_texts([query])[0]
 
-    qdrant_filter = Filter(
-        must=[
-            FieldCondition(key="org_id",        match=MatchValue(value=rbac.org_id)),
-            FieldCondition(key="workspace_id",  match=MatchValue(value=rbac.workspace_id)),
-            FieldCondition(key="department_id", match=MatchValue(value=rbac.department_id)),
-            FieldCondition(key="allowed_roles", match=MatchAny(any=rbac.allowed_roles)),
-        ]
-    )
+    conditions = [
+        FieldCondition(key="org_id", match=MatchValue(value=rbac.org_id)),
+        FieldCondition(key="workspace_id", match=MatchValue(value=rbac.workspace_id)),
+    ]
+    if not rbac.is_owner:
+        department_ids = rbac.department_ids or [rbac.department_id]
+        if not department_ids:
+            return []
+        conditions.extend([
+            FieldCondition(
+                key="allowed_role_ids",
+                match=MatchAny(any=rbac.allowed_role_ids),
+            ),
+            FieldCondition(
+                key="department_id",
+                match=MatchAny(any=department_ids),
+            ),
+        ])
+    qdrant_filter = Filter(must=conditions)
 
     client = get_client()
-    hits = client.search(
+    hits = _retry_qdrant(
+        "search",
+        client.search,
         collection_name = COLLECTION_NAME,
         query_vector    = query_vector,
         query_filter    = qdrant_filter,

@@ -1,0 +1,82 @@
+jest.mock('axios');
+jest.mock('@prisma/client', () => ({
+  PrismaClient: jest.fn().mockReturnValue({
+    aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
+    aiAnswerHistory: { create: jest.fn() },
+    document: { findMany: jest.fn() },
+    auditLog: { create: jest.fn() },
+  }),
+}));
+
+const axios = require('axios');
+const { PrismaClient } = require('@prisma/client');
+const { ask } = require('../src/controllers/ai.controller');
+
+const { value: prisma } = PrismaClient.mock.results[0];
+const req = {
+  user: { user_id: 'user', org_id: 'org', workspace_id: 'workspace', is_owner: true },
+  body: { request_id: 'search-id', query: 'What is our policy?' },
+  headers: {},
+};
+
+function response() {
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+  return res;
+}
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  prisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history' });
+  prisma.document.findMany.mockResolvedValue([{ id: 'doc-a' }, { id: 'doc-b' }]);
+  axios.post.mockResolvedValue({
+    data: {
+      sources: ['doc-a', 'doc-a', 'doc-b'].map((document_id) => ({ document_id })),
+      answer: 'Answer text',
+      has_answer: true,
+    },
+  });
+});
+
+test('an answered search writes one audit row with distinct cited document IDs', async () => {
+  const res = response();
+  await ask(req, res);
+
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ has_answer: true }));
+  expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+  expect(prisma.auditLog.create).toHaveBeenCalledWith({
+    data: expect.objectContaining({
+      action: 'search',
+      resource_type: 'search',
+      resource_id: 'search-id',
+      actor_id: 'user',
+      workspace_id: 'workspace',
+      metadata: {
+        question: req.body.query,
+        cited_document_ids: ['doc-a', 'doc-b'],
+        has_answer: true,
+      },
+    }),
+  });
+});
+
+test('an unanswered search can still have cited documents', async () => {
+  axios.post.mockResolvedValue({
+    data: { sources: [{ document_id: 'doc-a' }], has_answer: false },
+  });
+  prisma.document.findMany.mockResolvedValue([{ id: 'doc-a' }]);
+
+  await ask(req, response());
+
+  expect(prisma.auditLog.create.mock.calls[0][0].data.metadata)
+    .toEqual({ question: req.body.query, cited_document_ids: ['doc-a'], has_answer: false });
+});
+
+test('a search rejected after access changes is audited without restricted document IDs', async () => {
+  prisma.document.findMany.mockResolvedValue([{ id: 'doc-a' }]);
+  const res = response();
+  await ask(req, res);
+
+  expect(res.status).toHaveBeenCalledWith(409);
+  expect(prisma.auditLog.create.mock.calls[0][0].data.metadata)
+    .toEqual({ question: req.body.query, cited_document_ids: [], has_answer: false });
+});

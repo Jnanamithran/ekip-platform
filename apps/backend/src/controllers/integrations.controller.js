@@ -1,6 +1,6 @@
 const path = require('path');
 const { google } = require('googleapis');
-const { PrismaClient, Role } = require('@prisma/client');
+const { PrismaClient } = require('@prisma/client');
 const {
   encryptToken,
   decryptToken,
@@ -8,6 +8,10 @@ const {
   verifyOAuthState,
 } = require('../utils/integrationSecurity');
 const { ingestDocument } = require('./ai.controller');
+const {
+  validateAllowedRoleIds,
+  validateDocumentDepartment,
+} = require('../services/documentAuthorization');
 
 const prisma = new PrismaClient();
 
@@ -15,6 +19,7 @@ const PROVIDER = 'google';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.readonly'; // read-only
 const MAX_FILES_PER_IMPORT = 5;
 const MAX_FILE_BYTES = 50 * 1024 * 1024; // same limit as normal uploads
+const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 
 // Only the file types EKIP can ingest
 const MIME_TO_EXT = {
@@ -110,8 +115,30 @@ async function callback(req, res) {
   if (!code) return res.status(400).send('Missing authorization code.');
 
   try {
-    const user = await prisma.user.findUnique({ where: { id: userId }, select: { active: true } });
-    if (!user || !user.active) return res.status(403).send('Account not allowed to connect.');
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        active: true,
+        role: { select: { permissions: true } },
+        department: {
+          select: {
+            workspace: {
+              select: {
+                organization: { select: { owner_user_id: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    const isOwner = user?.department.workspace.organization.owner_user_id === userId;
+    if (
+      !user ||
+      !user.active ||
+      (!isOwner && !user.role.permissions.includes('drive:connect'))
+    ) {
+      return res.status(403).send('Account not allowed to connect.');
+    }
 
     const { tokens } = await newOAuthClient().getToken(String(code));
     const data = {
@@ -140,53 +167,154 @@ async function status(req, res) {
   res.json({ connected: Boolean(record) });
 }
 
-// GET /integrations/google/files  (optional ?page_token=...)
+function driveParentQuery(parentId) {
+  const id = typeof parentId === 'string' && parentId ? parentId : 'root';
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+    throw new Error('Invalid Google Drive folder ID');
+  }
+  return `'${id}' in parents and trashed=false`;
+}
+
+async function downloadDriveFile(drive, fileId, maxBytes = MAX_FILE_BYTES) {
+  const response = await drive.files.get(
+    { fileId, alt: 'media' },
+    { responseType: 'stream' }
+  );
+  const chunks = [];
+  let size = 0;
+
+  for await (const chunk of response.data) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > maxBytes) {
+      response.data.destroy();
+      const error = new Error('File is larger than 50 MB');
+      error.code = 'DRIVE_FILE_TOO_LARGE';
+      throw error;
+    }
+    chunks.push(buffer);
+  }
+
+  return Buffer.concat(chunks, size);
+}
+
+async function listFolders(req, res) {
+  try {
+    const drive = await getDrive(req.user.user_id);
+    if (!drive) return res.status(400).json({ error: 'Google Drive not connected.' });
+
+    const response = await drive.files.list({
+      q: `${driveParentQuery(req.query.parent_id)} and mimeType='${FOLDER_MIME_TYPE}'`,
+      fields: 'nextPageToken, files(id, name, mimeType, modifiedTime)',
+      orderBy: 'name',
+      pageSize: 50,
+      pageToken: req.query.page_token ? String(req.query.page_token) : undefined,
+    });
+    res.json({ folders: response.data.files, next_page_token: response.data.nextPageToken || null });
+  } catch (err) {
+    if (isConnectionExpired(err)) return replyReconnect(res, req.user.user_id);
+    if (err.message === 'Invalid Google Drive folder ID') {
+      return res.status(400).json({ error: err.message });
+    }
+    console.error('[integrations] folder listing failed:', err.message);
+    res.status(500).json({ error: 'Failed to list Google Drive folders' });
+  }
+}
+
+// GET /integrations/google/files (optional ?parent_id=...&page_token=...)
 async function listFiles(req, res) {
   try {
     const drive = await getDrive(req.user.user_id);
     if (!drive) return res.status(400).json({ error: 'Google Drive not connected.' });
 
-    const mimeQuery = Object.keys(MIME_TO_EXT).map((m) => `mimeType='${m}'`).join(' or ');
+    const mimeQuery = Object.keys(MIME_TO_EXT)
+      .map((mimeType) => `mimeType='${mimeType}'`)
+      .join(' or ');
     const response = await drive.files.list({
-      q: `(${mimeQuery}) and trashed=false`,
+      q: `${driveParentQuery(req.query.parent_id)} and (${mimeQuery})`,
       fields: 'nextPageToken, files(id, name, mimeType, modifiedTime, size)',
-      orderBy: 'modifiedTime desc',
+      orderBy: 'name',
       pageSize: 50,
       pageToken: req.query.page_token ? String(req.query.page_token) : undefined,
     });
     res.json({ files: response.data.files, next_page_token: response.data.nextPageToken || null });
   } catch (err) {
     if (isConnectionExpired(err)) return replyReconnect(res, req.user.user_id);
+    if (err.message === 'Invalid Google Drive folder ID') {
+      return res.status(400).json({ error: err.message });
+    }
     console.error('[integrations] list failed:', err.message);
     res.status(500).json({ error: 'Failed to list Google Drive files' });
   }
 }
 
+async function listFolderFiles(drive, folderId, foundFiles, visitedFolders) {
+  if (visitedFolders.has(folderId)) return;
+  visitedFolders.add(folderId);
+  let pageToken;
+  do {
+    const response = await drive.files.list({
+      q: driveParentQuery(folderId),
+      fields: 'nextPageToken, files(id, name, mimeType, size)',
+      pageSize: 100,
+      pageToken,
+    });
+    for (const item of response.data.files || []) {
+      if (item.mimeType === FOLDER_MIME_TYPE) {
+        await listFolderFiles(drive, item.id, foundFiles, visitedFolders);
+      } else if (MIME_TO_EXT[item.mimeType]) {
+        foundFiles.push(item);
+      }
+      if (foundFiles.length > MAX_FILES_PER_IMPORT) return;
+    }
+    pageToken = response.data.nextPageToken;
+  } while (pageToken && foundFiles.length <= MAX_FILES_PER_IMPORT);
+}
+
 // POST /integrations/google/import
-// Body: { files: [{ file_id, allowed_roles: ["Admin","Manager"] }] }
+// Body: { files: [{ file_id, is_folder, allowed_role_ids: [...], department_id?: string }], department_id?: string, folder_mappings?: { [folderId]: departmentId } }
 async function importFiles(req, res) {
-  const { files } = req.body || {};
+  const { files, department_id, folder_mappings } = req.body || {};
 
   if (!Array.isArray(files) || !files.length || files.length > MAX_FILES_PER_IMPORT) {
     return res.status(400).json({ error: `Send between 1 and ${MAX_FILES_PER_IMPORT} files` });
   }
 
-  // Validate everything BEFORE downloading anything
+  const validatedFiles = [];
   for (const f of files) {
-    const roles = f && f.allowed_roles;
     if (
       !f || typeof f.file_id !== 'string' || !f.file_id ||
-      !Array.isArray(roles) || !roles.length ||
-      !roles.every((r) => Object.values(Role).includes(r))
+      !/^[A-Za-z0-9_-]+$/.test(f.file_id) ||
+      (f.is_folder !== undefined && typeof f.is_folder !== 'boolean')
     ) {
       return res.status(400).json({
-        error: 'Each file needs file_id and allowed_roles (a non-empty list of valid roles)',
+        error: 'Each selection needs a valid file_id and optional is_folder flag',
       });
     }
-    // The importer must be able to see what they import
-    if (!roles.includes(req.user.role)) {
-      return res.status(400).json({ error: 'allowed_roles must include your own role' });
+    const targetDeptId = (typeof f.department_id === 'string' && f.department_id.trim()) ||
+      (folder_mappings && typeof folder_mappings[f.file_id] === 'string' && folder_mappings[f.file_id].trim()) ||
+      (typeof department_id === 'string' && department_id.trim()) ||
+      undefined;
+    if (!targetDeptId) {
+      return res.status(400).json({ error: `A department is required for ${f.file_id}` });
     }
+    const department = await validateDocumentDepartment(prisma, req.user, targetDeptId);
+    if (department.error) {
+      return res.status(department.status).json({ error: department.error });
+    }
+    const access = await validateAllowedRoleIds(
+      prisma,
+      f.allowed_role_ids || [req.user.role_id],
+      req.user,
+      department.departmentId
+    );
+    if (access.error) return res.status(400).json({ error: access.error });
+
+    validatedFiles.push({
+      ...f,
+      allowed_role_ids: access.roleIds,
+      department_id: department.departmentId,
+    });
   }
 
   try {
@@ -194,53 +322,94 @@ async function importFiles(req, res) {
     if (!drive) return res.status(400).json({ error: 'Google Drive not connected.' });
 
     const [, token] = (req.headers.authorization || '').split(' ');
-    const results = [];
 
-    // One at a time: each file can take minutes to process
-    for (const f of files) {
-      try {
-        // Name and type come from Drive itself, never from the request body
-        const meta = (
-          await drive.files.get({ fileId: f.file_id, fields: 'id, name, mimeType, size' })
-        ).data;
-
-        const ext = MIME_TO_EXT[meta.mimeType];
-        if (!ext) {
-          results.push({ file_id: f.file_id, status: 'error', error: 'Unsupported file type' });
-          continue;
+    const selectionsToImport = [];
+    for (const selection of validatedFiles) {
+      const metadata = (
+        await drive.files.get({
+          fileId: selection.file_id,
+          fields: 'id, name, mimeType, size',
+        })
+      ).data;
+      if (selection.is_folder) {
+        if (metadata.mimeType !== FOLDER_MIME_TYPE) {
+          return res.status(400).json({ error: `${metadata.name} is not a Google Drive folder` });
         }
-        if (Number(meta.size) > MAX_FILE_BYTES) {
-          results.push({ file_id: f.file_id, status: 'error', error: 'File is larger than 50 MB' });
-          continue;
+        const folderFiles = [];
+        await listFolderFiles(drive, metadata.id, folderFiles, new Set());
+        if (folderFiles.length > MAX_FILES_PER_IMPORT) {
+          return res.status(400).json({
+            error: `Folder "${metadata.name}" contains more than ${MAX_FILES_PER_IMPORT} supported files; select a smaller folder`,
+          });
         }
-
-        const download = await drive.files.get(
-          { fileId: f.file_id, alt: 'media' },
-          { responseType: 'arraybuffer' }
+        selectionsToImport.push(
+          ...folderFiles.map((file) => ({
+            file,
+            allowed_role_ids: selection.allowed_role_ids,
+            department_id: selection.department_id,
+          }))
         );
+      } else {
+        if (!MIME_TO_EXT[metadata.mimeType]) {
+          return res.status(400).json({ error: `Unsupported file type: ${metadata.name}` });
+        }
+        selectionsToImport.push({
+          file: metadata,
+          allowed_role_ids: selection.allowed_role_ids,
+          department_id: selection.department_id,
+        });
+      }
+      if (selectionsToImport.length > MAX_FILES_PER_IMPORT) {
+        return res.status(400).json({
+          error: `Select no more than ${MAX_FILES_PER_IMPORT} supported files per import`,
+        });
+      }
+    }
+
+    // Validate all selections before downloading any content.
+    const results = [];
+    for (const selection of selectionsToImport) {
+      try {
+        const meta = selection.file;
+        const ext = MIME_TO_EXT[meta.mimeType];
+        if (Number(meta.size) > MAX_FILE_BYTES) {
+          results.push({ file_id: meta.id, status: 'error', error: 'File is larger than 50 MB' });
+          continue;
+        }
+
+        const buffer = await downloadDriveFile(drive, meta.id);
 
         const { status: code, body } = await ingestDocument({
           user: req.user,
           token,
-          buffer: Buffer.from(download.data),
+          buffer,
           filename: path.parse(meta.name).name + ext,
           mimetype: meta.mimeType,
-          allowedRoles: [...new Set(f.allowed_roles)],
+          allowedRoleIds: selection.allowed_role_ids,
+          departmentId: selection.department_id,
         });
 
         results.push(
           code === 200
-            ? { file_id: f.file_id, filename: meta.name, status: 'success', ...body }
-            : { file_id: f.file_id, filename: meta.name, status: 'error', error: body.error }
+            ? { file_id: meta.id, filename: meta.name, ...body, status: 'success' }
+            : { file_id: meta.id, filename: meta.name, status: 'error', error: body.error }
         );
       } catch (err) {
         if (isConnectionExpired(err)) return replyReconnect(res, req.user.user_id);
+        if (err.code === 'DRIVE_FILE_TOO_LARGE') {
+          results.push({ file_id: selection.file.id, status: 'error', error: err.message });
+          continue;
+        }
         console.error('[integrations] import failed for one file:', err.message);
-        results.push({ file_id: f.file_id, status: 'error', error: 'Could not import this file' });
+        results.push({ file_id: selection.file.id, status: 'error', error: 'Could not import this file' });
       }
     }
 
-    res.json({ results });
+    res.json({
+      results,
+      imported_count: results.filter((result) => result.status === 'success').length,
+      skipped_count: results.filter((result) => result.status === 'error').length,
+    });
   } catch (err) {
     console.error('[integrations] import failed:', err.message);
     res.status(500).json({ error: 'Something went wrong' });
@@ -260,4 +429,13 @@ async function disconnect(req, res) {
   }
 }
 
-module.exports = { connect, callback, status, listFiles, importFiles, disconnect };
+module.exports = {
+  connect,
+  callback,
+  status,
+  listFolders,
+  listFiles,
+  importFiles,
+  disconnect,
+  downloadDriveFile,
+};
