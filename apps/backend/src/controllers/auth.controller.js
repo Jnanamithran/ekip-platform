@@ -45,10 +45,25 @@ function rejectLogin(res, reason, details = {}) {
   return res.status(401).json({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
 }
 
+function auditLogin(req, user, status, details = {}) {
+  const auditRequest = Object.create(req);
+  if (user) {
+    auditRequest.user = {
+      user_id: user.id,
+      email: user.email,
+      workspace_id: user.department?.workspace_id,
+      org_id: user.department?.workspace?.org_id,
+    };
+  }
+  const resource = user ? { type: 'user', id: user.id } : { type: 'user' };
+  return audit.log(auditRequest, `login.${status}`, resource, { status, ...details });
+}
+
 async function login(req, res) {
   try {
     const { email, password } = req.body || {};
     if (!email || !password) {
+      await auditLogin(req, null, 'failure', { reason: 'missing_credentials' });
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
@@ -59,11 +74,13 @@ async function login(req, res) {
 
     const ok = await bcrypt.compare(password, user ? user.password_hash : DUMMY_PASSWORD_HASH);
     if (!user) {
+      await auditLogin(req, null, 'failure', { reason: 'unknown_email' });
       return rejectLogin(res, 'unknown_email');
     }
 
     // Locked accounts cannot log in, even with the correct password
     if (user.locked_until && user.locked_until > new Date()) {
+      await auditLogin(req, user, 'lockout', { reason: 'account_locked' });
       return rejectLogin(res, 'account_locked', {
         user_id: user.id,
         locked_until: user.locked_until,
@@ -80,11 +97,15 @@ async function login(req, res) {
           : null,
       };
       await prisma.user.update({ where: { id: user.id }, data });
+      await auditLogin(req, user, data.locked_until ? 'lockout' : 'failure', {
+        reason: data.locked_until ? 'lockout_started' : 'wrong_password',
+      });
       return rejectLogin(res, 'wrong_password', { user_id: user.id, ...data });
     }
 
     // Deactivated accounts cannot log in
     if (!user.active) {
+      await auditLogin(req, user, 'failure', { reason: 'account_deactivated' });
       return res.status(403).json({
         error: 'Account deactivated. Contact your administrator.',
         code: 'ACCOUNT_DEACTIVATED',
@@ -99,10 +120,12 @@ async function login(req, res) {
       });
     }
 
-    res.json({
+    const tokens = {
       access_token: buildAccessToken(user),
       refresh_token: await createRefreshToken(user.id),
-    });
+    };
+    await auditLogin(req, user, 'success');
+    res.json(tokens);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Something went wrong' });
