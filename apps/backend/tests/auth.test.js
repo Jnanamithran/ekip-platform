@@ -9,7 +9,6 @@ const mockPrisma = {
   refreshToken: {
     create: jest.fn(),
     findUnique: jest.fn(),
-    delete: jest.fn(),
     deleteMany: jest.fn(),
   },
 };
@@ -142,4 +141,37 @@ describe('Login protection', () => {
     expect(res.status).toBe(429);
     expect(res.body.code).toBe('RATE_LIMITED');
   });
+});
+
+test('only one concurrent refresh can rotate the same token', async () => {
+  const record = {
+    id: 'refresh-1',
+    user_id: 'user-1',
+    user: makeUser(),
+    expires_at: new Date(Date.now() + 60_000),
+  };
+  // Both requests read the same row before either can consume it.
+  let lookups = 0;
+  let releaseLookups;
+  const bothLookups = new Promise((resolve) => { releaseLookups = resolve; });
+  mockPrisma.refreshToken.findUnique.mockImplementation(async () => {
+    lookups += 1;
+    if (lookups === 2) releaseLookups();
+    await bothLookups;
+    return record;
+  });
+  mockPrisma.refreshToken.deleteMany
+    .mockResolvedValueOnce({ count: 1 })
+    .mockResolvedValueOnce({ count: 0 });
+
+  const responses = await Promise.all([
+    request(app).post('/auth/refresh').send({ refresh_token: 'original-token' }),
+    request(app).post('/auth/refresh').send({ refresh_token: 'original-token' }),
+  ]);
+
+  expect(responses.map(({ status }) => status).sort()).toEqual([200, 401]);
+  expect(responses.find(({ status }) => status === 401).body).toEqual({ error: 'Invalid refresh token' });
+  expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledTimes(2);
+  expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { id: record.id } });
+  expect(mockPrisma.refreshToken.create).toHaveBeenCalledTimes(1);
 });
