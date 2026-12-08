@@ -5,7 +5,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 
 const mockPrisma = {
-  user: { findUnique: jest.fn() },
+  user: { findUnique: jest.fn(), update: jest.fn() },
   refreshToken: {
     create: jest.fn(),
     findUnique: jest.fn(),
@@ -63,6 +63,7 @@ const sign = (data, options) => jwt.sign(data, process.env.JWT_SECRET, options);
 
 beforeEach(() => {
   mockPrisma.user.findUnique.mockReset();
+  mockPrisma.user.update.mockReset();
 });
 
 describe('Auth middleware', () => {
@@ -113,6 +114,41 @@ describe('Auth middleware', () => {
 });
 
 describe('Login protection', () => {
+  test('unknown, locked, and wrong-password logins return the same response', async () => {
+    const user = {
+      ...makeUser(),
+      password_hash: bcrypt.hashSync('Password1!', 4),
+      failed_login_attempts: 0,
+      locked_until: null,
+    };
+    const lockedUntil = new Date(Date.now() + 60_000);
+    mockPrisma.user.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...user, locked_until: lockedUntil })
+      .mockResolvedValueOnce(user);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      for (const [email, password] of [
+        ['unknown@test.com', 'wrong'],
+        [user.email, 'Password1!'],
+        [user.email, 'wrong'],
+      ]) {
+        const res = await request(app).post('/auth/login').send({ email, password });
+        expect(res.status).toBe(401);
+        expect(res.body).toEqual({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
+      }
+      expect(warn.mock.calls.map(([, details]) => details)).toEqual([
+        { reason: 'unknown_email' },
+        { reason: 'account_locked', user_id: user.id, locked_until: lockedUntil },
+        { reason: 'wrong_password', user_id: user.id, failed_login_attempts: 1 },
+      ]);
+      expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test('deactivated account -> 403 ACCOUNT_DEACTIVATED', async () => {
     mockPrisma.user.findUnique.mockResolvedValue({
       id: 'user-2',
