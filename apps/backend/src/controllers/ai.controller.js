@@ -946,6 +946,10 @@ async function deleteDocument(req, res) {
       return res.status(404).json({ error: 'Document not found' });
     }
 
+    for (const collection of VISUAL_VECTOR_COLLECTIONS) {
+      await deleteDocumentVectors(collection, id, req.user.org_id);
+    }
+
     if (hasIndexedChunks) {
       const deletion = await axios.post(
         `${QDRANT_URL}/collections/ekip_documents/points/delete?wait=true`,
@@ -954,10 +958,6 @@ async function deleteDocument(req, res) {
       if (deletion.data.status !== 'ok') {
         throw new Error('Qdrant did not confirm document deletion');
       }
-    }
-
-    for (const collection of VISUAL_VECTOR_COLLECTIONS) {
-      await deleteDocumentVectors(collection, id, req.user.org_id);
     }
 
     if (document) {
