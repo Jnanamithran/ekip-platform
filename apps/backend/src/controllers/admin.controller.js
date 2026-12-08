@@ -3,6 +3,7 @@ const { PrismaClient } = require('@prisma/client');
 const crypto = require('crypto');
 const { validatePassword } = require('../utils/passwordPolicy');
 const { PERMISSIONS } = require('../utils/permissions');
+const audit = require('../utils/audit');
 const prisma = new PrismaClient();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -563,6 +564,7 @@ async function resetPassword(req, res) {
       }),
       prisma.refreshToken.deleteMany({ where: { user_id: target.id } }),
     ]);
+    await audit.log(req, 'admin.password_reset', { type: 'user', id: target.id });
 
     res.json({ temp_password: tempPassword, message: 'Share this with the user securely.' });
   } catch (err) {

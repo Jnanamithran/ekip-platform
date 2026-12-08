@@ -5,7 +5,10 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 
 const mockPrisma = {
-  user: { findUnique: jest.fn(), update: jest.fn() },
+  user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+  organization: { findFirst: jest.fn() },
+  auditLog: { create: jest.fn() },
+  $transaction: jest.fn(),
   refreshToken: {
     create: jest.fn(),
     findUnique: jest.fn(),
@@ -263,4 +266,66 @@ test('only one concurrent refresh can rotate the same token', async () => {
   expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledTimes(2);
   expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { id: record.id } });
   expect(mockPrisma.refreshToken.create).toHaveBeenCalledTimes(1);
+});
+
+describe('Authentication audit events', () => {
+  const authorization = `Bearer ${sign(payload)}`;
+
+  beforeEach(() => {
+    mockPrisma.auditLog.create.mockClear();
+    mockPrisma.$transaction.mockResolvedValue([]);
+  });
+
+  function expectAuditEvent(action, targetId, secrets) {
+    expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
+    const [{ data }] = mockPrisma.auditLog.create.mock.calls[0];
+    expect(data).toMatchObject({
+      action,
+      actor_id: 'user-1',
+      org_id: 'org-1',
+      workspace_id: 'ws-1',
+      resource_type: 'user',
+      resource_id: targetId,
+    });
+    expect(data.metadata).toBeUndefined();
+    for (const secret of secrets) expect(JSON.stringify(data)).not.toContain(secret);
+  }
+
+  test('logs the session owner once when a refresh token is revoked', async () => {
+    mockPrisma.refreshToken.findUnique.mockResolvedValue({ id: 'refresh-1', user: makeUser() });
+    mockPrisma.refreshToken.deleteMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await request(app).post('/auth/logout').send({ refresh_token: 'private-refresh-token' }).expect(200);
+    }
+
+    expectAuditEvent('auth.logout', 'user-1', ['private-refresh-token']);
+  });
+
+  test('logs password change without either password', async () => {
+    const currentPassword = 'PreviousPass123';
+    const newPassword = 'ReplacementPass123';
+    const passwordHash = await bcrypt.hash(currentPassword, 4);
+    mockPrisma.user.findUnique.mockResolvedValue({ ...makeUser(), password_hash: passwordHash });
+
+    await request(app).post('/auth/change-password').set('Authorization', authorization)
+      .send({ current_password: currentPassword, new_password: newPassword }).expect(200);
+
+    expectAuditEvent('auth.password_change', 'user-1', [currentPassword, newPassword, passwordHash]);
+  });
+
+  test('logs the admin and target without the generated password', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({
+      role: { ...ROLE_MANAGER, permissions: ['users:manage'] },
+    }));
+    mockPrisma.user.findFirst.mockResolvedValue({ id: 'user-2', role: ROLE_MANAGER });
+    mockPrisma.organization.findFirst.mockResolvedValue(null);
+
+    const response = await request(app).post('/admin/users/user-2/reset-password')
+      .set('Authorization', authorization).expect(200);
+
+    expectAuditEvent('admin.password_reset', 'user-2', [response.body.temp_password]);
+  });
 });

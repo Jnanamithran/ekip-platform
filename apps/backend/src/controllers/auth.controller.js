@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 const { signAccessToken } = require('../utils/jwt');
 const { validatePassword } = require('../utils/passwordPolicy');
+const audit = require('../utils/audit');
 const {
   generateRefreshToken,
   hashToken,
@@ -159,6 +160,7 @@ async function changePassword(req, res) {
       }),
       prisma.refreshToken.deleteMany({ where: { user_id: user.id } }),
     ]);
+    await audit.log(req, 'auth.password_change', { type: 'user', id: user.id });
 
     res.json({
       access_token: buildAccessToken(user),
@@ -225,9 +227,23 @@ async function logout(req, res) {
       return res.status(400).json({ error: 'refresh_token is required' });
     }
 
-    await prisma.refreshToken.deleteMany({
+    const record = await prisma.refreshToken.findUnique({
       where: { token_hash: hashToken(refresh_token) },
+      select: { id: true, user: { select: { id: true, email: true, ...withOrg } } },
     });
+    if (record) {
+      const { count } = await prisma.refreshToken.deleteMany({ where: { id: record.id } });
+      if (count === 1) {
+        const { user } = record;
+        req.user = {
+          user_id: user.id,
+          email: user.email,
+          org_id: user.department.workspace.org_id,
+          workspace_id: user.department.workspace_id,
+        };
+        await audit.log(req, 'auth.logout', { type: 'user', id: user.id });
+      }
+    }
 
     res.json({ message: 'Logged out' });
   } catch (err) {
