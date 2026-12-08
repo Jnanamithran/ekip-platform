@@ -170,8 +170,16 @@ test('only one concurrent refresh can rotate the same token', async () => {
   ]);
 
   expect(responses.map(({ status }) => status).sort()).toEqual([200, 401]);
-  expect(responses.find(({ status }) => status === 401).body).toEqual({ error: 'Invalid refresh token' });
+  expect(responses.find(({ status }) => status === 401).body).toEqual({
+    error: 'Refresh token is invalid or has already been used',
+  });
   expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledTimes(2);
   expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { id: record.id } });
+  expect(mockPrisma.refreshToken.create).toHaveBeenCalledTimes(1);
+
+  mockPrisma.refreshToken.findUnique.mockResolvedValue(null);
+  const replay = await request(app).post('/auth/refresh').send({ refresh_token: 'original-token' });
+  expect(replay.status).toBe(401);
+  expect(replay.body).toEqual({ error: 'Refresh token is invalid or has already been used' });
   expect(mockPrisma.refreshToken.create).toHaveBeenCalledTimes(1);
 });
