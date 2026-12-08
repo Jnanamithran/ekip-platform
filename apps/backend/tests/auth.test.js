@@ -141,12 +141,34 @@ describe('Login protection', () => {
       expect(warn.mock.calls.map(([, details]) => details)).toEqual([
         { reason: 'unknown_email' },
         { reason: 'account_locked', user_id: user.id, locked_until: lockedUntil },
-        { reason: 'wrong_password', user_id: user.id, failed_login_attempts: 1 },
+        { reason: 'wrong_password', user_id: user.id, failed_login_attempts: 1, locked_until: null },
       ]);
       expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
     } finally {
       warn.mockRestore();
     }
+  });
+
+  test('a wrong password after the lock expires counts as the first failure', async () => {
+    const user = {
+      ...makeUser(),
+      password_hash: bcrypt.hashSync('Password1!', 4),
+      failed_login_attempts: 5,
+      locked_until: new Date(Date.now() - 60_000),
+    };
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+
+    const res = await request(app)
+      .post('/auth/login')
+      .send({ email: user.email, password: 'wrong' });
+
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe('INVALID_CREDENTIALS');
+    expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: user.id },
+      data: { failed_login_attempts: 1, locked_until: null },
+    });
   });
 
   test('deactivated account -> 403 ACCOUNT_DEACTIVATED', async () => {

@@ -69,6 +69,7 @@ model Document {
   stage         String               @default("Complete")
   progress      Int                  @default(100)
   chunk_count   Int                  @default(0)
+  index_version String?
   storage_key   String?
   uploaded_by   String
   created_at    DateTime             @default(now())
