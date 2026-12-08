@@ -150,10 +150,17 @@ docker compose version
 
 Docker Desktop must be running before you start the stack.
 
-### 2. Set the root JWT secret
+### 2. Configure required secrets
 
-Create a private `.env` file in the repository root with a random
-`JWT_SECRET`. For example:
+Copy the example file to `.env` in the repository root:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Edit `.env` and replace both placeholder values. `POSTGRES_PASSWORD` must be
+a strong, unique password; `JWT_SECRET` must be a long random secret. To
+generate a JWT secret in PowerShell:
 
 ```powershell
 $bytes = New-Object byte[] 32
@@ -161,10 +168,11 @@ $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
 $rng.GetBytes($bytes)
 $secret = [Convert]::ToBase64String($bytes)
 $rng.Dispose()
-Set-Content -Path .env -Value "JWT_SECRET=$secret" -Encoding ASCII
+Write-Output $secret
 ```
 
-Do not commit `.env` or share its secret. `.env` is ignored by Git.
+Paste the generated value as `JWT_SECRET` in `.env`. Do not commit `.env` or
+share its secrets; `.env` is ignored by Git.
 
 ### 3. Build and start all services
 
@@ -242,10 +250,11 @@ docker compose exec ollama ollama pull llama3.2:3b
 ### 2. Configure and start the backend
 
 Create `apps/backend/.env` with a private JWT secret and a database URL for
-local Windows access:
+local Windows access. Replace the password placeholder with the same
+`POSTGRES_PASSWORD` value from the repository-root `.env`:
 
 ```dotenv
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ekip?schema=public
+DATABASE_URL=postgresql://postgres:replace-with-POSTGRES_PASSWORD@localhost:5432/ekip?schema=public
 JWT_SECRET=replace-with-a-private-random-secret
 PORT=5000
 AI_SERVICE_URL=http://localhost:8000
@@ -331,6 +340,7 @@ Compose-only service name.
 
 | Setting | Used by | Purpose |
 | --- | --- | --- |
+| `POSTGRES_PASSWORD` | Docker Compose / PostgreSQL | Required password for the PostgreSQL user |
 | `JWT_SECRET` | Backend | Signs and verifies access tokens |
 | `DATABASE_URL` | Backend / Prisma | PostgreSQL connection string |
 | `AI_SERVICE_URL` | Backend | AI service base URL |
