@@ -4,6 +4,7 @@ const fs = require('fs/promises');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { PrismaClient } = require('@prisma/client');
+const audit = require('../utils/audit');
 const {
   documentAccessWhere,
   qdrantAccessFilter,
@@ -71,6 +72,7 @@ async function health(req, res) {
 // --- Ask a question (full RAG pipeline) ---
 
 async function ask(req, res) {
+  let auditEntry;
   let failureMessage = 'Failed to start search';
   try {
     const rbac = rbacFromReq(req);
@@ -79,6 +81,14 @@ async function ask(req, res) {
     if (typeof requestId !== 'string' || !/^[\w-]{1,100}$/.test(requestId)) {
       return res.status(400).json({ error: 'A valid request_id is required' });
     }
+    if (typeof req.body.query === 'string') {
+      auditEntry = {
+        question: req.body.query,
+        cited_document_ids: [],
+        has_answer: false,
+      };
+    }
+
     await prisma.aiRequestProgress.deleteMany({
       where: { created_at: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
     });
@@ -115,11 +125,8 @@ async function ask(req, res) {
       excerpt: s.excerpt,
       type: s.type || 'text',
     }));
-    const authorizedDocumentIds = await getAuthorizedDocumentIds(
-      prisma,
-      req.user,
-      sources.map((source) => source.document_id)
-    );
+    const citedDocumentIds = [...new Set(sources.map((source) => source.document_id))];
+    const authorizedDocumentIds = await getAuthorizedDocumentIds(prisma, req.user, citedDocumentIds);
     if (sources.some((source) => !authorizedDocumentIds.has(source.document_id))) {
       return res.status(409).json({
         error: 'Document access changed while the search was running. Please try again.',
@@ -152,6 +159,10 @@ async function ask(req, res) {
       has_answer: resp.data.has_answer,
       answer_summary: answerSummary,
     });
+    if (auditEntry) {
+      auditEntry.cited_document_ids = citedDocumentIds;
+      auditEntry.has_answer = resp.data.has_answer === true;
+    }
   } catch (err) {
     console.error('[ai] /ask failed:', err.message);
     if (err.response) {
@@ -162,6 +173,10 @@ async function ask(req, res) {
       res.status(err.response.status).json({ error: errorMessage });
     } else {
       res.status(500).json({ error: failureMessage });
+    }
+  } finally {
+    if (auditEntry) {
+      await audit.log(req, 'search', { type: 'search', id: req.body.request_id }, auditEntry);
     }
   }
 }
