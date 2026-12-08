@@ -7,6 +7,19 @@ const audit = require('../utils/audit');
 const prisma = new PrismaClient();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function userAccessAuditValues(user) {
+  return {
+    role_id: user.role_id,
+    department_id: user.department_id,
+    additional_department_ids: (user.authorized_departments || []).map((grant) => grant.department_id).sort(),
+  };
+}
+
+function departmentAuditValues(department) {
+  return { name: department.name, description: department.description };
+}
+
 function manageableDepartmentIds(user) {
   if (user.is_owner || user.role_scope !== 'department') return null;
   return [...new Set([
@@ -41,6 +54,7 @@ function findUserInWorkspace(id, user) {
         },
       },
       department_id: true,
+      authorized_departments: { select: { department_id: true } },
       active: true,
     },
   });
@@ -518,6 +532,8 @@ async function updateUser(req, res) {
         active: true,
       },
     });
+    await audit.logChange(req, 'user.access.update', { type: 'user', id: user.id },
+      userAccessAuditValues(target), userAccessAuditValues(user));
     await audit.log(req, 'user.update', { type: 'user', id: user.id });
     res.json({
       user: {
@@ -801,6 +817,8 @@ async function createDepartment(req, res) {
       },
     });
 
+    await audit.logChange(req, 'department.create', { type: 'department', id: department.id }, null,
+      departmentAuditValues(department));
     res.status(201).json({ department });
   } catch (err) {
     console.error('[admin] create department failed:', err.message);
@@ -826,7 +844,7 @@ async function updateDepartment(req, res) {
           id: { in: manageableDepartmentIds(req.user) },
         }),
       },
-      select: { id: true, name: true, is_default: true },
+      select: { id: true, name: true, description: true, is_default: true },
     });
 
     if (!department) {
@@ -871,6 +889,8 @@ async function updateDepartment(req, res) {
       },
     });
 
+    await audit.logChange(req, 'department.update', { type: 'department', id: updatedDept.id },
+      departmentAuditValues(department), departmentAuditValues(updatedDept));
     res.json({ department: updatedDept });
   } catch (err) {
     console.error('[admin] update department failed:', err.message);
@@ -922,9 +942,11 @@ async function deleteDepartment(req, res) {
       });
     }
 
-    await prisma.department.delete({
+    const deleted = await prisma.department.delete({
       where: { id: departmentId },
     });
+    await audit.logChange(req, 'department.delete', { type: 'department', id: departmentId },
+      departmentAuditValues(deleted), null);
 
     res.json({ message: 'Department deleted successfully', id: departmentId });
   } catch (err) {

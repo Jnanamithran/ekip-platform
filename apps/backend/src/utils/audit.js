@@ -1,4 +1,5 @@
 const { PrismaClient } = require('@prisma/client');
+const { isDeepStrictEqual } = require('node:util');
 
 const prisma = new PrismaClient();
 
@@ -26,4 +27,10 @@ async function log(req, action, resource, meta) {
   }
 }
 
-module.exports = { log };
+async function logChange(req, action, resource, before, after) {
+  if (!isDeepStrictEqual(before, after)) {
+    await log(req, action, resource, { before, after });
+  }
+}
+
+module.exports = { log, logChange };
