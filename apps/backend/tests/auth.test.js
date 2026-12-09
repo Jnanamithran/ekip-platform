@@ -7,7 +7,7 @@ const bcrypt = require('bcryptjs');
 const mockPrisma = {
   user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
   organization: { findFirst: jest.fn() },
-  auditLog: { create: jest.fn() },
+  auditLog: { create: jest.fn(), findMany: jest.fn() },
   $transaction: jest.fn(),
   refreshToken: {
     create: jest.fn(),
@@ -66,9 +66,58 @@ const sign = (data, options) => jwt.sign(data, process.env.JWT_SECRET, options);
 
 beforeEach(() => {
   mockPrisma.auditLog.create.mockReset();
+  mockPrisma.auditLog.findMany.mockReset();
   mockPrisma.refreshToken.create.mockClear();
   mockPrisma.user.findUnique.mockReset();
   mockPrisma.user.update.mockReset();
+});
+
+describe('GET /admin/audit', () => {
+  const auditRole = { ...ROLE_MANAGER, permissions: ['audit:view'] };
+
+  test('returns audit rows across the caller organization and ignores supplied org IDs', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: auditRole }));
+    const rows = [
+      { id: 'our-row', org_id: 'org-1', workspace_id: 'ws-1' },
+      { id: 'our-other-workspace-row', org_id: 'org-1', workspace_id: 'ws-2' },
+      { id: 'other-org-row', org_id: 'org-2', workspace_id: 'ws-3' },
+      { id: 'unscoped-row', org_id: null, workspace_id: null },
+    ];
+    mockPrisma.auditLog.findMany.mockImplementation(async ({ where }) =>
+      rows.filter((row) => row.org_id === where.org_id));
+
+    const res = await request(app).get('/admin/audit?org_id=org-2')
+      .set('Authorization', `Bearer ${sign({ ...payload, org_id: 'org-2' })}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ rows: rows.slice(0, 2) });
+    expect(mockPrisma.auditLog.findMany).toHaveBeenCalledWith({
+      where: { org_id: 'org-1' },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+    });
+  });
+
+  test('returns 403 without audit:view and skips the audit query', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+
+    const res = await request(app).get('/admin/audit')
+      .set('Authorization', `Bearer ${sign(payload)}`);
+
+    expect(res.status).toBe(403);
+    expect(mockPrisma.auditLog.findMany).not.toHaveBeenCalled();
+  });
+
+  test('returns 403 when authentication cannot resolve an organization ID', async () => {
+    const user = makeUser({ role: auditRole });
+    delete user.department.workspace.org_id;
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+
+    const res = await request(app).get('/admin/audit')
+      .set('Authorization', `Bearer ${sign(payload)}`);
+
+    expect(res.status).toBe(403);
+    expect(mockPrisma.auditLog.findMany).not.toHaveBeenCalled();
+  });
 });
 
 describe('Auth middleware', () => {

@@ -1,3 +1,4 @@
+jest.mock('../src/utils/audit');
 jest.mock('axios');
 jest.mock('fs/promises', () => ({
   readFile: jest.fn().mockResolvedValue(Buffer.from('document content')),
@@ -13,6 +14,7 @@ jest.mock('@prisma/client', () => {
 });
 
 const axios = require('axios');
+const audit = require('../src/utils/audit');
 const { PrismaClient } = require('@prisma/client');
 const { reindexDocument } = require('../src/controllers/ai.controller');
 const { document } = new PrismaClient();
@@ -69,6 +71,8 @@ test('deletes the previously active points only after publishing the replacement
   const ingest = mockIngest(() => ({ data: { chunk_count: 7 } }));
 
   await reindexDocument(req, res);
+
+  expect(audit.log).toHaveBeenCalledWith(req, 'document.reindex', { type: 'document', id });
 
   expect(res.json).toHaveBeenCalledWith({ message: 'Re-indexing complete.', id });
   expect(ingest.version()).not.toBe(oldVersion);
