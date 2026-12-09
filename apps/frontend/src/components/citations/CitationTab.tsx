@@ -2,6 +2,12 @@ import type { Citation, CitationActions } from "./citationTypes";
 export default function CitationTab({ source, index, onPreview, onTextPreview, onVisualPreview }: CitationActions & { source: Citation; index: number }) {
   const isPdf = source.filename?.toLowerCase().endsWith(".pdf");
   const isVisual = source.type === "visual";
+  const isWorksheet = source.filename?.toLowerCase().endsWith(".xlsx");
+  const location = source.page == null
+    ? source.sheet_name
+    : isWorksheet
+      ? [source.sheet_name, "Row " + source.page].filter(Boolean).join(" ? ")
+      : "p." + source.page;
 
   function handleCitationClick() {
     if (isVisual) {
@@ -29,9 +35,7 @@ export default function CitationTab({ source, index, onPreview, onTextPreview, o
           </span>
           <span className="min-w-0 truncate font-mono text-content">
             {source.filename}
-            {source.page != null && (
-              <span className="text-muted"> &middot; p.{source.page}</span>
-            )}
+            {location && <span className="text-muted"> &middot; {location}</span>}
           </span>
           <span className="ml-auto shrink-0 text-muted transition-transform duration-150 motion-safe:group-open:rotate-180">
             &#x25BE;

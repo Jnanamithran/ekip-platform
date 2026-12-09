@@ -130,3 +130,38 @@ def test_rbac_filter_scrolls_authorized_pages(cap, last_offset, expected_limits,
         [f"Reached the authorized chunk cap of {cap} for workspace ws-1 with more chunks remaining"]
         if last_offset is not None else []
     )
+
+
+
+def test_bm25_retrieves_a_match_beyond_5000_authorized_chunks(monkeypatch):
+    from retrieval import rbac_filter
+
+    records = [
+        SimpleNamespace(id=i, payload={
+            "text": "unique needle" if i == 5000 else "ordinary passage",
+            "document_id": "doc-1",
+            "filename": "test.pdf",
+            "page_num": i + 1,
+        })
+        for i in range(5001)
+    ]
+
+    def scroll(*, offset, limit, **kwargs):
+        start = offset or 0
+        end = start + limit
+        return records[start:end], end if end < len(records) else None
+
+    client = MagicMock()
+    client.scroll.side_effect = scroll
+    monkeypatch.setattr(rbac_filter, "get_client", lambda: client)
+    rbac = RBACContext(
+        org_id="org-1", workspace_id="ws-1", department_id="dept-1",
+        role_id="role-manager", allowed_role_ids=["role-manager"],
+    )
+
+    results = bm25_search("needle", rbac_filter.fetch_authorized_chunks(rbac), top_k=2)
+
+    assert [result.chunk_id for result in results] == ["5000"]
+    calls = [call.kwargs for call in client.scroll.call_args_list]
+    assert [call["offset"] for call in calls] == [None, 1000, 2000, 3000, 4000, 5000]
+    assert all(call["scroll_filter"] == calls[0]["scroll_filter"] for call in calls)

@@ -118,6 +118,7 @@ def rerank(
                 page_num    = chunk.page_num,
                 text        = chunk.text,
                 score       = float(score),   # cross-encoder logit replaces RRF score
+                sheet_name  = chunk.sheet_name,
                 source      = "reranked",
             )
         )

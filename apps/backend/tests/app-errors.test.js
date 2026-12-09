@@ -3,11 +3,18 @@ const request = require('supertest');
 process.env.FRONTEND_ORIGINS = 'http://frontend.test';
 
 jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn() }));
+jest.mock('../src/middleware/auth.middleware', () => ({
+  authenticate: (req, res, next) => next(),
+  requirePermission: () => (req, res, next) => next(),
+  requireAnyPermission: () => (req, res, next) => next(),
+}));
+jest.mock('../src/controllers/ai.controller', () => ({
+  ...jest.requireActual('../src/controllers/ai.controller'),
+  ingest: jest.fn((req, res) => res.sendStatus(204)),
+}));
 jest.mock('../src/routes/auth.routes', () => {
   const router = require('express').Router();
-  const upload = require('multer')({ limits: { fileSize: 4 } });
   router.post('/test-json', (req, res) => res.sendStatus(204));
-  router.post('/test-upload', upload.single('file'), (req, res) => res.sendStatus(204));
   router.get('/test-error', () => {
     throw new Error('private error detail');
   });
@@ -42,8 +49,11 @@ test('JSON bodies are accepted at 100 KiB and rejected above it', async () => {
 });
 
 test('an oversized upload returns 413 JSON', async () => {
-  const res = await request(app).post('/auth/test-upload')
-    .attach('file', Buffer.from('too large'), 'document.txt');
+  const res = await request(app).post('/ai/ingest')
+    .set('Authorization', 'Bearer test-token')
+    .attach('file', Buffer.alloc(50 * 1024 * 1024 + 1), 'document.pdf');
+
+  expect(require('../src/controllers/ai.controller').ingest).not.toHaveBeenCalled();
 
   expect(res.status).toBe(413);
   expect(res.headers['content-type']).toMatch(/^application\/json\b/);
