@@ -955,6 +955,23 @@ async function deleteDepartment(req, res) {
   }
 }
 
+const MAX_AUDIT_PAGE_SIZE = 100;
+
+function decodeAuditCursor(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,1024}$/.test(value)) {
+    throw new Error('Invalid audit cursor');
+  }
+  const cursor = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+  if (!Array.isArray(cursor) || cursor.length !== 2) throw new Error('Invalid audit cursor');
+  const [id, timestamp] = cursor;
+  if (typeof id !== 'string' || !id || id.includes('\0') || typeof timestamp !== 'string') {
+    throw new Error('Invalid audit cursor');
+  }
+  const createdAt = new Date(timestamp);
+  if (createdAt.toISOString() !== timestamp) throw new Error('Invalid audit cursor');
+  return { id, createdAt };
+}
+
 function parseAuditDate(value, endOfDay = false) {
   if (typeof value !== 'string' ||
     !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) {
@@ -1017,13 +1034,51 @@ async function listAuditLogs(req, res, next, csv = false) {
     where.created_at = { ...(start && { gte: start }), ...(end && { lte: end }) };
   }
 
+  let limit = MAX_AUDIT_PAGE_SIZE;
+  if (!csv) {
+    const { limit: requestedLimit, cursor: requestedCursor } = req.query;
+    if (requestedLimit !== undefined && (
+      typeof requestedLimit !== 'string' ||
+      !/^[1-9]\d*$/.test(requestedLimit) ||
+      Number(requestedLimit) > MAX_AUDIT_PAGE_SIZE
+    )) {
+      return res.status(400).json({ error: 'limit must be an integer from 1 to 100' });
+    }
+    limit = Number(requestedLimit ?? MAX_AUDIT_PAGE_SIZE);
+    if (requestedCursor !== undefined) {
+      let cursor;
+      try {
+        cursor = decodeAuditCursor(requestedCursor);
+      } catch {
+        return res.status(400).json({ error: 'Invalid audit cursor' });
+      }
+      where.AND = [{
+        // Give the organization/timestamp index a bound to seek to.
+        created_at: { lte: cursor.createdAt },
+        OR: [
+          { created_at: { lt: cursor.createdAt } },
+          { created_at: cursor.createdAt, id: { lt: cursor.id } },
+        ],
+      }];
+    }
+  }
+
   try {
     const rows = await prisma.auditLog.findMany({
       where,
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-      ...(csv && { take: MAX_AUDIT_EXPORT_ROWS }),
+      take: csv ? MAX_AUDIT_EXPORT_ROWS : limit + 1,
     });
-    if (!csv) return res.json({ rows });
+    if (!csv) {
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return res.json({
+        rows: page,
+        nextCursor: rows.length > limit
+          ? Buffer.from(JSON.stringify([last.id, last.created_at])).toString('base64url')
+          : null,
+      });
+    }
 
     const lines = [AUDIT_CSV_COLUMNS.join(',')];
     for (const row of rows) {

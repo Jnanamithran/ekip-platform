@@ -215,6 +215,23 @@ describe('department-scoped roles', () => {
     expect(mockPrisma.organizationRole.create).not.toHaveBeenCalled();
   });
 
+  it('reserves audit viewing for the owner and rejects it on custom roles', async () => {
+    const { OWNER_PERMISSIONS } = require('../src/utils/permissions');
+    expect(OWNER_PERMISSIONS).toContain('audit:view');
+
+    const owner = makeAuthUser();
+    owner.department.workspace.organization.owner_user_id = owner.id;
+    mockPrisma.user.findUnique.mockResolvedValue(owner);
+
+    const response = await request(app)
+      .post('/roles')
+      .set(authHeaders())
+      .send({ name: 'Auditor', permissions: ['audit:view'] });
+
+    expect(response.status).toBe(400);
+    expect(mockPrisma.organizationRole.create).not.toHaveBeenCalled();
+  });
+
   it('blocks authentication for a quarantined legacy role', async () => {
     const authUser = makeAuthUser();
     authUser.role.scope_review_required = true;
