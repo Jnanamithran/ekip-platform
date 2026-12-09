@@ -921,6 +921,7 @@ async function listDocuments(req, res) {
 }
 
 async function previewDocument(req, res) {
+  const resource = { type: 'document', id: req.params.id };
   try {
     const document = await prisma.document.findFirst({
       where: {
@@ -952,6 +953,7 @@ async function previewDocument(req, res) {
         headers: { ...form.getHeaders(), ...AI_SERVICE_HEADERS },
         timeout: 60 * 1000,
       });
+      await audit.log(req, 'document.preview', resource, { page: null });
       res.set('Cache-Control', 'private, no-store');
       return res.json(response.data);
     }
@@ -964,7 +966,9 @@ async function previewDocument(req, res) {
       'X-Content-Type-Options': 'nosniff',
     });
     res.sendFile(filePath, (err) => {
-      if (err) {
+      if (!err) {
+        void audit.log(req, 'document.preview', resource, { page: null });
+      } else {
         console.error('[ai] PDF preview transfer failed:', err.message);
         if (!res.headersSent) {
           res.status(err.statusCode === 404 ? 404 : 500).json({
@@ -1023,7 +1027,9 @@ async function getDocumentPageImage(req, res) {
       'X-Content-Type-Options': 'nosniff',
     });
     res.sendFile(imagePath, (err) => {
-      if (err && !res.headersSent) {
+      if (!err) {
+        void audit.log(req, 'document.page_image', { type: 'document', id }, { page: pageNum });
+      } else if (!res.headersSent) {
         res.status(err.statusCode === 404 ? 404 : 500).json({
           error: 'Failed to load page image',
         });
