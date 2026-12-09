@@ -8,13 +8,12 @@ import {
 } from "react-router-dom";
 
 import { AuthProvider, useAuth } from "./lib/AuthContext";
-import { navForUser } from "./lib/nav";
+import { ASK_PATH, navForUser } from "./lib/nav";
 
 import DashboardLayout from "./layouts/DashboardLayout";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
-import Search from "./pages/Search";
-import QueryData from "./pages/QueryData";
+import Ask from "./pages/Ask";
 import Upload from "./pages/Upload";
 import ManageUsers from "./pages/ManageUsers";
 import WorkspaceSettings from "./pages/WorkspaceSettings";
@@ -78,22 +77,16 @@ function AppRoutes() {
         />
 
         <Route
-          path="search"
+          path={ASK_PATH}
           element={
-            <RequirePermission path="/app/search">
-              <Search />
+            <RequirePermission path={ASK_PATH}>
+              <Ask />
             </RequirePermission>
           }
         />
 
-        <Route
-          path="query-data"
-          element={
-            <RequirePermission path="/app/query-data">
-              <QueryData />
-            </RequirePermission>
-          }
-        />
+        <Route path="search" element={<Navigate to={ASK_PATH} replace />} />
+        <Route path="query-data" element={<Navigate to={ASK_PATH} replace />} />
 
         <Route
           path="upload"

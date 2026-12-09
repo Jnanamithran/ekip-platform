@@ -4,6 +4,7 @@ import PageTransition from "../components/motion/PageTransition";
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../lib/AuthContext";
+import { navForUser } from "../lib/nav";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
 import Button from "../components/ui/Button";
@@ -21,8 +22,8 @@ export default function Login() {
     setSubmitting(true);
     setError("");
     try {
-      await login(email, password);
-      navigate("/app/search");
+      const user = await login(email, password);
+      navigate(navForUser(user)[0]?.path || "/app/account");
     } catch (err) {
       setError((err as Error).message);
     } finally {

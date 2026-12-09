@@ -1,13 +1,10 @@
+export const ASK_PATH = "/app/ask";
+
 export const NAV_ITEMS = [
   {
-    label: "Search",
-    path: "/app/search",
-    permissions: ["documents:search"],
-  },
-  {
-    label: "Query Data",
-    path: "/app/query-data",
-    permissions: ["data:query"],
+    label: "Ask",
+    path: ASK_PATH,
+    permissions: ["documents:search", "data:query"],
   },
   {
     label: "Documents",
@@ -61,11 +58,14 @@ export const NAV_ITEMS = [
   },
 ];
 
+export function hasPermission(user, permission) {
+  return Boolean(user?.is_owner || user?.permissions?.includes(permission));
+}
+
 export function navForUser(user) {
   return NAV_ITEMS.filter(
     (item) =>
       !item.permissions.length ||
-      user?.is_owner ||
-      item.permissions.some((permission) => user?.permissions?.includes(permission))
+      item.permissions.some((permission) => hasPermission(user, permission))
   );
 }

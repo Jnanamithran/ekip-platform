@@ -1,0 +1,312 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  askQuestion, askSql, clearAnswerHistory, getAnswerHistory, getAskProgress, getQueryableDataSources,
+} from "../lib/apiClient";
+import { useAuth } from "../lib/AuthContext";
+import { hasPermission } from "../lib/nav";
+import AnswerResult from "../components/citations/AnswerResult";
+import PageImagePreview from "../components/citations/PageImagePreview";
+import TextPreviewModal from "../components/citations/TextPreviewModal";
+import type { Answer, Citation, PdfPreviewTarget, TextPreview } from "../components/citations/citationTypes";
+import PdfPreview from "../components/documents/PdfPreview";
+import FadeIn from "../components/motion/FadeIn";
+import PageTransition from "../components/motion/PageTransition";
+import SqlAnswerResult from "../components/results/SqlAnswerResult";
+import type { SqlResult } from "../components/results/sqlResultTypes";
+import Button from "../components/ui/Button";
+
+interface DataSource {
+  id: string;
+  name: string;
+}
+
+interface Question {
+  id: string;
+  query: string;
+}
+
+type HistoryEntry = Question & { sourceName?: string } &
+  ({ result: Answer } | { sqlResult: SqlResult });
+
+function sqlErrorMessage(error: Error & { status?: number }) {
+  if (error.status === 504) return "The query took too long. Try narrowing your question.";
+  if (error.status === 403) return "You don't have access to query this data source.";
+  if (error.status === 404) return "This data source is no longer available. Select another source.";
+  if (error.status === 429) return "Too many queries. Wait a moment and try again.";
+  if (error.status === 400 || error.status === 422) return "The query was rejected. Try rephrasing your question.";
+  return "The query could not run. Try again in a moment.";
+}
+
+export default function Ask() {
+  const { user } = useAuth();
+  const canSearchDocuments = hasPermission(user, "documents:search");
+  const canQueryData = hasPermission(user, "data:query");
+  const [query, setQuery] = useState("");
+  const [dataSources, setDataSources] = useState<DataSource[]>([]);
+  const [sourceId, setSourceId] = useState("");
+  const [loadingSources, setLoadingSources] = useState(canQueryData);
+  const [sourceError, setSourceError] = useState("");
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
+  const [clearing, setClearing] = useState(false);
+  const [pending, setPending] = useState<(Question & { database?: DataSource }) | null>(null);
+  const [processingStage, setProcessingStage] = useState("");
+  const [progressError, setProgressError] = useState("");
+  const [preview, setPreview] = useState<PdfPreviewTarget | null>(null);
+  const [textPreview, setTextPreview] = useState<TextPreview | null>(null);
+  const [visualPreview, setVisualPreview] = useState<Citation | null>(null);
+  const latestMessageRef = useRef<HTMLDivElement>(null);
+  const database = canQueryData ? dataSources.find(({ id }) => id === sourceId) : undefined;
+  const canSubmit = !pending && !clearing && !historyLoading && Boolean(
+    query.trim() && (database || (canSearchDocuments && !sourceId))
+  );
+
+  useEffect(() => {
+    let active = true;
+    getAnswerHistory()
+      .then((result) => {
+        if (active) setHistory(result.entries);
+      })
+      .catch((err) => {
+        if (active) setHistoryError(err.message);
+      })
+      .finally(() => {
+        if (active) setHistoryLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!canQueryData) return;
+    let active = true;
+    getQueryableDataSources()
+      .then(({ data_sources }) => {
+        if (active) setDataSources(data_sources);
+      })
+      .catch(() => {
+        if (active) setSourceError("Could not load databases.");
+      })
+      .finally(() => {
+        if (active) setLoadingSources(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canQueryData]);
+
+  useEffect(() => {
+    if (!historyLoading) {
+      latestMessageRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [history.length, historyLoading, pending]);
+
+  useEffect(() => {
+    if (!pending || pending.database) return;
+    const requestId = pending.id;
+    let active = true;
+    let timer = window.setTimeout(pollProgress, 700);
+
+    async function pollProgress() {
+      try {
+        const progress = await getAskProgress(requestId);
+        if (active) {
+          setProcessingStage(progress.stage);
+          setProgressError("");
+        }
+      } catch (err) {
+        if (active) setProgressError(`Search status unavailable: ${(err as Error).message}`);
+      }
+      if (active) timer = window.setTimeout(pollProgress, 700);
+    }
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [pending]);
+
+  async function runQuery() {
+    if (!canSubmit) return;
+    const question = { id: crypto.randomUUID(), query: query.trim() };
+    setPending({ ...question, database });
+    setProcessingStage("Starting your search");
+    setProgressError("");
+    setQuery("");
+
+    try {
+      if (database) {
+        const sqlResult = await askSql(question.query, database.id);
+        setHistory((entries) => [...entries, {
+          ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
+        }]);
+      } else {
+        const result = await askQuestion(question.query, question.id);
+        setHistory((entries) => [...entries, { ...question, id: result.history_id || question.id, result }]);
+      }
+    } catch (err) {
+      const error = database ? sqlErrorMessage(err as Error) : (err as Error).message;
+      setHistory((entries) => [...entries, { ...question, sourceName: database?.name, result: { error } }]);
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function clearChat() {
+    if (clearing || pending) return;
+    if (
+      !window.confirm(
+        "Clear your saved question history? Every asked question and its answer will be removed and cannot be undone."
+      )
+    ) {
+      return;
+    }
+    setClearing(true);
+    setHistoryError("");
+    try {
+      await clearAnswerHistory();
+      setHistory([]);
+      setPreview(null);
+      setTextPreview(null);
+      setVisualPreview(null);
+    } catch (err) {
+      setHistoryError((err as Error).message);
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  return (
+    <PageTransition className="page-stack min-h-full max-w-4xl">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-content">Ask</h1>
+        {history.length > 0 && !historyLoading ? (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={clearing || Boolean(pending)}
+            onClick={clearChat}
+          >
+            {clearing ? "Clearing\u2026" : "Clear chat"}
+          </Button>
+        ) : null}
+      </div>
+
+      <div className="flex flex-col gap-6">
+        {historyLoading && <p role="status" className="text-sm text-muted">Loading question history.</p>}
+        {historyError && <p role="alert" className="notice notice-error">{historyError}</p>}
+        {history.map((entry) => {
+          const isSql = "sqlResult" in entry || Boolean(entry.result.sql);
+          return (
+            <FadeIn key={entry.id} className="flex min-w-0 flex-col gap-3">
+              <div className="max-w-[85%] self-end rounded-lg border border-line bg-subtle px-4 py-3">
+                <p className="mb-1 text-xs wrap-anywhere text-muted">{entry.sourceName ?? (isSql ? "Database" : "Documents")}</p>
+                <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">{entry.query}</p>
+              </div>
+              {"sqlResult" in entry ? (
+                <SqlAnswerResult result={entry.sqlResult} />
+              ) : entry.result.error ? (
+                <p role="alert" className="notice notice-error">{entry.result.error}</p>
+              ) : (
+                <AnswerResult result={entry.result} onPreview={(documentId, filename, page) => {
+                  setPreview({ documentId, filename, page });
+                }} onTextPreview={(filename, page, excerpt) => {
+                  setTextPreview({ filename, page, excerpt });
+                }} onVisualPreview={(citation) => {
+                  setVisualPreview(citation);
+                }} />
+              )}
+            </FadeIn>
+          );
+        })}
+
+        {pending && (
+          <FadeIn className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4" aria-live="polite">
+            <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">{pending.query}</p>
+            <div className="flex items-center gap-2 text-sm text-muted">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
+              <span>{pending.database ? "Running your query…" : processingStage}</span>
+            </div>
+            {progressError && <p role="status" className="text-xs text-muted">{progressError}</p>}
+          </FadeIn>
+        )}
+        <div ref={latestMessageRef} className="h-[calc(9rem+env(safe-area-inset-bottom))]" aria-hidden="true" />
+      </div>
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 md:left-(--sidebar-width) lg:px-8">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            runQuery();
+          }}
+          className="mx-auto flex max-w-4xl flex-col gap-2"
+        >
+          <textarea
+            aria-label="Question"
+            rows={2}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
+            placeholder="Ask a question…"
+            className="form-control w-full resize-none"
+          />
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex min-w-0 items-center gap-2 text-sm text-muted">
+              <span className="shrink-0">Search in</span>
+              <select
+                className="form-control truncate"
+                value={sourceId}
+                disabled={Boolean(pending) || !canQueryData || dataSources.length === 0}
+                onChange={(e) => setSourceId(e.target.value)}
+              >
+                {canSearchDocuments ? (
+                  <option value="">Documents</option>
+                ) : (
+                  <option value="" disabled>
+                    {loadingSources ? "Loading databases…" : dataSources.length || sourceError ? "Select a database" : "No databases available"}
+                  </option>
+                )}
+                {canQueryData && dataSources.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+            <Button type="submit" disabled={!canSubmit}>
+              {pending ? "Asking…" : "Ask"}
+            </Button>
+          </div>
+          {sourceError && <p role="alert" className="text-xs text-danger">{sourceError}</p>}
+          {canSearchDocuments && canQueryData && !sourceError && dataSources.length === 0 && (
+            <p role="status" className="text-xs text-muted">{loadingSources ? "Loading databases…" : "No databases available"}</p>
+          )}
+        </form>
+      </div>
+      {preview && (
+        <PdfPreview
+          documentId={preview.documentId}
+          filename={preview.filename}
+          page={preview.page}
+          onClose={() => setPreview(null)}
+        />
+      )}
+      {textPreview && (
+        <TextPreviewModal
+          filename={textPreview.filename}
+          page={textPreview.page}
+          excerpt={textPreview.excerpt}
+          onClose={() => setTextPreview(null)}
+        />
+      )}
+      {visualPreview && (
+        <PageImagePreview
+          citation={visualPreview}
+          onClose={() => setVisualPreview(null)}
+        />
+      )}
+    </PageTransition>
+  );
+}
