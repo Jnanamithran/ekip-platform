@@ -3,7 +3,7 @@ import Button from "../ui/Button";
 import type { SqlCell, SqlRow } from "./sqlResultTypes";
 
 export function displayCell(value: SqlCell | undefined) {
-  if (value == null) return "?";
+  if (value == null) return "—";
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
@@ -75,7 +75,7 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
                     onClick={() => setSort({ column, direction: direction === "ascending" ? "descending" : "ascending" })}
                   >
                     <span className="min-w-0 wrap-anywhere">{column}</span>
-                    <span aria-hidden="true">{direction === "ascending" ? "?" : direction === "descending" ? "?" : "?"}</span>
+                    <span aria-hidden="true">{direction === "ascending" ? "↑" : direction === "descending" ? "↓" : "↕"}</span>
                   </button>
                 </th>
               );
@@ -95,7 +95,7 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
     </div>
     {lastPage > 0 && (
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
-        <p aria-live="polite">{start + 1}?{Math.min(start + PAGE_SIZE, sorted.length)} of {sorted.length} rows</p>
+        <p aria-live="polite">{start + 1}–{Math.min(start + PAGE_SIZE, sorted.length)} of {sorted.length} rows</p>
         <div className="flex gap-2">
           <Button type="button" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
           <Button type="button" variant="secondary" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next</Button>
