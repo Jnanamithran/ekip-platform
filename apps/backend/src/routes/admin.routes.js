@@ -22,12 +22,14 @@ const {
   deleteDepartment,
   queryAnalytics,
   listAuditLogs,
+  exportAuditLogs,
 } = require('../controllers/admin.controller');
 
 const router = express.Router();
 
 router.use(authenticate);
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
+router.get('/audit/export', requirePermission('audit:view'), exportAuditLogs);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
 router.post('/users', requirePermission('users:manage'), createUser);
 router.get('/users', requirePermission('users:manage'), listUsers);
