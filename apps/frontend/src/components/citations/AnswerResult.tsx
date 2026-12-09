@@ -17,7 +17,10 @@ export default function AnswerResult({ result, onPreview, onTextPreview, onVisua
 
       {result.sql && (
         <details className="mt-3 min-w-0 rounded border border-line text-sm text-content">
-          <summary className="cursor-pointer px-3 py-2 font-medium">Generated SQL</summary>
+          <summary className="cursor-pointer px-3 py-2 font-medium">Advanced: View executed SQL</summary>
+          <p className="border-t border-line px-3 py-2 text-xs text-muted">
+            This validated query includes automatic organization and workspace filters. Parameter values are bound separately.
+          </p>
           <pre className="overflow-x-auto border-t border-line p-3" aria-label="SQL query">
             <code>{result.sql}</code>
           </pre>

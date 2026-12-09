@@ -20,6 +20,8 @@ Name columns explicitly, use COUNT(*) to count rows, and use ON for join conditi
 If execution feedback is supplied, correct the failed query while answering the original question.
 Return only the SQL query."""
 
+_SQL_FENCE_LANGUAGES = {"", "sql", "postgres", "postgresql", "pgsql"}
+
 
 @dataclass(frozen=True)
 class SqlDataSource:
@@ -61,7 +63,13 @@ def _generate_sql(prompt: str) -> str:
         ],
         options={"temperature": 0},
     )
-    return response["message"]["content"].strip()
+    content = response["message"]["content"].strip()
+    lines = content.splitlines()
+    if len(lines) >= 3 and lines[-1].strip() == "```":
+        opening = lines[0].strip()
+        if opening.startswith("```") and opening[3:].strip().lower() in _SQL_FENCE_LANGUAGES:
+            return "\n".join(lines[1:-1]).strip()
+    return content
 
 
 def query_with_retry(

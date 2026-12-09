@@ -70,10 +70,11 @@ def test_data_source_introspection_requires_service_auth_and_returns_schema(sql_
     ('model_queries', 'expected_status'),
     [
         (['SELECT COUNT(*) AS total FROM orders'], 200),
+        (['```sql\nSELECT COUNT(*) AS total FROM orders\n```'], 200),
         (['SELECT missing FROM orders', 'SELECT COUNT(*) AS total FROM orders'], 200),
         (['SELECT missing FROM orders', 'SELECT still_missing FROM orders'], 502),
     ],
-    ids=['first-query-succeeds', 'one-retry-succeeds', 'one-retry-fails'],
+    ids=['first-query-succeeds', 'fenced-query-succeeds', 'one-retry-succeeds', 'one-retry-fails'],
 )
 def test_sql_ask_database_retry(
     sql_ask_client, monkeypatch, model_queries, expected_status
@@ -225,6 +226,7 @@ def test_sql_ask_caps_database_query(sql_ask_client, monkeypatch, clause, expect
     ('model_queries', 'expected_executions'),
     [
         (['DROP TABLE orders'], 0),
+        (['```sql\nDROP TABLE orders\n```'], 0),
         ([''], 0),
         (['SELECT relname FROM pg_class'], 0),
         (['SELECT id FROM orders', 'SELECT set_config()'], 1),
@@ -234,9 +236,9 @@ def test_sql_ask_caps_database_query(sql_ask_client, monkeypatch, clause, expect
         (['SELECT id FROM orders', 'SELECT internal_note FROM orders'], 1),
     ],
     ids=[
-        'first-query-rejected', 'empty-query-rejected', 'system-table-rejected',
-        'restricted-function-on-retry-rejected', 'retry-query-rejected',
-        'table-rejected', 'column-rejected', 'retry-column-rejected',
+        'first-query-rejected', 'fenced-write-query-rejected', 'empty-query-rejected',
+        'system-table-rejected', 'restricted-function-on-retry-rejected',
+        'retry-query-rejected', 'table-rejected', 'column-rejected', 'retry-column-rejected',
     ],
 )
 def test_sql_ask_rejects_invalid_sql_requested_by_prompt_injection(
