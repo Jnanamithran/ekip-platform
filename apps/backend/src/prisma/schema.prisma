@@ -35,6 +35,8 @@ model DataSource {
   database           String
   user               String
   encrypted_password String
+  schema_cache       Json?
+  schema_refreshed_at DateTime?
   workspace          Workspace @relation(fields: [workspace_id], references: [id])
 
   @@index([workspace_id])
