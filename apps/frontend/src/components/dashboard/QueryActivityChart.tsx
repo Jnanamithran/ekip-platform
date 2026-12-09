@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getQueryAnalytics } from "../../lib/apiClient";
 import Card from "../ui/Card";
+import QueryBars from "../results/QueryBars";
 
 interface QueryDay {
   date: string;
@@ -37,7 +38,6 @@ export default function QueryActivityChart() {
     }, []);
 
     const total = days.reduce((sum, d) => sum + d.count, 0);
-    const max = Math.max(1, ...days.map((d) => d.count));
 
     return (
         <Card className="p-4 sm:p-6">
@@ -62,28 +62,7 @@ export default function QueryActivityChart() {
             ) : total === 0 ? (
                 <p className="mt-4 text-sm text-muted">No questions asked in the last 7 days.</p>
             ) : (
-                <div
-                    className="mt-6 flex h-44 items-end gap-2 border-b border-line pb-2 sm:gap-4"
-                    role="img"
-                    aria-label={`Questions per day: ${days
-                        .map((d) => `${dayLabel(d.date)} ${d.count}`)
-                        .join(", ")}`}
-                >
-                    {days.map((d) => (
-                        <div key={d.date} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1">
-                            <span className="font-mono text-xs tabular-nums text-muted">{d.count}</span>
-                            <div
-                                className="w-full max-w-12 rounded-t-md bg-accent"
-                                style={{
-                                    height: `${(d.count / max) * 100}%`,
-                                    minHeight: d.count > 0 ? "4px" : "2px",
-                                    opacity: d.count > 0 ? 1 : 0.25,
-                                }}
-                            />
-                            <span className="text-xs text-muted">{dayLabel(d.date)}</span>
-                        </div>
-                    ))}
-                </div>
+                <QueryBars data={days.map((day) => ({ label: dayLabel(day.date), value: day.count }))} title="Questions per day" />
             )}
         </Card>
     );
