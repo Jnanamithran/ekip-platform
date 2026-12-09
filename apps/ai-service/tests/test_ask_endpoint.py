@@ -509,7 +509,8 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
                 SimpleNamespace(
                     chunk_id='chunk-1',
                     document_id='doc-1',
-                    filename='guide.pdf',
+                    filename='guide.xlsx',
+                    sheet_name='Inventory',
                     page_num=5,
                     text='Follow the approved process.',
                 ),
@@ -539,9 +540,10 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
     assert response.json()['sources'] == [{
         'id': 'chunk-1',
         'document_id': 'doc-1',
-        'filename': 'guide.pdf',
+        'filename': 'guide.xlsx',
         'page': 5,
         'source_num': 2,
+        'sheet_name': 'Inventory',
         'excerpt': 'Follow the approved process.',
         'type': 'text',
     }]
@@ -627,6 +629,7 @@ def test_ask_uses_visual_answer_status_independently_of_citations(
         'filename': 'revenue.pdf',
         'page': 1,
         'source_num': None,
+        'sheet_name': None,
         'excerpt': 'July revenue was the highest.',
         'type': 'visual',
     }] if expected_has_answer and has_citation else [])
@@ -653,6 +656,7 @@ def test_hybrid_ask_returns_only_the_selected_answers_citations(
                     'filename': 'revenue.pdf',
                     'page': page,
                     'source_num': page + 2 if pipeline == 'text' else None,
+                    'sheet_name': None,
                     'excerpt': f'{pipeline} evidence on page {page}',
                     'type': pipeline,
                 }
@@ -746,6 +750,7 @@ def test_text_answer_is_returned_when_visual_pipeline_fails(monkeypatch):
                 'filename': 'revenue.pdf',
                 'page': 1,
                 'source_num': 2,
+                'sheet_name': None,
                 'excerpt': 'July revenue was the highest.',
                 'type': 'text',
             }],
