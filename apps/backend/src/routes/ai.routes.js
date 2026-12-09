@@ -22,6 +22,7 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+router.post('/sql/ask', requirePermission('data:query'), queryLimiter, aiController.askSql);
 router.post('/ask/progress', requirePermission('documents:search'), aiController.updateAskProgress);
 router.get('/ask/progress/:requestId', requirePermission('documents:search'), aiController.getAskProgress);
 router.get('/history', requirePermission('documents:search'), aiController.listAnswerHistory);

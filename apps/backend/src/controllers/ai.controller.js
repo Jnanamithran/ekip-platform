@@ -69,6 +69,37 @@ async function health(req, res) {
   }
 }
 
+async function askSql(req, res) {
+  const { question, data_source_id: dataSourceId } = req.body || {};
+  if (typeof question !== 'string' || !question.trim() ||
+      typeof dataSourceId !== 'string' || !dataSourceId.trim()) {
+    return res.status(400).json({ error: 'question and data_source_id are required' });
+  }
+
+  const { org_id, workspace_id } = req.user;
+  if (!org_id || !workspace_id) {
+    return res.status(403).json({ error: 'SQL queries require an organization and workspace' });
+  }
+
+  try {
+    const response = await axios.post(`${AI_SERVICE_URL}/sql/ask`, {
+      question: question.trim(),
+      data_source_id: dataSourceId.trim(),
+      tenant: { org_id, workspace_id },
+    }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
+    return res.json(response.data);
+  } catch (err) {
+    const status = err.response?.status;
+    if (status >= 400 && status < 500 && status !== 401) {
+      return res.status(status).json({ error: 'SQL query rejected' });
+    }
+    const timedOut = err.code === 'ECONNABORTED';
+    return res.status(timedOut ? 504 : 502).json({
+      error: timedOut ? 'SQL query timed out' : 'SQL query service unavailable',
+    });
+  }
+}
+
 // --- Ask a question (full RAG pipeline) ---
 
 async function ask(req, res) {
@@ -1165,6 +1196,7 @@ async function updateDocumentProgress(req, res) {
 module.exports = {
   health,
   ask,
+  askSql,
   updateAskProgress,
   getAskProgress,
   listAnswerHistory,

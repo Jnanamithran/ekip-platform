@@ -1,4 +1,5 @@
 const PERMISSIONS = Object.freeze([
+  'data:query',
   'documents:search',
   'documents:upload',
   'documents:delete',
