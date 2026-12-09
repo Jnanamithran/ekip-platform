@@ -1,11 +1,14 @@
 process.env.JWT_SECRET = 'test-secret-that-is-at-least-32-characters-long';
+process.env.TOKEN_ENCRYPTION_KEY = 'cd'.repeat(32);
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const { encryptToken } = require('../src/utils/integrationSecurity');
 
 const mockPrisma = {
   aiAnswerHistory: { create: jest.fn(), findMany: jest.fn() },
+  dataSource: { findFirst: jest.fn() },
   user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
   organization: { findFirst: jest.fn() },
   auditLog: { create: jest.fn(), findMany: jest.fn() },
@@ -78,6 +81,17 @@ beforeEach(() => {
 describe('POST /ai/sql/ask', () => {
   const body = { question: 'How many orders?', data_source_id: 'orders' };
   const emptyResult = { columns: [], rows: [], truncated: false, chart_hint: null };
+  const connection = { host: 'fixture.test', port: 5432, database: 'fixture', user: 'reader', password: 'sample only' };
+  const table_grants = [{
+    schema_name: 'public', table_name: 'orders', all_columns: false,
+    columns: [{ column_name: 'id' }],
+  }];
+  beforeEach(() => {
+    const { password, ...fields } = connection;
+    mockPrisma.dataSource.findFirst.mockReset().mockResolvedValue({
+      ...fields, encrypted_password: encryptToken(password), table_grants,
+    });
+  });
 
   test('denies document-only roles before reaching the SQL service', async () => {
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: ROLE_INTERN }));
@@ -161,7 +175,19 @@ describe('POST /ai/sql/ask', () => {
         .expect(200, { ...result, history_id: 'history-1', created_at });
       expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/sql\/ask$/), {
         ...body, tenant: { org_id: 'org-1', workspace_id: 'ws-1' },
+        source: {
+          connection,
+          grants: isOwner ? null : [{ schema_name: 'public', table_name: 'orders', columns: ['id'] }],
+        },
       }, expect.any(Object));
+      expect(mockPrisma.dataSource.findFirst).toHaveBeenCalledWith({
+        where: { id: 'orders', workspace_id: 'ws-1', workspace: { org_id: 'org-1' } },
+        select: isOwner
+          ? expect.not.objectContaining({ table_grants: expect.anything() })
+          : expect.objectContaining({
+            table_grants: expect.objectContaining({ where: { role_id: 'role-manager', role: { org_id: 'org-1' } } }),
+          }),
+      });
       expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
       expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -174,6 +200,24 @@ describe('POST /ai/sql/ask', () => {
           metadata: { sql: result.sql, row_count: result.row_count },
         }),
       });
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('denies a permitted role with no table or column grants before calling the AI service', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({
+      role: { ...ROLE_INTERN, permissions: ['data:query'] },
+    }));
+    mockPrisma.dataSource.findFirst.mockResolvedValue({
+      table_grants: [{ ...table_grants[0], columns: [] }],
+    });
+    const post = jest.spyOn(require('axios'), 'post');
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', 'Bearer ' + sign(payload)).send(body).expect(403);
+      expect(post).not.toHaveBeenCalled();
+      expect(mockPrisma.dataSource.findFirst.mock.calls[0][0].select.table_grants.where.role_id).toBe('role-intern');
     } finally {
       post.mockRestore();
     }
