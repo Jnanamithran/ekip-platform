@@ -154,15 +154,18 @@ model AiRequestProgress {
 }
 
 model AiAnswerHistory {
-  id         String   @id @default(uuid())
-  request_id String   @unique
-  user_id    String
-  question   String
-  answer     String
-  sources    Json
-  model      String
-  has_answer Boolean
-  created_at DateTime @default(now())
+  id            String   @id @default(uuid())
+  request_id    String   @unique
+  user_id       String
+  question      String
+  answer        String
+  sources       Json
+  model         String
+  has_answer    Boolean
+  sql           String?
+  org_id        String?
+  workspace_id  String?
+  created_at    DateTime @default(now())
 
   @@index([user_id, created_at])
 }

@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 
 const mockPrisma = {
+  aiAnswerHistory: { create: jest.fn(), findMany: jest.fn() },
   user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
   organization: { findFirst: jest.fn() },
   auditLog: { create: jest.fn(), findMany: jest.fn() },
@@ -65,6 +66,8 @@ function makeUser({ role = ROLE_MANAGER, isOwner = false } = {}) {
 const sign = (data, options) => jwt.sign(data, process.env.JWT_SECRET, options);
 
 beforeEach(() => {
+  mockPrisma.aiAnswerHistory.create.mockReset();
+  mockPrisma.aiAnswerHistory.findMany.mockReset();
   mockPrisma.auditLog.create.mockReset();
   mockPrisma.auditLog.findMany.mockReset();
   mockPrisma.refreshToken.create.mockClear();
@@ -133,6 +136,54 @@ describe('POST /ai/sql/ask', () => {
     } finally {
       post.mockRestore();
     }
+  });
+
+  test('saves a completed SQL answer and returns it from scoped history', async () => {
+    const role = { ...ROLE_MANAGER, permissions: ['data:query'] };
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role }));
+    const result = {
+      sql: 'SELECT count(*) FROM orders',
+      summary: 'Returned 1 row.',
+      rows: [{ count: 3 }],
+    };
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    const created_at = new Date('2026-12-09T00:00:00Z');
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history-1', created_at });
+
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200);
+      const { data } = mockPrisma.aiAnswerHistory.create.mock.calls[0][0];
+      expect(data).toEqual({
+        request_id: expect.any(String), user_id: 'user-1', question: body.question,
+        answer: result.summary, sql: result.sql, org_id: 'org-1', workspace_id: 'ws-1',
+        sources: [], model: '', has_answer: true,
+      });
+      mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{ ...data, id: 'history-1', created_at }]);
+
+      const history = await request(app).get('/ai/history')
+        .set('Authorization', `Bearer ${sign(payload)}`).expect(200);
+      expect(mockPrisma.aiAnswerHistory.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { user_id: 'user-1', OR: [{ sql: { not: null }, org_id: 'org-1', workspace_id: 'ws-1' }] },
+      }));
+      expect(history.body.entries[0]).toMatchObject({
+        query: body.question,
+        result: { sql: result.sql, answer: result.summary, sources: [] },
+      });
+      expect(history.body.entries[0].result).not.toHaveProperty('rows');
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('limits document-only users to document history', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: ROLE_INTERN }));
+    mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([]);
+    await request(app).get('/ai/history')
+      .set('Authorization', `Bearer ${sign(payload)}`).expect(200);
+    expect(mockPrisma.aiAnswerHistory.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { user_id: 'user-1', OR: [{ sql: null }] },
+    }));
   });
 
   test.each([false, true])('uses the authenticated tenant for a permitted role (owner=%s)', async (isOwner) => {

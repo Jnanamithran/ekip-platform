@@ -15,6 +15,12 @@ export default function AnswerResult({ result, onPreview, onTextPreview, onVisua
         )}
       </p>
 
+      {result.sql && (
+        <pre className="mt-3 overflow-x-auto rounded border border-line p-3 text-sm text-content" aria-label="SQL query">
+          <code>{result.sql}</code>
+        </pre>
+      )}
+
       {result.answer_summary && (
         <p className="mt-3 text-xs text-muted" aria-label="Answer basis">
           {result.answer_summary}
