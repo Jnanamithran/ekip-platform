@@ -24,7 +24,7 @@ export default function ResultPie({ data, title }: { data: ChartPoint[]; title: 
         {data.map(({ label, value }, index) => (
           <li key={label} className="flex min-w-0 items-center gap-2">
             <span aria-hidden="true" className="size-3 shrink-0 rounded-full" style={{ backgroundColor: colors[index] }} />
-            <span className="wrap-anywhere">{label} ? {percentage.format(value / total)}</span>
+            <span className="wrap-anywhere">{label} · {percentage.format(value / total)}</span>
           </li>
         ))}
       </ul>
