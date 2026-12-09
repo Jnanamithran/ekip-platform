@@ -1,5 +1,5 @@
 const express = require('express');
-const { getDataSourceSchema, refreshDataSourceSchema } = require('../controllers/dataSourceSchema.controller');
+const { testDataSourceConnection } = require('../controllers/dataSourceConnection.controller');
 const {
   authenticate,
   requirePermission,
@@ -25,6 +25,7 @@ const {
   listAuditLogs,
 } = require('../controllers/admin.controller');
 const { createDataSource, listDataSources } = require('../controllers/dataSource.controller');
+const { getDataSourceSchema, refreshDataSourceSchema } = require('../controllers/dataSourceSchema.controller');
 
 const router = express.Router();
 
@@ -69,6 +70,11 @@ router.get(
   '/departments',
   requireAnyPermission('departments:manage', 'workspace:manage', 'users:manage', 'roles:manage'),
   listDepartments
+);
+router.post(
+  '/data-sources/:id/test-connection',
+  requirePermission('workspace:manage'),
+  testDataSourceConnection
 );
 
 router.get('/data-sources/:id/schema', requirePermission('workspace:manage'), getDataSourceSchema);
