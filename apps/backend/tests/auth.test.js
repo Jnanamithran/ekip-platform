@@ -245,6 +245,40 @@ describe('POST /ai/sql/ask', () => {
 describe('GET /admin/audit', () => {
   const auditRole = { ...ROLE_MANAGER, permissions: ['audit:view'] };
 
+  test('keeps audit results isolated for callers from both organizations', async () => {
+    const members = new Map([['user-1', 'org-1'], ['user-2', 'org-2']]);
+    const rows = [
+      { id: 'row-1', org_id: 'org-1' },
+      { id: 'row-2', org_id: 'org-2' },
+    ];
+    const role = { ...ROLE_MANAGER, permissions: ['audit:view'] };
+    mockPrisma.user.findUnique.mockImplementation(async ({ where }) => {
+      const orgId = members.get(where.id);
+      if (!orgId) return null;
+      const user = makeUser({ role });
+      return {
+        ...user,
+        id: where.id,
+        department: {
+          ...user.department,
+          workspace: { ...user.department.workspace, org_id: orgId },
+        },
+      };
+    });
+    mockPrisma.auditLog.findMany.mockImplementation(async ({ where }) =>
+      rows.filter((row) => row.org_id === where.org_id)
+    );
+
+    for (const [userId, ownOrg, otherOrg] of [
+      ['user-1', 'org-1', 'org-2'],
+      ['user-2', 'org-2', 'org-1'],
+    ]) {
+      await request(app).get('/admin/audit').query({ org_id: otherOrg })
+        .set('Authorization', 'Bearer ' + sign({ user_id: userId }))
+        .expect(200, { rows: rows.filter((row) => row.org_id === ownOrg), nextCursor: null });
+    }
+  });
+
   test('returns audit rows across the caller organization and ignores supplied org IDs', async () => {
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: auditRole }));
     const rows = [
