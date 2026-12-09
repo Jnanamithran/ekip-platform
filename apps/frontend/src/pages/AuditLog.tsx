@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PageTransition from "../components/motion/PageTransition";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
@@ -35,14 +35,49 @@ const filterFields = [
   { name: "to", label: "To (UTC)", type: "date" },
 ] as const;
 
-function AuditTable({ rows }: { rows: AuditRow[] }) {
+function AuditDetails({ row, onClose }: { row: AuditRow; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      onCancel={onClose}
+      aria-labelledby="audit-event-title"
+      className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-lg overflow-y-auto border-l border-line bg-surface p-5 text-content backdrop:bg-black/50"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="audit-event-title" className="text-lg font-semibold">Audit event details</h2>
+        <Button type="button" variant="secondary" autoFocus onClick={onClose}>Close</Button>
+      </div>
+      <dl className="mt-4 space-y-3 text-sm">
+        {Object.entries(row).filter(([name]) => name !== "metadata").map(([name, value]) => (
+          <div key={name}>
+            <dt className="font-medium capitalize text-muted">{name.replaceAll("_", " ")}</dt>
+            <dd className="mt-1 wrap-anywhere">{value == null ? "?" : String(value)}</dd>
+          </div>
+        ))}
+        <div>
+          <dt className="font-medium text-muted">Metadata</dt>
+          <dd><pre className="mt-1 overflow-x-auto rounded bg-subtle p-3 text-xs">{JSON.stringify(row.metadata, null, 2) ?? "?"}</pre></dd>
+        </div>
+      </dl>
+    </dialog>
+  );
+}
+
+function AuditTable({ rows, onSelect }: { rows: AuditRow[]; onSelect: (row: AuditRow) => void }) {
   return (
     <div className="min-w-0 overflow-x-auto">
       <table className="w-full text-left text-sm">
         <caption className="sr-only">Organization audit events</caption>
         <thead className="border-b border-line bg-subtle text-muted">
           <tr>
-            {["Time", "User", "Action", "Resource", "Status"].map((label) => (
+            {["Time", "User", "Action", "Resource", "Status", "Details"].map((label) => (
               <th key={label} scope="col" className="px-4 py-3 font-medium">{label}</th>
             ))}
           </tr>
@@ -57,6 +92,9 @@ function AuditTable({ rows }: { rows: AuditRow[] }) {
               <td className="px-4 py-3">{row.action}</td>
               <td className="px-4 py-3 wrap-anywhere">{[row.resource_type, row.resource_id].filter(Boolean).join(" ? ") || "?"}</td>
               <td className="px-4 py-3">{row.status}</td>
+              <td className="px-4 py-3">
+                <Button type="button" variant="secondary" onClick={() => onSelect(row)}>Details</Button>
+              </td>
             </tr>
           ))}
         </tbody>
@@ -67,6 +105,7 @@ function AuditTable({ rows }: { rows: AuditRow[] }) {
 
 export default function AuditLog() {
   const [rows, setRows] = useState<AuditRow[]>([]);
+  const [selected, setSelected] = useState<AuditRow | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -128,7 +167,7 @@ export default function AuditLog() {
         ))}
       </fieldset>
       <Card className="min-w-0 overflow-hidden">
-        {rows.length > 0 && <AuditTable rows={rows} />}
+        {rows.length > 0 && <AuditTable rows={rows} onSelect={setSelected} />}
         {!rows.length && !loading && !error && (
           <p className="p-4 text-sm text-muted">No audit events.</p>
         )}
@@ -152,6 +191,7 @@ export default function AuditLog() {
           </div>
         )}
       </Card>
+      {selected && <AuditDetails row={selected} onClose={() => setSelected(null)} />}
     </PageTransition>
   );
 }
