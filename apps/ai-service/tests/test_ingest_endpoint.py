@@ -56,7 +56,11 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
     inventory.append([" ".join(["widget"] * 250)])
     archive = workbook.create_sheet("Archive")
     archive.append(["Item"])
+    archive.append([])
+    archive.append([])
     archive.append(["Gadget"])
+    inventory.append([])
+    inventory.append(["Cable"])
     path = tmp_path / "inventory.xlsx"
     workbook.save(path)
     workbook.close()
@@ -75,20 +79,24 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
 
     result = ingest_document(str(path), path.name)
     assert result.warning is None
+    assert [(page.sheet_name, page.page_num) for page in result.pages] == [
+        ("Current Inventory", 2), ("Current Inventory", 4), ("Archive", 4),
+    ]
     chunks = chunk_document(result, "xlsx-doc")
-    assert embeddings_service.embed_and_upsert(chunks, rbac) == 3
+    assert embeddings_service.embed_and_upsert(chunks, rbac) == 4
 
     client.upsert.assert_called_once()
     points = client.upsert.call_args.kwargs["points"]
     assert [(point.payload["sheet_name"], point.payload["page_num"]) for point in points] == [
         ("Current Inventory", 2),
         ("Current Inventory", 2),
-        ("Archive", 2),
+        ("Current Inventory", 4),
+        ("Archive", 4),
     ]
     assert {point.payload["index_version"] for point in points} == {"xlsx-doc"}
 
     version = "b5cdc6f5-3efb-4d8f-8314-bf03f8dd093f"
-    assert embeddings_service.embed_and_upsert(chunks, rbac, index_version=version) == 3
+    assert embeddings_service.embed_and_upsert(chunks, rbac, index_version=version) == 4
     replacement = client.upsert.call_args.kwargs["points"]
     assert {point.payload["index_version"] for point in replacement} == {version}
     assert {point.id for point in replacement}.isdisjoint(point.id for point in points)
