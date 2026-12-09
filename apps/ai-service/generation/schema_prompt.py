@@ -1,6 +1,7 @@
 """Format database schema metadata for a text-to-SQL prompt."""
 
 import json
+from collections.abc import Mapping, Set
 from typing import NotRequired, TypedDict
 
 
@@ -27,6 +28,48 @@ class Table(TypedDict):
 
 class DatabaseSchema(TypedDict):
     tables: list[Table]
+
+
+SchemaGrants = Mapping[tuple[str, str], Set[str] | None]
+
+
+def filter_schema_by_grants(
+    schema: DatabaseSchema, grants: SchemaGrants, *, default_schema: str,
+) -> DatabaseSchema:
+    """Keep granted columns and foreign keys whose endpoints are fully visible.
+
+    Grant keys are (schema, table). A value of None grants the entire table.
+    """
+    tables: list[Table] = []
+    visible_columns: dict[tuple[str, str], set[str]] = {}
+    for table in schema["tables"]:
+        identity = (table.get("schema", default_schema), table["name"])
+        if identity not in grants:
+            continue
+        allowed = grants[identity]
+        columns = [
+            column for column in table["columns"]
+            if allowed is None or column["name"] in allowed
+        ]
+        if not columns:
+            continue
+        tables.append({**table, "columns": columns})
+        visible_columns[identity] = {column["name"] for column in columns}
+
+    for table in tables:
+        namespace = table.get("schema", default_schema)
+        columns = visible_columns[(namespace, table["name"])]
+        keys = []
+        for key in table.get("foreign_keys", []):
+            target_columns = visible_columns.get(
+                (key.get("referenced_schema", namespace), key["referenced_table"]), set(),
+            )
+            if target_columns and columns.issuperset(key["columns"]) and target_columns.issuperset(
+                key["referenced_columns"]
+            ):
+                keys.append(key)
+        table["foreign_keys"] = keys
+    return {"tables": tables}
 
 
 def _quote(value: str) -> str:
