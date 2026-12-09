@@ -1,6 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
 const { Client } = require('pg');
 const { decryptToken } = require('../utils/integrationSecurity');
+const { hasPostgresWritePrivileges } = require('../utils/postgresReadOnly');
 
 const prisma = new PrismaClient();
 const TIMEOUT_MS = 5000;
@@ -47,6 +48,7 @@ async function testDataSourceConnection(req, res) {
   let client;
   let connected = false;
   let error;
+  let writable;
   try {
     client = new Client({
       host: source.host,
@@ -59,7 +61,7 @@ async function testDataSourceConnection(req, res) {
     });
     await client.connect();
     connected = true;
-    await client.query('SELECT 1');
+    writable = await hasPostgresWritePrivileges(client);
   } catch (err) {
     error = describeFailure(err, connected);
   } finally {
@@ -67,6 +69,13 @@ async function testDataSourceConnection(req, res) {
   }
 
   if (error) return res.status(502).json({ success: false, error });
+  if (writable) {
+    return res.status(422).json({
+      success: false,
+      code: 'DATA_SOURCE_ROLE_NOT_READ_ONLY',
+      error: 'The database role has write privileges. Use a PostgreSQL role with read-only access.',
+    });
+  }
   return res.json({ success: true });
 }
 
