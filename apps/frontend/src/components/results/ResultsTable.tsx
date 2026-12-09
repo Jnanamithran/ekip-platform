@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { SqlCell, SqlRow } from "./sqlResultTypes";
 
 export function displayCell(value: SqlCell | undefined) {
-  if (value == null) return "?";
+  if (value == null) return "—";
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
