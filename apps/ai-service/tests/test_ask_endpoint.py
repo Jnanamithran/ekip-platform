@@ -800,3 +800,48 @@ def test_ask_rejects_requests_without_backend_service_key(monkeypatch):
     )
 
     assert response.status_code == 401
+
+
+
+@pytest.mark.parametrize(("answer", "source_numbers"), [
+    ("See [SOURCE 2] and [SOURCE 4].", [2, 4]),
+    ("See [SOURCE 1-3].", [1, 2, 3]),
+])
+def test_ask_preserves_gapped_and_ranged_source_numbers(monkeypatch, answer, source_numbers):
+    async def report_progress(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(main, "report_progress", report_progress)
+    token = "test-service-key-12345678901234567890"
+    monkeypatch.setattr(main, "AI_SERVICE_API_KEY", token)
+    monkeypatch.setattr(main, "has_visual_docs", lambda rbac_dict: False)
+    chunks = [
+        SimpleNamespace(
+            chunk_id=f"chunk-{i}", document_id=f"doc-{i}",
+            filename=f"source-{i}.pdf", page_num=i * 2, text=f"Evidence {i}.",
+        )
+        for i in range(1, 5)
+    ]
+    monkeypatch.setattr(main, "hybrid_retrieve", lambda **kwargs: chunks)
+    monkeypatch.setattr(main, "rerank", lambda **kwargs: chunks)
+    monkeypatch.setattr(main, "generate_answer", lambda **kwargs: SimpleNamespace(
+        answer=answer, context_chunks=chunks, model="test-model",
+    ))
+
+    response = TestClient(main.app).post("/ask", headers={"x-ekip-service-key": token}, json={
+        "query": "What is the supporting evidence?",
+        "request_id": "citation-numbering-test",
+        "token": "test-token",
+        "rbac": {
+            "org_id": "org-1", "workspace_id": "ws-1", "department_id": "dept-1",
+            "role_id": "role-1", "allowed_role_ids": ["role-1"],
+        },
+    })
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["answer"] == answer
+    assert result["has_answer"] is True
+    assert [(s["source_num"], s["id"], s["page"]) for s in result["sources"]] == [
+        (i, f"chunk-{i}", i * 2) for i in source_numbers
+    ]
