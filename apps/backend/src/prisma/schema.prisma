@@ -38,6 +38,7 @@ model DataSource {
   schema_cache       Json?
   schema_refreshed_at DateTime?
   workspace          Workspace @relation(fields: [workspace_id], references: [id])
+  table_grants       DataSourceTableGrant[]
 
   @@index([workspace_id])
 }
@@ -120,11 +121,37 @@ model OrganizationRole {
   organization    Organization         @relation(fields: [org_id], references: [id], onDelete: Cascade)
   users           User[]
   document_access DocumentRoleAccess[]
+  data_source_grants DataSourceTableGrant[]
   department      Department?          @relation("OrganizationRoleDepartment", fields: [department_id], references: [id], onDelete: Restrict)
 
   @@unique([org_id, department_id, name])
   @@index([org_id])
   @@index([department_id])
+}
+
+model DataSourceTableGrant {
+  data_source_id String
+  role_id        String
+  schema_name    String
+  table_name     String
+  all_columns    Boolean @default(false)
+  data_source    DataSource @relation(fields: [data_source_id], references: [id], onDelete: Cascade)
+  role           OrganizationRole @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  columns        DataSourceColumnGrant[]
+
+  @@id([data_source_id, role_id, schema_name, table_name])
+  @@index([role_id])
+}
+
+model DataSourceColumnGrant {
+  data_source_id String
+  role_id        String
+  schema_name    String
+  table_name     String
+  column_name    String
+  table_grant    DataSourceTableGrant @relation(fields: [data_source_id, role_id, schema_name, table_name], references: [data_source_id, role_id, schema_name, table_name], onDelete: Cascade)
+
+  @@id([data_source_id, role_id, schema_name, table_name, column_name])
 }
 
 model DocumentRoleAccess {
