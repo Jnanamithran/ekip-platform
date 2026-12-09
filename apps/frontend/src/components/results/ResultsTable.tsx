@@ -7,6 +7,26 @@ export function displayCell(value: SqlCell | undefined) {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
+function escapeCsvCell(value: SqlCell | undefined) {
+  if (value == null) return '""';
+  let text = displayCell(value);
+  if (typeof value === "string" && (/^[\s]*[=+@-]/.test(text) || /^[\t\r\n]/.test(text))) {
+    text = "'" + text;
+  }
+  return '"' + text.replaceAll('"', '""') + '"';
+}
+
+function downloadCsv(columns: string[], rows: SqlRow[]) {
+  const csv = [columns.map(escapeCsvCell), ...rows.map((row) => columns.map((column) => escapeCsvCell(row[column])))]
+    .map((line) => line.join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "query-results.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 const PAGE_SIZE = 25;
 
 export default function ResultsTable({ columns, rows }: { columns: string[]; rows: SqlRow[] }) {
@@ -30,6 +50,11 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
 
   return (
     <>
+    {sorted.length > 0 && (
+      <Button type="button" className="self-start" variant="secondary" onClick={() => downloadCsv(columns, sorted)}>
+        Download CSV
+      </Button>
+    )}
     <div className="max-w-full overflow-x-auto rounded-md border border-line">
       <table className="w-full text-left text-sm">
         <caption className="sr-only">SQL query results</caption>
