@@ -292,9 +292,9 @@ def test_try_ocr_page_can_reuse_an_open_document(image_only_pdf):
         assert pdf_parser._render_page_to_rgb(doc, 1).shape[2] == 3
         assert pdf_parser._render_page_to_rgb(doc, 1).ndim == 3
 
-def test_try_ocr_page_returns_empty_string_when_easyocr_missing(image_only_pdf):
+def test_try_ocr_page_returns_empty_string_when_easyocr_missing(image_only_pdf, monkeypatch):
     """The real helper must degrade to '' when easyocr cannot be imported."""
-    sys.modules.pop("easyocr", None)
+    monkeypatch.setitem(sys.modules, "easyocr", None)
     pdf_parser._ocr_reader = None
     assert pdf_parser.try_ocr_page(str(image_only_pdf), 1) == ""
 
