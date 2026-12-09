@@ -74,12 +74,15 @@ function isJsonObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+const SQL_RESULT_ROW_LIMIT = 100;
+
 function isStructuredSqlResult(result) {
   if (!isJsonObject(result)) return false;
   const { columns, rows, truncated, chart_hint: chartHint } = result;
   if (
     !Array.isArray(columns) || !columns.every((column) => typeof column === 'string') ||
-    !Array.isArray(rows) || typeof truncated !== 'boolean'
+    !Array.isArray(rows) || rows.length > SQL_RESULT_ROW_LIMIT
+    || typeof truncated !== 'boolean'
   ) return false;
 
   const columnNames = new Set(columns);
