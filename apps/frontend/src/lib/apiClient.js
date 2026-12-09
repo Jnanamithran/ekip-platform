@@ -37,28 +37,44 @@ let refreshPromise = null;
 async function refreshAccessToken() {
     if (refreshPromise) return refreshPromise;
 
-    const refresh_token = getRefreshToken();
-    if (!refresh_token) {
-        clearTokens();
-        throw new Error('No refresh token available');
-    }
+    const rotateToken = async () => {
+        let refreshToken = getRefreshToken();
+        if (!refreshToken) {
+            accessToken = null;
+            throw new Error('No refresh token available');
+        }
 
-    refreshPromise = (async () => {
-        const res = await fetch(API_URL + '/auth/refresh', {
+        const refresh = (token) => fetch(API_URL + '/auth/refresh', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ refresh_token }),
+            body: JSON.stringify({ refresh_token: token }),
         });
 
+        let res = await refresh(refreshToken);
         if (!res.ok) {
-            clearTokens();
+            const currentToken = getRefreshToken();
+            if (currentToken && currentToken !== refreshToken) {
+                refreshToken = currentToken;
+                res = await refresh(refreshToken);
+            }
+        }
+
+        const currentToken = getRefreshToken();
+        if (!res.ok || currentToken !== refreshToken) {
+            if (currentToken === refreshToken) clearTokens();
             throw new Error('Session expired -- please log in again.');
         }
 
         const data = await res.json();
+        if (getRefreshToken() !== refreshToken) {
+            throw new Error('Session changed -- please try again.');
+        }
         setTokens(data);
         return data.access_token;
-    })();
+    };
+
+    const locks = globalThis.navigator?.locks;
+    refreshPromise = locks ? locks.request(REFRESH_KEY, rotateToken) : rotateToken();
 
     try {
         return await refreshPromise;
