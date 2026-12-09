@@ -200,6 +200,44 @@ describe('POST /ai/sql/ask', () => {
     chart_hint: { type: 'bar', label_column: 'region', value_column: 'total' },
   };
 
+  test('reports a gateway timeout without recording a SQL result', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const post = jest.spyOn(require('axios'), 'post').mockRejectedValue({ code: 'ECONNABORTED' });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', 'Bearer ' + sign(payload)).send(body)
+        .expect(504, { error: 'SQL query timed out' });
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test.each([100, 101])('enforces the AI result row contract for %d rows', async (count) => {
+    const isValid = count === 100;
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history-1' });
+    const result = {
+      ...emptyResult, sql: 'SELECT id FROM orders', columns: ['id'], row_count: count,
+      rows: Array.from({ length: count }, (_, id) => ({ id })), truncated: isValid,
+    };
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    try {
+      const response = await request(app).post('/ai/sql/ask')
+        .set('Authorization', 'Bearer ' + sign(payload)).send(body)
+        .expect(isValid ? 200 : 502);
+      if (isValid) {
+        expect(response.body.rows).toHaveLength(100);
+      } else {
+        expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+        expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
+      }
+    } finally {
+      post.mockRestore();
+    }
+  });
+
   test('returns a valid chart result unchanged', async () => {
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
     const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: chartResult });
