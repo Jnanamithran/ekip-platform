@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import closing
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import httpx
 import pytest
@@ -38,6 +38,29 @@ def test_sql_ask_returns_stub(sql_ask_client):
         'truncated': False,
         'summary': 'No rows were returned. SQL question answering is still under development.',
     }
+
+
+def test_data_source_introspection_requires_service_auth_and_returns_schema(sql_ask_client, monkeypatch):
+    connect = MagicMock()
+    schema = {'tables': [{'schema': 'public', 'name': 'orders'}]}
+    introspect = Mock(return_value=schema)
+    monkeypatch.setattr(main.psycopg, 'connect', connect)
+    monkeypatch.setattr(main, 'introspect_schema', introspect)
+    source = {'host': 'db.example.test', 'port': 5432, 'database': 'sales',
+              'user': 'reader', 'password': 'test-password'}
+
+    rejected = sql_ask_client.post('/data-sources/introspect', json=source,
+                                   headers={'x-ekip-service-key': 'wrong-key'})
+    assert rejected.status_code == 401
+    connect.assert_not_called()
+
+    response = sql_ask_client.post('/data-sources/introspect', json=source)
+    assert response.status_code == 200
+    assert response.json() == schema
+    assert connect.call_args.kwargs['dbname'] == 'sales'
+    assert connect.call_args.kwargs['password'] == 'test-password'
+    assert 'default_transaction_read_only=on' in connect.call_args.kwargs['options']
+    introspect.assert_called_once_with(connect.return_value.__enter__.return_value)
 
 
 @pytest.mark.parametrize(

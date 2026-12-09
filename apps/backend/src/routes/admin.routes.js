@@ -26,6 +26,7 @@ const {
   exportAuditLogs,
 } = require('../controllers/admin.controller');
 const { createDataSource, listDataSources } = require('../controllers/dataSource.controller');
+const { getDataSourceSchema, refreshDataSourceSchema } = require('../controllers/dataSourceSchema.controller');
 
 const router = express.Router();
 
@@ -77,5 +78,8 @@ router.post(
   requirePermission('workspace:manage'),
   testDataSourceConnection
 );
+
+router.get('/data-sources/:id/schema', requirePermission('workspace:manage'), getDataSourceSchema);
+router.post('/data-sources/:id/schema/refresh', requirePermission('workspace:manage'), refreshDataSourceSchema);
 
 module.exports = router;
