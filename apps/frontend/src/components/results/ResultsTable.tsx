@@ -3,7 +3,7 @@ import Button from "../ui/Button";
 import type { SqlCell, SqlRow } from "./sqlResultTypes";
 
 export function displayCell(value: SqlCell | undefined) {
-  if (value == null) return "?";
+  if (value == null) return "—";
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
@@ -45,7 +45,7 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
                     onClick={() => setSort({ column, direction: direction === "ascending" ? "descending" : "ascending" })}
                   >
                     {column}
-                    <span aria-hidden="true">{direction === "ascending" ? "?" : direction === "descending" ? "?" : "?"}</span>
+                    <span aria-hidden="true">{direction === "ascending" ? "↑" : direction === "descending" ? "↓" : "↕"}</span>
                   </button>
                 </th>
               );
