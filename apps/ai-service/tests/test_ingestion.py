@@ -6,7 +6,6 @@ That path swallows all exceptions and returns "", so this test runs fine
 with or without easyocr installed.
 """
 
-import os
 import sys
 from pathlib import Path
 
@@ -18,19 +17,26 @@ import pytest  # noqa: E402
 
 from ingestion import ingest_document, UnsupportedFileTypeError  # noqa: E402
 
-FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+def test_pdf_extracts_pages(tmp_path):
+    import pymupdf
 
+    path = tmp_path / "test.pdf"
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((72, 100), "This PDF contains a full sentence of readable text.")
+        pdf.save(path)
 
-def test_pdf_extracts_pages():
-    result = ingest_document(f"{FIXTURES}/test.pdf", "test.pdf")
+    result = ingest_document(str(path), path.name)
     assert result.total_pages > 0
     assert result.file_type.value == "pdf"
     assert not result.is_scanned_or_empty
 
 
-def test_scanned_pdf_flagged(tmp_path):
+def test_scanned_pdf_flagged(tmp_path, monkeypatch):
     """A PDF with no text content should be flagged."""
     import pymupdf
+    from ingestion.parsers import pdf_parser
+
+    monkeypatch.setattr(pdf_parser, "try_ocr_page", lambda *args, **kwargs: "")
 
     doc = pymupdf.open()
     doc.new_page()  # blank page — no text
