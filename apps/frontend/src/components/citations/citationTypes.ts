@@ -10,6 +10,7 @@ export interface Citation {
 
 export interface Answer {
   answer?: string;
+  sql?: string;
   answer_summary?: string;
   sources?: Citation[];
   error?: string;

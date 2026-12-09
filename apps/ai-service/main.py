@@ -20,12 +20,13 @@ import tempfile
 import uuid
 import asyncio
 import httpx
+import psycopg
 from itertools import islice
 from pathlib import Path
 from typing import Annotated, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from pydantic import BaseModel, JsonValue, StringConstraints, ValidationError, computed_field
+from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field
 
 from retrieval.schema import RBACContext
 from retrieval.service import hybrid_retrieve
@@ -38,6 +39,7 @@ from citations.extractor import extract_citations
 from ingestion.service import ingest_document
 from ingestion.schema import FileType
 from chunking.service import chunk_document
+from data_sources import introspect_schema
 
 from embeddings.qdrant_client import get_client
 from qdrant_client.models import Filter, FieldCondition, MatchAny, MatchValue
@@ -77,6 +79,34 @@ async def require_backend_service_key(x_ekip_service_key: str | None = Header(de
         AI_SERVICE_API_KEY,
     ):
         raise HTTPException(status_code=401, detail='Invalid service credentials')
+
+
+class DataSourceConnection(BaseModel):
+    host: str
+    port: int = Field(ge=1, le=65535)
+    database: str
+    user: str
+    password: SecretStr
+
+
+@app.post('/data-sources/introspect')
+def get_data_source_schema(
+    source: DataSourceConnection,
+    _service_key: None = Depends(require_backend_service_key),
+):
+    try:
+        with psycopg.connect(
+            host=source.host,
+            port=source.port,
+            dbname=source.database,
+            user=source.user,
+            password=source.password.get_secret_value(),
+            connect_timeout=5,
+            options='-c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog',
+        ) as connection:
+            return introspect_schema(connection)
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=502, detail='Could not introspect data source schema') from exc
 
 
 class RBACInfo(BaseModel):
@@ -350,7 +380,7 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def get_sql_data_source(request: SqlAskRequest) -> SqlDataSource | None:
-    """Resolve a source authorized for the backend-supplied tenant when configured."""
+    """Resolve a source and caller grants from trusted backend authorization."""
     return None
 
 

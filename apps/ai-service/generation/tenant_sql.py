@@ -31,7 +31,7 @@ class SqlTenantScope(BaseModel):
 
 def validate_tenant_sql(
     sql: str, allowed_schema: DatabaseSchema, tenant: SqlTenantScope, *, default_schema: str,
-    max_rows: int | None = None,
+    max_rows: int | None = None, scope_schema: DatabaseSchema | None = None,
 ) -> tuple[str, tuple[str, ...]]:
     """Return executable SQL and its native PostgreSQL positional parameters."""
     params = (tenant.org_id, tenant.workspace_id)
@@ -52,6 +52,12 @@ def validate_tenant_sql(
         ]
         for table in allowed_schema['tables']
     }
+    # Internal tenant predicates can use columns that the model cannot select.
+    scoped_tables = {
+        (table.get('schema', default_schema), table['name'])
+        for table in (scope_schema if scope_schema is not None else allowed_schema)['tables']
+        if {column['name'] for column in table['columns']}.issuperset(_TENANT_COLUMNS)
+    }
     identifiers = {identifier.name.lower() for identifier in select.find_all(exp.Identifier)}
     tables, referenced_columns = _table_reads(select)
     ctes: list[exp.CTE] = []
@@ -59,7 +65,7 @@ def validate_tenant_sql(
     for key, reads in tables.items():
         table = reads[0]
         columns = columns_by_table[(table.db, table.name)]
-        if not all(column in columns for column in _TENANT_COLUMNS):
+        if (table.db, table.name) not in scoped_tables:
             raise SqlValidationError('Generated SQL references a table with no complete tenant scope.')
 
         name = f'_ekip_tenant_{next_suffix}'

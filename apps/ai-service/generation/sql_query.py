@@ -8,7 +8,7 @@ from functools import partial
 
 from data_sources.postgres import SqlExecutionError, SqlQueryResult, execute_read_only_result
 from generation.generator import DEFAULT_MODEL, OLLAMA_CLIENT
-from generation.schema_prompt import DatabaseSchema
+from generation.schema_prompt import DatabaseSchema, SchemaGrants, filter_schema_by_grants
 from generation.sql_prompt import build_sql_prompt
 from generation.tenant_sql import SqlTenantScope, validate_tenant_sql
 
@@ -28,22 +28,27 @@ class SqlDataSource:
     The executor binds native PostgreSQL positional parameters, uses a trusted
     search path for built-in routines, and enforces connection and transaction
     restrictions. It raises SqlExecutionError after cleaning up a rejected transaction.
+
+    Resolvers passing a shared schema must also pass the caller's resolved grants.
+    Omitted grants mean the schema supplied by the resolver is already authorized.
     """
 
     schema: DatabaseSchema | str
     execute: Callable[[str, tuple[str, ...]], SqlQueryResult]
     default_schema: str = 'public'
+    grants: SchemaGrants | None = None
 
     @classmethod
     def postgres(
         cls, schema: DatabaseSchema | str, dsn: str, *, statement_timeout_ms: int = 5_000,
-        default_schema: str = 'public',
+        default_schema: str = 'public', grants: SchemaGrants | None = None,
     ) -> "SqlDataSource":
         """Build an executor for a PostgreSQL source the caller has authorized."""
         return cls(
             schema=schema,
             execute=partial(execute_read_only_result, dsn, statement_timeout_ms=statement_timeout_ms),
             default_schema=default_schema,
+            grants=grants,
         )
 
 
@@ -66,17 +71,26 @@ def query_with_retry(
     if not 0 < max_rows <= 2**63 - 1:
         raise ValueError("SQL_MAX_ROWS must be a positive PostgreSQL bigint")
 
-    schema = json.loads(source.schema) if isinstance(source.schema, str) else source.schema
-    prompt = build_sql_prompt(question, data_source_id, schema)
+    source_schema = json.loads(source.schema) if isinstance(source.schema, str) else source.schema
+    has_grants = source.grants is not None
+    schema = source_schema
+    if source.grants is not None:
+        schema = filter_schema_by_grants(source_schema, source.grants, default_schema=source.default_schema)
+
+    prompt = build_sql_prompt(question, data_source_id, schema, include_examples=not has_grants)
     generated_sql = _generate_sql(prompt)
     sql, params = validate_tenant_sql(
         generated_sql, schema, tenant, default_schema=source.default_schema,
-        max_rows=max_rows,
+        max_rows=max_rows, scope_schema=source_schema,
     )
     try:
         return sql, source.execute(sql, params)
     except SqlExecutionError as error:
-        feedback = json.dumps({"failed_sql": generated_sql, "database_error": str(error)})
+        # Database diagnostics can name objects outside the caller's grants.
+        feedback = json.dumps(
+            {"database_error": "The query failed to execute."} if has_grants
+            else {"failed_sql": generated_sql, "database_error": str(error)}
+        )
 
     corrected_sql, params = validate_tenant_sql(
         _generate_sql(f"{prompt}\n\nDatabase execution feedback: {feedback}"),
@@ -84,5 +98,6 @@ def query_with_retry(
         tenant,
         default_schema=source.default_schema,
         max_rows=max_rows,
+        scope_schema=source_schema,
     )
     return corrected_sql, source.execute(corrected_sql, params)
