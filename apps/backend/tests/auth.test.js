@@ -633,6 +633,16 @@ test('only one concurrent refresh can rotate the same token', async () => {
   ]);
 
   expect(responses.map(({ status }) => status).sort()).toEqual([200, 401]);
+  const { access_token, refresh_token } = responses.find(({ status }) => status === 200).body;
+  expect(jwt.verify(access_token, process.env.JWT_SECRET)).toMatchObject({ user_id: record.user_id });
+  expect(refresh_token).toEqual(expect.any(String));
+  expect(refresh_token).not.toBe('original-token');
+  expect(mockPrisma.refreshToken.create).toHaveBeenCalledWith({
+    data: expect.objectContaining({
+      user_id: record.user_id,
+      token_hash: require('node:crypto').createHash('sha256').update(refresh_token).digest('hex'),
+    }),
+  });
   expect(responses.find(({ status }) => status === 401).body).toEqual({ error: 'Invalid refresh token' });
   expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledTimes(2);
   expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { id: record.id } });
