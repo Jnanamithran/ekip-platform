@@ -1,4 +1,5 @@
 const express = require('express');
+const { testDataSourceConnection } = require('../controllers/dataSourceConnection.controller');
 const {
   authenticate,
   requirePermission,
@@ -63,6 +64,11 @@ router.get(
   '/departments',
   requireAnyPermission('departments:manage', 'workspace:manage', 'users:manage', 'roles:manage'),
   listDepartments
+);
+router.post(
+  '/data-sources/:id/test-connection',
+  requirePermission('workspace:manage'),
+  testDataSourceConnection
 );
 
 module.exports = router;
