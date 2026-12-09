@@ -55,7 +55,12 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
         Download CSV
       </Button>
     )}
-    <div className="max-w-full overflow-x-auto rounded-md border border-line">
+    <div
+      role="region"
+      aria-label="Scrollable query results"
+      tabIndex={0}
+      className="max-w-full overflow-x-auto rounded-md border border-line focus-visible:outline-2 focus-visible:outline-accent"
+    >
       <table className="w-full text-left text-sm">
         <caption className="sr-only">SQL query results</caption>
         <thead className="bg-subtle text-muted">
@@ -66,7 +71,7 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
                 <th key={column} scope="col" aria-sort={direction} className="px-4 py-3 font-medium">
                   <button
                     type="button"
-                    className="inline-flex items-center gap-2 rounded text-left"
+                    className="inline-flex items-center gap-2 rounded text-left focus-visible:outline-2 focus-visible:outline-accent"
                     onClick={() => setSort({ column, direction: direction === "ascending" ? "descending" : "ascending" })}
                   >
                     {column}
