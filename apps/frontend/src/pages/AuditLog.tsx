@@ -103,6 +103,29 @@ function AuditTable({ rows, onSelect }: { rows: AuditRow[]; onSelect: (row: Audi
   );
 }
 
+function AuditTimeline({ rows, onSelect }: {
+  rows: AuditRow[];
+  onSelect: (row: AuditRow) => void;
+}) {
+  return (
+    <ol aria-label="User activity, oldest first" className="space-y-4 p-4">
+      {rows.slice().reverse().map((row) => (
+        <li key={row.id} className="border-l-2 border-line pl-4">
+          <time dateTime={row.created_at} className="block text-xs text-muted">
+            {new Date(row.created_at).toLocaleString()}
+          </time>
+          <button type="button" onClick={() => onSelect(row)} className="mt-1 text-sm font-medium text-accent underline">
+            {row.action}
+          </button>
+          <p className="text-sm text-muted wrap-anywhere">
+            {[row.resource_type, row.resource_id, row.status].filter(Boolean).join(" ? ")}
+          </p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export default function AuditLog() {
   const [rows, setRows] = useState<AuditRow[]>([]);
   const [selected, setSelected] = useState<AuditRow | null>(null);
@@ -112,6 +135,8 @@ export default function AuditLog() {
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [filters, setFilters] = useState<Record<string, string>>({});
+  const [timeline, setTimeline] = useState(false);
+  const [actors, setActors] = useState(new Map<string, string>());
   const [appliedFilters, setAppliedFilters] = useState(filters);
 
   useEffect(() => {
@@ -139,6 +164,13 @@ export default function AuditLog() {
         if (!active) return;
         setRows((previous) => cursor ? [...previous, ...page.rows] : page.rows);
         setNextCursor(page.nextCursor);
+        setActors((previous) => {
+          const updated = new Map(previous);
+          for (const row of page.rows) {
+            if (row.actor_id) updated.set(row.actor_id, row.actor_email || row.actor_id);
+          }
+          return updated;
+        });
       })
       .catch((loadError: Error) => {
         if (active) setError(loadError.message || "Could not load the audit log.");
@@ -160,14 +192,29 @@ export default function AuditLog() {
             <input
               className="form-control min-w-0"
               type={type}
+              list={name === "actor_id" ? "audit-actors" : undefined}
               value={filters[name] || ""}
               onChange={(event) => setFilters({ ...filters, [name]: event.target.value })}
             />
           </label>
         ))}
+        <datalist id="audit-actors">
+          {[...actors.entries()].map(([id, email]) => <option key={id} value={id}>{email}</option>)}
+        </datalist>
       </fieldset>
+      {appliedFilters.actor_id?.trim() && (
+        <div>
+          <Button type="button" variant="secondary" aria-pressed={timeline} onClick={() => setTimeline(!timeline)}>
+            User activity timeline
+          </Button>
+        </div>
+      )}
       <Card className="min-w-0 overflow-hidden">
-        {rows.length > 0 && <AuditTable rows={rows} onSelect={setSelected} />}
+        {rows.length > 0 && (
+          timeline && appliedFilters.actor_id?.trim()
+            ? <AuditTimeline rows={rows} onSelect={setSelected} />
+            : <AuditTable rows={rows} onSelect={setSelected} />
+        )}
         {!rows.length && !loading && !error && (
           <p className="p-4 text-sm text-muted">No audit events.</p>
         )}
