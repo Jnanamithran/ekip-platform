@@ -26,6 +26,15 @@ interface AuditPage {
   nextCursor: string | null;
 }
 
+const filterFields = [
+  { name: "actor_id", label: "User ID", type: "text" },
+  { name: "action", label: "Action", type: "text" },
+  { name: "resource_type", label: "Resource type", type: "text" },
+  { name: "resource_id", label: "Resource ID", type: "text" },
+  { name: "from", label: "From (UTC)", type: "date" },
+  { name: "to", label: "To (UTC)", type: "date" },
+] as const;
+
 function AuditTable({ rows }: { rows: AuditRow[] }) {
   return (
     <div className="min-w-0 overflow-x-auto">
@@ -63,11 +72,29 @@ export default function AuditLog() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [appliedFilters, setAppliedFilters] = useState(filters);
+
+  useEffect(() => {
+    if (filters === appliedFilters) return;
+    const timer = window.setTimeout(() => {
+      setRows([]);
+      setNextCursor(null);
+      setCursor(null);
+      setError("");
+      setLoading(true);
+      setAppliedFilters(filters);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [filters, appliedFilters]);
 
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams({ limit: "25" });
     if (cursor) params.set("cursor", cursor);
+    for (const [key, value] of Object.entries(appliedFilters)) {
+      if (value.trim()) params.set(key, value.trim());
+    }
     apiFetch("/admin/audit?" + params)
       .then((page: AuditPage) => {
         if (!active) return;
@@ -81,11 +108,25 @@ export default function AuditLog() {
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [cursor, retry]);
+  }, [appliedFilters, cursor, retry]);
 
   return (
     <PageTransition className="page-stack max-w-5xl">
       <h1 className="text-2xl font-semibold tracking-tight text-content">Audit log</h1>
+      <fieldset className="grid gap-3 sm:grid-cols-3">
+        <legend className="mb-2 text-sm font-medium text-content">Filters</legend>
+        {filterFields.map(({ name, label, type }) => (
+          <label key={name} className="flex min-w-0 flex-col gap-1 text-sm text-muted">
+            {label}
+            <input
+              className="form-control min-w-0"
+              type={type}
+              value={filters[name] || ""}
+              onChange={(event) => setFilters({ ...filters, [name]: event.target.value })}
+            />
+          </label>
+        ))}
+      </fieldset>
       <Card className="min-w-0 overflow-hidden">
         {rows.length > 0 && <AuditTable rows={rows} />}
         {!rows.length && !loading && !error && (
