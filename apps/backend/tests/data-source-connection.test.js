@@ -40,11 +40,11 @@ beforeEach(() => {
   mockPrisma.dataSource.findFirst.mockResolvedValue(source);
   Client.mockImplementation(() => client);
   client.connect.mockResolvedValue();
-  client.query.mockResolvedValue();
+  client.query.mockResolvedValue({ rows: [{ can_write: false }] });
   client.end.mockResolvedValue();
 });
 
-test('opens the saved connection, runs SELECT 1 and closes the client', async () => {
+test('opens the saved connection, verifies the role is read-only and closes the client', async () => {
   const res = await testConnection().send({ workspace_id: 'ws-2', host: 'other.test' });
 
   expect(res.status).toBe(200);
@@ -55,7 +55,31 @@ test('opens the saved connection, runs SELECT 1 and closes the client', async ()
   expect(Client).toHaveBeenCalledWith(expect.objectContaining({
     ...config, password, connectionTimeoutMillis: 5000, query_timeout: 5000,
   }));
-  expect(client.query).toHaveBeenCalledWith('SELECT 1');
+  expect(client.query).toHaveBeenCalledWith(expect.stringContaining('AS can_write'));
+  expect(client.end).toHaveBeenCalledTimes(1);
+});
+
+test('rejects a writable role with instructions to use read-only credentials', async () => {
+  client.query.mockResolvedValue({ rows: [{ can_write: true }] });
+
+  const res = await testConnection();
+
+  expect(res.status).toBe(422);
+  expect(res.body).toEqual({
+    success: false,
+    code: 'DATA_SOURCE_ROLE_NOT_READ_ONLY',
+    error: 'The database role has write privileges. Use a PostgreSQL role with read-only access.',
+  });
+  expect(client.end).toHaveBeenCalledTimes(1);
+});
+
+test('fails the connection check when PostgreSQL privileges cannot be verified', async () => {
+  client.query.mockResolvedValue({ rows: [] });
+
+  const res = await testConnection();
+
+  expect(res.status).toBe(502);
+  expect(res.body).toEqual({ success: false, error: 'Database test query failed' });
   expect(client.end).toHaveBeenCalledTimes(1);
 });
 
