@@ -107,7 +107,9 @@ export async function apiFetch(path, options = {}) {
 
     const data = await parseJsonSafe(res);
     if (!res.ok) {
-        throw new Error(data?.error ?? 'Request failed (' + res.status + ')');
+        throw Object.assign(new Error(data?.error ?? 'Request failed (' + res.status + ')'), {
+            status: res.status,
+        });
     }
     return data;
 }
@@ -508,4 +510,15 @@ export async function importDriveFiles(files, options = {}) {
 
 export async function disconnectDrive() {
     return apiFetch('/integrations/google/disconnect', { method: 'DELETE' });
+}
+
+export function getQueryableDataSources() {
+    return apiFetch('/ai/sql/sources');
+}
+
+export function askSql(question, dataSourceId) {
+    return apiFetch('/ai/sql/ask', {
+        method: 'POST',
+        body: JSON.stringify({ question, data_source_id: dataSourceId }),
+    });
 }

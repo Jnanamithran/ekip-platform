@@ -57,4 +57,21 @@ async function listDataSources(req, res) {
   }
 }
 
-module.exports = { createDataSource, listDataSources };
+async function listQueryableDataSources(req, res, next) {
+  const { workspace_id, org_id } = req.user;
+  if (!workspace_id || !org_id) {
+    return res.status(403).json({ error: 'SQL queries require an organization and workspace' });
+  }
+  try {
+    const data_sources = await prisma.dataSource.findMany({
+      where: { workspace_id, workspace: { org_id } },
+      select: { id: true, name: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
+    return res.json({ data_sources });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+module.exports = { createDataSource, listDataSources, listQueryableDataSources };
