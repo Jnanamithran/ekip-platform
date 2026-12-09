@@ -23,10 +23,13 @@ const {
   queryAnalytics,
   listAuditLogs,
 } = require('../controllers/admin.controller');
+const { createDataSource, listDataSources } = require('../controllers/dataSource.controller');
 
 const router = express.Router();
 
 router.use(authenticate);
+router.post('/data-sources', requirePermission('workspace:manage'), createDataSource);
+router.get('/data-sources', requirePermission('workspace:manage'), listDataSources);
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
 router.post('/users', requirePermission('users:manage'), createUser);
