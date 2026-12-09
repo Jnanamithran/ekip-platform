@@ -63,6 +63,7 @@ def bm25_search(
                 page_num=chunk["page_num"],
                 text=chunk["text"],
                 score=float(score),
+                sheet_name=chunk.get("sheet_name"),
                 source="sparse",
             )
         )

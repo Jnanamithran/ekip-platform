@@ -2,6 +2,7 @@ export interface Citation {
   id: string;
   document_id?: string;
   filename?: string;
+  sheet_name?: string | null;
   page?: number | null;
   page_num?: number | null;
   excerpt?: string;
