@@ -12,22 +12,60 @@ Endpoints:
 """
 
 import os
+import threading
+
+# Auto-load apps/ai-service-visual/.env if present (uvicorn does not load .env by itself).
+_env_file = os.path.join(os.path.dirname(__file__), ".env")
+if os.path.exists(_env_file):
+    with open(_env_file, encoding="utf-8") as _f:
+        for _line in _f:
+            _line = _line.strip()
+            if not _line or _line.startswith("#") or "=" not in _line:
+                continue
+            _key, _sep, _val = _line.partition("=")
+            _key = _key.strip()
+            _val = _val.strip()
+            if _key and _key not in os.environ:
+                os.environ[_key] = _val
+
+print(
+    "[visual-ai] Hugging Face cache: "
+    + os.environ.get(
+        "HF_HOME",
+        os.path.join(os.path.expanduser("~"), ".cache", "huggingface"),
+    )
+)
+
+import secrets
 import tempfile
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel, ValidationError
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from pydantic import BaseModel, Field, ValidationError
 
 from visual.colpali_embedder import (
     embed_and_upsert_visual,
     search_visual,
     delete_visual_document,
+    unload_colpali,
 )
-from visual.qwen_generator import answer_from_images, QWEN_MODEL
+from visual.qwen_generator import QWEN_MODEL, VisualPageUsed, answer_from_images, unload_qwen
 from PIL import Image
 
 app = FastAPI(title="EKIP Visual AI Service", version="0.1.0")
+AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
+_visual_model_lock = threading.RLock()
+
+
+async def require_ai_service_key(x_ekip_service_key: str | None = Header(default=None)):
+    if len(AI_SERVICE_API_KEY) < 32:
+        raise HTTPException(status_code=503, detail="Visual service authentication is not configured")
+    if not x_ekip_service_key or not secrets.compare_digest(
+        x_ekip_service_key,
+        AI_SERVICE_API_KEY,
+    ):
+        raise HTTPException(status_code=401, detail="Invalid service credentials")
 
 
 # ── Request / Response schemas ────────────────────────────────────────────────
@@ -36,8 +74,7 @@ class RBACInfo(BaseModel):
     org_id:        str
     workspace_id:  str
     department_id: str
-    role:          str
-    allowed_roles: list[str]
+    allowed_role_ids: list[str]
     uploaded_by:   str
 
 
@@ -46,7 +83,9 @@ class VisualSearchRequest(BaseModel):
     org_id:      str
     workspace_id: str
     department_id: str
-    role:        str
+    department_ids: list[str] = []
+    role_id:     str
+    is_owner:    bool = False
     top_k:       int = 4
 
 
@@ -76,7 +115,9 @@ class VisualQARequest(BaseModel):
     org_id:       str
     workspace_id: str
     department_id: str
-    role:         str
+    department_ids: list[str] = []
+    role_id:      str
+    is_owner:     bool = False
     top_k:        int = 4
 
 
@@ -90,6 +131,7 @@ class VisualCitation(BaseModel):
 
 class VisualQAResponse(BaseModel):
     answer:   str
+    pages_used: list[VisualPageUsed] = Field(default_factory=list)
     citations: list[VisualCitation]
     model:    str
     pipeline: str = "visual"
@@ -108,9 +150,11 @@ def health():
 
 @app.post("/visual/ingest", response_model=IngestResponse)
 async def ingest(
+    _service_key: None = Depends(require_ai_service_key),
     rbac:        str        = Form(...),   # JSON-encoded RBACInfo
     document_id: str        = Form(...),
     file:        UploadFile = File(...),
+    index_version: uuid.UUID | None = Form(None),
 ):
     """
     Receive a scanned PDF, render every page as an image,
@@ -135,8 +179,8 @@ async def ingest(
         tmp_path.write_bytes(await file.read())
 
         # Count pages using PyMuPDF (already a dependency via colpali_embedder)
-        import fitz
-        doc         = fitz.open(str(tmp_path))
+        import pymupdf
+        doc         = pymupdf.open(str(tmp_path))
         total_pages = len(doc)
         doc.close()
 
@@ -150,17 +194,19 @@ async def ingest(
             "org_id":        rbac_info.org_id,
             "workspace_id":  rbac_info.workspace_id,
             "department_id": rbac_info.department_id,
-            "allowed_roles": rbac_info.allowed_roles,
+            "allowed_role_ids": rbac_info.allowed_role_ids,
             "uploaded_by":   rbac_info.uploaded_by,
         }
 
-        pages_upserted = embed_and_upsert_visual(
-            pdf_path    = str(tmp_path),
-            document_id = document_id,
-            filename    = filename,
-            rbac        = rbac_dict,
-            total_pages = total_pages,
-        )
+        with _visual_model_lock:
+            pages_upserted = embed_and_upsert_visual(
+                pdf_path    = str(tmp_path),
+                document_id = document_id,
+                filename    = filename,
+                rbac        = rbac_dict,
+                total_pages = total_pages,
+                **({"index_version": str(index_version)} if index_version else {}),
+            )
 
         return IngestResponse(
             message        = "Visual document processed successfully",
@@ -180,7 +226,10 @@ async def ingest(
 
 
 @app.post("/visual/search", response_model=VisualSearchResponse)
-def search(req: VisualSearchRequest):
+def search(
+    req: VisualSearchRequest,
+    _service_key: None = Depends(require_ai_service_key),
+):
     """
     Search the visual Qdrant collection.
     RBAC filter applied BEFORE vector search — same rule as the text pipeline.
@@ -190,14 +239,17 @@ def search(req: VisualSearchRequest):
             "org_id":        req.org_id,
             "workspace_id":  req.workspace_id,
             "department_id": req.department_id,
-            "role":          req.role,
+            "department_ids": req.department_ids or [req.department_id],
+            "role_id":       req.role_id,
+            "is_owner":      req.is_owner,
         }
 
-        raw_results = search_visual(
-            query  = req.query,
-            rbac   = rbac,
-            top_k  = req.top_k,
-        )
+        with _visual_model_lock:
+            raw_results = search_visual(
+                query  = req.query,
+                rbac   = rbac,
+                top_k  = req.top_k,
+            )
 
         results = [
             VisualSearchResult(
@@ -218,7 +270,10 @@ def search(req: VisualSearchRequest):
 
 
 @app.post("/visual/ask", response_model=VisualQAResponse)
-async def ask_visual(req: VisualQARequest):
+async def ask_visual(
+    req: VisualQARequest,
+    _service_key: None = Depends(require_ai_service_key),
+):
     """
     Full visual QA pipeline:
       1. ColPali retrieval with RBAC filter (before retrieval — always)
@@ -226,72 +281,90 @@ async def ask_visual(req: VisualQARequest):
       3. Qwen2-VL generates grounded answer from page images
     """
     try:
+        print("[visual] /visual/ask received")
         rbac = {
             "org_id":        req.org_id,
             "workspace_id":  req.workspace_id,
             "department_id": req.department_id,
-            "role":          req.role,
+            "department_ids": req.department_ids or [req.department_id],
+            "role_id":       req.role_id,
+            "is_owner":      req.is_owner,
         }
 
-        # Step 1: ColPali retrieval — RBAC applied BEFORE retrieval
-        top_pages = search_visual(
-            query  = req.question,
-            rbac   = rbac,
-            top_k  = req.top_k,
-        )
-
-        if not top_pages:
-            return VisualQAResponse(
-                answer   = "No relevant visual content found in your accessible documents.",
-                citations = [],
-                model    = QWEN_MODEL,
-            )
-
-        # Step 2: Load page images from disk
-        images = []
-        filenames = []
-        page_nums = []
-        document_ids = []
-        for page in top_pages:
+        with _visual_model_lock:
             try:
-                img = Image.open(page["image_path"])
-                images.append(img)
-                filenames.append(page["filename"])
-                page_nums.append(page["page_num"])
-                document_ids.append(page["document_id"])
-            except Exception:
-                continue
-
-        if not images:
-            return VisualQAResponse(
-                answer   = "Found matching pages but could not load their images.",
-                citations = [],
-                model    = QWEN_MODEL,
-            )
-
-        # Step 3: Qwen2-VL generates grounded answer
-        result = answer_from_images(
-            question    = req.question,
-            page_images = images,
-            filenames   = filenames,
-            page_nums   = page_nums,
-            document_ids = document_ids,
-        )
-
-        return VisualQAResponse(
-            answer    = result["answer"],
-            citations = [
-                VisualCitation(
-                    filename    = c["filename"],
-                    page_num    = c["page_num"],
-                    text        = c["text"],
-                    type        = c.get("type", "visual"),
-                    document_id = c.get("document_id", "unknown"),
+                # Step 1: ColPali retrieval — RBAC applied BEFORE retrieval
+                print("[visual] ColPali start")
+                top_pages = search_visual(
+                    query  = req.question,
+                    rbac   = rbac,
+                    top_k  = req.top_k,
                 )
-                for c in result["citations"]
-            ],
-            model   = result["model"],
-        )
+                print(f"[visual] ColPali returned {len(top_pages)} pages")
+
+                if not top_pages:
+                    print("[visual] No accessible visual pages; skipping Qwen2-VL")
+                    return VisualQAResponse(
+                        answer   = "No relevant visual content found in your accessible documents.",
+                        citations = [],
+                        model    = QWEN_MODEL,
+                    )
+
+                # Step 2: Load page images from disk
+                images = []
+                filenames = []
+                page_nums = []
+                document_ids = []
+                for page in top_pages:
+                    try:
+                        img = Image.open(page["image_path"])
+                        images.append(img)
+                        filenames.append(page["filename"])
+                        page_nums.append(page["page_num"])
+                        document_ids.append(page["document_id"])
+                    except Exception:
+                        continue
+
+                if not images:
+                    print("[visual] Retrieved pages had no loadable images; skipping Qwen2-VL")
+                    return VisualQAResponse(
+                        answer   = "Found matching pages but could not load their images.",
+                        citations = [],
+                        model    = QWEN_MODEL,
+                    )
+
+                # The GPU cannot hold both models on supported 6-GB cards.
+                unload_colpali()
+                try:
+                    print("[visual] Qwen2-VL loading")
+                    result = answer_from_images(
+                        question    = req.question,
+                        page_images = images,
+                        filenames   = filenames,
+                        page_nums   = page_nums,
+                        document_ids = document_ids,
+                    )
+                    print("[visual] Qwen2-VL done")
+                finally:
+                    unload_qwen()
+
+                return VisualQAResponse(
+                    answer    = result["answer"],
+                    pages_used = result["pages_used"],
+                    citations = [
+                        VisualCitation(
+                            filename    = c["filename"],
+                            page_num    = c["page_num"],
+                            text        = c["text"],
+                            type        = c.get("type", "visual"),
+                            document_id = c.get("document_id", "unknown"),
+                        )
+                        for c in result["citations"]
+                    ],
+                    model   = result["model"],
+                )
+            finally:
+                unload_colpali()
 
     except Exception as exc:
         print(f"[visual-ai] ask error: {exc}")
@@ -299,7 +372,10 @@ async def ask_visual(req: VisualQARequest):
 
 
 @app.delete("/visual/document/{document_id}")
-def delete_document(document_id: str):
+def delete_document(
+    document_id: str,
+    _service_key: None = Depends(require_ai_service_key),
+):
     """
     Remove all visual pages for a document from Qdrant.
     Called when the backend deletes a document.

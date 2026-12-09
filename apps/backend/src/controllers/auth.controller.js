@@ -1,6 +1,8 @@
 const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 const { signAccessToken } = require('../utils/jwt');
+const { validatePassword } = require('../utils/passwordPolicy');
+const audit = require('../utils/audit');
 const {
   generateRefreshToken,
   hashToken,
@@ -15,13 +17,7 @@ const withOrg = { department: { include: { workspace: true } } };
 
 // Builds the access token with the agreed field names
 function buildAccessToken(user) {
-  return signAccessToken({
-    user_id: user.id,
-    org_id: user.department.workspace.org_id,
-    workspace_id: user.department.workspace_id,
-    department_id: user.department_id,
-    role: user.role,
-  });
+  return signAccessToken({ user_id: user.id });
 }
 
 // Creates a refresh token, stores only its hash, returns the real one
@@ -37,34 +33,99 @@ async function createRefreshToken(userId) {
   return token;
 }
 
+// Account lockout: after this many failed attempts the account is locked...
+const MAX_FAILED_ATTEMPTS = 5;
+// ... for this long (15 minutes)
+const LOCKOUT_MS = 15 * 60 * 1000;
+// Match the bcrypt cost used for account passwords even when no user exists.
+const DUMMY_PASSWORD_HASH = '$2b$10$8O7jVAAI8Qc3sKCdkfufX.YBcE3uhpsyCAiG8O7Z50EgP.OjPRBzW';
+
+function rejectLogin(res, reason, details = {}) {
+  console.warn('[auth] Login rejected', { reason, ...details });
+  return res.status(401).json({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
+}
+
+function auditLogin(req, user, status, details = {}) {
+  const auditRequest = Object.create(req);
+  if (user) {
+    auditRequest.user = {
+      user_id: user.id,
+      email: user.email,
+      workspace_id: user.department?.workspace_id,
+      org_id: user.department?.workspace?.org_id,
+    };
+  }
+  const resource = user ? { type: 'user', id: user.id } : { type: 'user' };
+  return audit.log(auditRequest, `login.${status}`, resource, { status, ...details });
+}
+
 async function login(req, res) {
   try {
     const { email, password } = req.body || {};
     if (!email || !password) {
+      await auditLogin(req, null, 'failure', { reason: 'missing_credentials' });
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
     const user = await prisma.user.findUnique({
-       where: { email: email.toLowerCase() },
+      where: { email: email.toLowerCase() },
       include: withOrg,
     });
 
-    const ok = user && (await bcrypt.compare(password, user.password_hash));
-    if (!ok) {
-      const ok = user && (await bcrypt.compare(password, user.password_hash));
-      return res.status(401).json({ error: 'Invalid email or password' });
+    const ok = await bcrypt.compare(password, user ? user.password_hash : DUMMY_PASSWORD_HASH);
+    if (!user) {
+      await auditLogin(req, null, 'failure', { reason: 'unknown_email' });
+      return rejectLogin(res, 'unknown_email');
     }
- // Deactivated accounts cannot log in
+
+    // Locked accounts cannot log in, even with the correct password
+    if (user.locked_until && user.locked_until > new Date()) {
+      await auditLogin(req, user, 'lockout', { reason: 'account_locked' });
+      return rejectLogin(res, 'account_locked', {
+        user_id: user.id,
+        locked_until: user.locked_until,
+      });
+    }
+
+    if (!ok) {
+      // Count the failure; the 5th one locks the account for 15 minutes
+      const failedLoginAttempts = user.locked_until ? 1 : user.failed_login_attempts + 1;
+      const data = {
+        failed_login_attempts: failedLoginAttempts,
+        locked_until: failedLoginAttempts >= MAX_FAILED_ATTEMPTS
+          ? new Date(Date.now() + LOCKOUT_MS)
+          : null,
+      };
+      await prisma.user.update({ where: { id: user.id }, data });
+      await auditLogin(req, user, data.locked_until ? 'lockout' : 'failure', {
+        reason: data.locked_until ? 'lockout_started' : 'wrong_password',
+      });
+      return rejectLogin(res, 'wrong_password', { user_id: user.id, ...data });
+    }
+
+    // Deactivated accounts cannot log in
     if (!user.active) {
+      await auditLogin(req, user, 'failure', { reason: 'account_deactivated' });
       return res.status(403).json({
         error: 'Account deactivated. Contact your administrator.',
         code: 'ACCOUNT_DEACTIVATED',
       });
     }
-    res.json({
+
+    // Successful login — clear any leftover counter or expired lock
+    if (user.failed_login_attempts !== 0 || user.locked_until !== null) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { failed_login_attempts: 0, locked_until: null },
+      });
+    }
+
+    const tokens = {
       access_token: buildAccessToken(user),
       refresh_token: await createRefreshToken(user.id),
-    });
+    };
+    await auditLogin(req, user, 'success');
+    res.json(tokens);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Something went wrong' });
@@ -72,42 +133,66 @@ async function login(req, res) {
 }
 
 async function getMe(req, res) {
+  res.json({
+    user: {
+      user_id: req.user.user_id,
+      email: req.user.email,
+      role_id: req.user.role_id,
+      role: req.user.role,
+      role_scope: req.user.role_scope,
+      role_department_id: req.user.role_department_id,
+      role_scope_review_required: req.user.role_scope_review_required,
+      permissions: req.user.permissions,
+      is_owner: req.user.is_owner,
+      department: req.user.department,
+      department_id: req.user.department_id,
+      department_ids: req.user.department_ids,
+      authorized_department_ids: req.user.authorized_department_ids,
+      workspace_id: req.user.workspace_id,
+      org_id: req.user.org_id,
+    },
+  });
+}
+
+async function changePassword(req, res) {
+  const { current_password: currentPassword, new_password: newPassword } = req.body || {};
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+    return res.status(400).json({ error: 'Current password and new password are required' });
+  }
+
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.user.user_id },
-      select: {
-        id: true,
-        email: true,
-        role: true,
-        department_id: true,
-        department: {
-          select: {
-            name: true,
-            workspace_id: true,
-            workspace: { select: { org_id: true } },
-          },
-        },
-      },
+      select: { id: true, password_hash: true },
     });
-
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
+      return res.status(400).json({ error: 'Current password is incorrect' });
     }
 
+    const passwordErrors = validatePassword(newPassword);
+    if (passwordErrors.length) {
+      return res.status(400).json({ error: passwordErrors.join(' '), code: 'WEAK_PASSWORD' });
+    }
+
+    const password_hash = await bcrypt.hash(newPassword, 10);
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: user.id },
+        data: { password_hash, failed_login_attempts: 0, locked_until: null },
+      }),
+      prisma.refreshToken.deleteMany({ where: { user_id: user.id } }),
+    ]);
+    await audit.log(req, 'auth.password_change', { type: 'user', id: user.id });
+
     res.json({
-      user: {
-        user_id: user.id,
-        email: user.email,
-        role: user.role,
-        department: user.department.name,
-        department_id: user.department_id,
-        workspace_id: user.department.workspace_id,
-        org_id: user.department.workspace.org_id,
-      },
+      access_token: buildAccessToken(user),
+      refresh_token: await createRefreshToken(user.id),
+      message: 'Password changed successfully.',
     });
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Something went wrong' });
+    console.error('[auth] password change failed:', err.message);
+    res.status(500).json({ error: 'Could not change password' });
   }
 }
 
@@ -130,8 +215,11 @@ async function refresh(req, res) {
       return res.status(401).json({ error: 'Invalid refresh token' });
     }
 
-    // Always remove the used token, whether it was expired or not
-    await prisma.refreshToken.delete({ where: { id: record.id } });
+    // Consume the token before rotating it, even if it has expired.
+    const { count } = await prisma.refreshToken.deleteMany({ where: { id: record.id } });
+    if (count !== 1) {
+      return res.status(401).json({ error: 'Invalid refresh token' });
+    }
 
     if (record.expires_at < new Date()) {
       return res.status(401).json({ error: 'Refresh token expired' });
@@ -162,9 +250,23 @@ async function logout(req, res) {
       return res.status(400).json({ error: 'refresh_token is required' });
     }
 
-    await prisma.refreshToken.deleteMany({
+    const record = await prisma.refreshToken.findUnique({
       where: { token_hash: hashToken(refresh_token) },
+      select: { id: true, user: { select: { id: true, email: true, ...withOrg } } },
     });
+    if (record) {
+      const { count } = await prisma.refreshToken.deleteMany({ where: { id: record.id } });
+      if (count === 1) {
+        const { user } = record;
+        req.user = {
+          user_id: user.id,
+          email: user.email,
+          org_id: user.department.workspace.org_id,
+          workspace_id: user.department.workspace_id,
+        };
+        await audit.log(req, 'auth.logout', { type: 'user', id: user.id });
+      }
+    }
 
     res.json({ message: 'Logged out' });
   } catch (err) {
@@ -173,4 +275,4 @@ async function logout(req, res) {
   }
 }
 
-module.exports = { login, getMe, refresh, logout };
+module.exports = { login, getMe, refresh, logout, changePassword };

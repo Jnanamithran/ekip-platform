@@ -7,9 +7,16 @@ services:
       - "8000:8000"
     environment:
       - QDRANT_URL=http://qdrant:6333
+      - QDRANT_WRITE_TIMEOUT=${QDRANT_WRITE_TIMEOUT:-60}
       - OLLAMA_URL=http://ollama:11434
       - BACKEND_URL=http://backend:5000
       - VISUAL_SERVICE_URL=http://ai-service-visual:8001
+      - VISUAL_INGEST_SECONDS_PER_PAGE=${VISUAL_INGEST_SECONDS_PER_PAGE:-10}
+      - VISUAL_INGEST_TIMEOUT=${VISUAL_INGEST_TIMEOUT:-600}
+      - PDF_SCANNED_PAGE_RATIO_THRESHOLD=${PDF_SCANNED_PAGE_RATIO_THRESHOLD:-0.30}
+      - SQL_FEW_SHOT_EXAMPLES=${SQL_FEW_SHOT_EXAMPLES:-}
+      - SQL_MAX_ROWS=${SQL_MAX_ROWS:-1000}
+      - AI_SERVICE_API_KEY=${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in the project root .env file}
     depends_on:
       - qdrant
       - ollama
@@ -24,6 +31,8 @@ services:
       - "8001:8001"
     environment:
       - QDRANT_URL=http://qdrant:6333
+      - VISUAL_MIN_SCORE=${VISUAL_MIN_SCORE:-0.5}
+      - AI_SERVICE_API_KEY=${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in the project root .env file}
     volumes:
       - document_uploads:/app/uploads
     depends_on:
@@ -43,9 +52,11 @@ services:
     ports:
       - "5000:5000"
     environment:
-      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/ekip
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project root .env file}@postgres:5432/ekip
       - AI_SERVICE_URL=http://ai-service:8000
+      - AI_SERVICE_API_KEY=${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in the project root .env file}
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in the project root .env file}
+      - TOKEN_ENCRYPTION_KEY=${TOKEN_ENCRYPTION_KEY:-}
       - QDRANT_URL=http://qdrant:6333
       - FRONTEND_ORIGINS=http://localhost:5173
       - UPLOAD_STORAGE_DIR=/app/uploads
@@ -86,17 +97,17 @@ services:
   qdrant:
     profiles:
       - ai
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.20.0
     volumes:
       - qdrant_data:/qdrant/storage
     networks:
       - ekip-net
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project root .env file}
       POSTGRES_DB: ekip
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -111,7 +122,7 @@ services:
   ollama:
     profiles:
       - ai
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.21
     volumes:
       - ollama_data:/root/.ollama
     networks:

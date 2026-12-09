@@ -1,6 +1,9 @@
 require('dotenv').config();
+const { STATUS_CODES } = require('node:http');
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
+const { MulterError } = require('multer');
 
 const app = express();
 const frontendOrigins = (
@@ -12,12 +15,14 @@ const frontendOrigins = (
   .map((origin) => origin.trim())
   .filter(Boolean);
 
-app.use(express.json());
+app.use(helmet());
 app.use(cors({ origin: frontendOrigins }));
+app.use(express.json({ limit: '100kb' }));
 
 // Authentication and RBAC routes
 app.use('/auth', require('./routes/auth.routes'));
 app.use('/admin', require('./routes/admin.routes'));
+app.use('/roles', require('./routes/roles.routes'));
 app.use('/organizations', require('./routes/organization.routes'));
 app.use('/integrations', require('./routes/integrations.routes'));
 // AI service proxy routes (query, ingest, health)
@@ -29,6 +34,23 @@ app.get('/', (req, res) => {
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'ekip-backend' });
+});
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+
+  let errorStatus = err.status || err.statusCode;
+  if (err instanceof MulterError && err.code === 'LIMIT_FILE_SIZE') {
+    errorStatus = 413;
+  } else if (err.type === 'entity.parse.failed') {
+    errorStatus = 400;
+  }
+  const status = Number.isInteger(errorStatus) && errorStatus >= 400 && errorStatus < 600
+    ? errorStatus
+    : 500;
+  if (status >= 500) console.error('[backend] Unhandled request error', err);
+
+  return res.status(status).json({ error: STATUS_CODES[status] || 'Request failed' });
 });
 
 // Exported without listening so tests can load the app directly (e.g. with supertest)

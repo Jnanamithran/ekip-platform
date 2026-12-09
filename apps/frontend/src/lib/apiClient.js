@@ -37,28 +37,44 @@ let refreshPromise = null;
 async function refreshAccessToken() {
     if (refreshPromise) return refreshPromise;
 
-    const refresh_token = getRefreshToken();
-    if (!refresh_token) {
-        clearTokens();
-        throw new Error('No refresh token available');
-    }
+    const rotateToken = async () => {
+        let refreshToken = getRefreshToken();
+        if (!refreshToken) {
+            accessToken = null;
+            throw new Error('No refresh token available');
+        }
 
-    refreshPromise = (async () => {
-        const res = await fetch(API_URL + '/auth/refresh', {
+        const refresh = (token) => fetch(API_URL + '/auth/refresh', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ refresh_token }),
+            body: JSON.stringify({ refresh_token: token }),
         });
 
+        let res = await refresh(refreshToken);
         if (!res.ok) {
-            clearTokens();
+            const currentToken = getRefreshToken();
+            if (currentToken && currentToken !== refreshToken) {
+                refreshToken = currentToken;
+                res = await refresh(refreshToken);
+            }
+        }
+
+        const currentToken = getRefreshToken();
+        if (!res.ok || currentToken !== refreshToken) {
+            if (currentToken === refreshToken) clearTokens();
             throw new Error('Session expired -- please log in again.');
         }
 
         const data = await res.json();
+        if (getRefreshToken() !== refreshToken) {
+            throw new Error('Session changed -- please try again.');
+        }
         setTokens(data);
         return data.access_token;
-    })();
+    };
+
+    const locks = globalThis.navigator?.locks;
+    refreshPromise = locks ? locks.request(REFRESH_KEY, rotateToken) : rotateToken();
 
     try {
         return await refreshPromise;
@@ -91,7 +107,9 @@ export async function apiFetch(path, options = {}) {
 
     const data = await parseJsonSafe(res);
     if (!res.ok) {
-        throw new Error(data?.error ?? 'Request failed (' + res.status + ')');
+        throw Object.assign(new Error(data?.error ?? 'Request failed (' + res.status + ')'), {
+            status: res.status,
+        });
     }
     return data;
 }
@@ -130,6 +148,18 @@ export async function logout() {
 export async function getMe() {
     const data = await apiFetch('/auth/me');
     return data.user;
+}
+
+export async function changePassword(currentPassword, newPassword) {
+    const data = await apiFetch('/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+            current_password: currentPassword,
+            new_password: newPassword,
+        }),
+    });
+    setTokens(data);
+    return data;
 }
 
 // Called once on app load if a refresh token already exists in
@@ -200,6 +230,49 @@ export async function getPdfPreview(documentId) {
     return response.blob();
 }
 
+export async function getExtractedDocumentPreview(documentId) {
+    const path = '/ai/documents/' + encodeURIComponent(documentId) + '/preview';
+    const request = (token) => fetch(API_URL + path, {
+        headers: token ? { Authorization: 'Bearer ' + token } : {},
+    });
+
+    let response = await request(accessToken);
+    if (response.status === 401) {
+        response = await request(await refreshAccessToken());
+    }
+    const data = await parseJsonSafe(response);
+    if (!response.ok) {
+        throw new Error(data?.error ?? 'Could not load document preview (' + response.status + ')');
+    }
+    return data;
+}
+
+/**
+ * Fetch the rendered JPEG for a visual (ColPali) citation page.
+ * Requires a valid JWT. Page numbers are 1-based.
+ *
+ * Backend route: GET /ai/documents/:id/page-image/:page_num
+ * Response: image/jpeg blob
+ */
+export async function getPageImage(documentId, pageNum) {
+    const page = Number(pageNum) > 0 ? Math.floor(Number(pageNum)) : 1;
+    const path =
+        '/ai/documents/' + encodeURIComponent(documentId) + '/page-image/' + page;
+    const request = (token) => fetch(API_URL + path, {
+        headers: token ? { Authorization: 'Bearer ' + token } : {},
+    });
+
+    let response = await request(accessToken);
+    if (response.status === 401) {
+        response = await request(await refreshAccessToken());
+    }
+    if (!response.ok) {
+        const data = await parseJsonSafe(response);
+        throw new Error(data?.error ?? 'Could not load page image (' + response.status + ')');
+    }
+    return response.blob();
+}
+
 /**
  * Upload and process a document through the ingestion pipeline.
  * Requires a valid JWT. The file is parsed, chunked, embedded, and
@@ -243,9 +316,20 @@ function sendDocumentUpload(formData, token, onProgress) {
     });
 }
 
-export async function uploadDocument(file, onProgress = () => {}) {
-    const formData = new FormData();
-    formData.append('file', file);
+export async function uploadDocument(file, onProgress = () => { }, allowedRoleIds, departmentId) {
+    let formData;
+    if (file instanceof FormData) {
+        formData = file;
+    } else {
+        formData = new FormData();
+        formData.append('file', file);
+    }
+    if (allowedRoleIds && !formData.has('allowed_role_ids')) {
+        formData.append('allowed_role_ids', JSON.stringify(allowedRoleIds));
+    }
+    if (departmentId && !formData.has('department_id')) {
+        formData.append('department_id', departmentId);
+    }
 
     try {
         return await sendDocumentUpload(formData, accessToken, onProgress);
@@ -256,12 +340,185 @@ export async function uploadDocument(file, onProgress = () => {}) {
     }
 }
 
-export async function getDocuments() {
-    return apiFetch('/ai/documents');
+export function getDocumentsPage(cursor) {
+    const query = cursor ? '?' + new URLSearchParams({ cursor }) : '';
+    return apiFetch('/ai/documents' + query);
 }
 
 export async function deleteDocument(id) {
     return apiFetch('/ai/documents/' + encodeURIComponent(id), {
         method: 'DELETE',
+    });
+}
+
+export async function reindexDocument(id) {
+    return apiFetch('/ai/documents/' + encodeURIComponent(id) + '/reindex', {
+        method: 'POST',
+    });
+}
+
+export async function updateDocumentAccess(id, access) {
+    return apiFetch('/ai/documents/' + encodeURIComponent(id) + '/access', {
+        method: 'PATCH',
+        body: JSON.stringify(access),
+    });
+}
+// ---------------------------------------------------------------------------
+// Admin: analytics
+// ---------------------------------------------------------------------------
+
+/** Response: { data: [{ date: 'YYYY-MM-DD' (UTC), count }] }, 7 days, oldest first */
+export async function getQueryAnalytics() {
+    return apiFetch('/admin/analytics/queries');
+}
+
+// ---------------------------------------------------------------------------
+// Admin: user management
+// ---------------------------------------------------------------------------
+
+export async function getAdminUsers(params = {}) {
+    const qs = new URLSearchParams(params).toString();
+    return apiFetch('/admin/users' + (qs ? '?' + qs : ''));
+}
+
+export async function updateAdminUser(id, body) {
+    return apiFetch('/admin/users/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+    });
+}
+
+export async function resetUserPassword(id) {
+    return apiFetch('/admin/users/' + encodeURIComponent(id) + '/reset-password', {
+        method: 'POST',
+    });
+}
+
+export async function setUserActive(id, active) {
+    const action = active ? 'reactivate' : 'deactivate';
+    return apiFetch('/admin/users/' + encodeURIComponent(id) + '/' + action, {
+        method: 'PATCH',
+    });
+}
+
+export async function getDepartments() {
+    return apiFetch('/admin/departments');
+}
+
+export async function createDepartment(payload) {
+    return apiFetch('/admin/departments', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+    });
+}
+
+export async function getDepartment(id) {
+    return apiFetch('/admin/departments/' + encodeURIComponent(id));
+}
+
+export async function updateDepartment(id, payload) {
+    return apiFetch('/admin/departments/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+    });
+}
+
+export async function deleteDepartment(id) {
+    return apiFetch('/admin/departments/' + encodeURIComponent(id), {
+        method: 'DELETE',
+    });
+}
+
+export async function createAdminUser(payload) {
+    return apiFetch('/admin/users', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+    });
+}
+
+export async function getOrganizationRoles() {
+    return apiFetch('/roles');
+}
+
+export async function createOrganizationRole(payload) {
+    return apiFetch('/roles', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+    });
+}
+
+export async function updateOrganizationRole(id, payload) {
+    return apiFetch('/roles/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+    });
+}
+
+export async function deleteOrganizationRole(id) {
+    return apiFetch('/roles/' + encodeURIComponent(id), { method: 'DELETE' });
+}
+
+// ---------------------------------------------------------------------------
+// Google Drive integration
+// ---------------------------------------------------------------------------
+
+/** Response: { connected: boolean } */
+export async function getDriveConnection() {
+    return apiFetch('/integrations/google/status');
+}
+
+/** Response: { url } — open this URL so the user can grant Drive access. */
+export async function getDriveConnectUrl() {
+    return apiFetch('/integrations/google/connect');
+}
+
+/**
+ * Lists ingestible Drive files (PDF/DOCX/XLSX/TXT, not trashed).
+ * Response: { files: [{ id, name, mimeType, modifiedTime, size }], next_page_token }
+ */
+export async function getDriveFiles(parentId, pageToken) {
+    const params = new URLSearchParams();
+    if (parentId) params.set('parent_id', parentId);
+    if (pageToken) params.set('page_token', pageToken);
+    const qs = params.toString();
+    return apiFetch('/integrations/google/files' + (qs ? '?' + qs : ''));
+}
+
+export async function getDriveFolders(parentId, pageToken) {
+    const params = new URLSearchParams();
+    if (parentId) params.set('parent_id', parentId);
+    if (pageToken) params.set('page_token', pageToken);
+    const qs = params.toString();
+    return apiFetch('/integrations/google/folders' + (qs ? '?' + qs : ''));
+}
+
+/**
+ * Import individual Drive files or all supported files in selected folders.
+ * Each selection carries a list of organization role IDs for document access.
+ * Response: { results: [{ file_id, filename, status: 'success'|'error', chunk_count?, error? }] }
+ */
+export async function importDriveFiles(files, options = {}) {
+    const payload = {
+        files,
+        ...(typeof options === 'string' ? { department_id: options } : options),
+    };
+    return apiFetch('/integrations/google/import', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+    });
+}
+
+export async function disconnectDrive() {
+    return apiFetch('/integrations/google/disconnect', { method: 'DELETE' });
+}
+
+export function getQueryableDataSources() {
+    return apiFetch('/ai/sql/sources');
+}
+
+export function askSql(question, dataSourceId) {
+    return apiFetch('/ai/sql/ask', {
+        method: 'POST',
+        body: JSON.stringify({ question, data_source_id: dataSourceId }),
     });
 }

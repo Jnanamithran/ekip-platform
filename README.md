@@ -1,570 +1,155 @@
-# EKIP — Enterprise Knowledge Intelligence Platform
+<h1 align="center">EKIP</h1>
 
-EKIP is a multi-tenant workspace for indexing organizational documents and
-answering questions from their contents. It combines a React frontend, an
-Express API, a FastAPI retrieval and generation service, PostgreSQL, Qdrant,
-and a local Ollama model.
+<p align="center"><strong>Ask your company documents. Get answers with sources.</strong></p>
 
-Questions are answered from documents the signed-in user is allowed to access.
-The normal question-answering flow does not use public web search or a hosted
-LLM API.
+<p align="center">
+  <a href="https://github.com/Jnanamithran/ekip-platform/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Jnanamithran/ekip-platform/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-2563eb"></a>
+</p>
 
-> **Current state:** this is a working prototype with known defects. Three
-> verified issues affect the search path - see
-> [Known issues](#known-issues) before you rely on it. The project status
-> report is [`PROJECT_PROGRESS.md`](./PROJECT_PROGRESS.md), and the AI
-> pipeline is documented in
-> [`docs/08_AI_Handbook.md`](./docs/08_AI_Handbook.md).
+<p align="center">
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#try-it">Try it</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-## Contents
+**Enterprise Knowledge Intelligence Platform** is a local-first workspace for document search and question answering. Upload team files, ask a question in plain language, and open the cited source to verify the answer. EKIP applies workspace, department, and role permissions when deciding which documents a signed-in user can access.
 
-- [What EKIP does](#what-ekip-does)
-- [Architecture and data](#architecture-and-data)
-- [Start with Docker Desktop](#start-with-docker-desktop)
-- [Create an account and use EKIP](#create-an-account-and-use-ekip)
-- [Run services locally](#run-services-locally)
-- [Configuration and ports](#configuration-and-ports)
-- [Google Drive integration](#google-drive-integration)
-- [Development and validation](#development-and-validation)
-- [Known issues](#known-issues)
-- [Troubleshooting](#troubleshooting)
-- [Project layout](#project-layout)
+> **Project status** · Development prototype for local evaluation with sample data.
 
-## What EKIP does
+## What you can do
 
-### Workspaces and members
-
-An organization is created during signup, along with its first workspace,
-department, and Admin account. Admins can view workspace details, rename a
-workspace, inspect its departments and members, and see database-backed member,
-department, and document totals.
-
-### Document upload and processing
-
-The Upload Documents page accepts PDF, DOCX, XLSX, and TXT files. The upload
-status shows the ingestion stages, including page parsing, chunking, embedding,
-and indexing. Members see documents available to their role and department.
-Admins and permitted users can remove indexed documents from the interface.
-
-Uploaded originals are retained in a private storage location to enable PDF
-preview. Docker Compose uses the `document_uploads` named volume; a backend run
-directly on Windows uses `apps/backend/uploads/`, which is ignored by Git.
-Deleting a document removes its indexed chunks, database record, and retained
-original. Older indexed documents whose original file was not retained must
-be re-uploaded before a PDF preview can be opened.
-
-### Search, citations, and history
-
-Search retrieves authorized passages, reranks them, generates a concise answer,
-and returns citations. Search shows the active question and processing stage;
-it does not display private model reasoning. Source citations identify their
-document and page. For a retained PDF, **Preview PDF at page N** opens the
-original at the cited page. DOCX, XLSX, and TXT citations do not have a PDF
-preview.
-
-Questions and completed answers are stored per user in PostgreSQL and restored
-when Search is reopened. The conversation keeps the newest exchange at the
-bottom; the message history scrolls independently, while the composer stays
-fixed at the bottom of the Search view.
-
-### Supported input formats
-
-| Format | Current extraction support |
+| Feature | What it does |
 | --- | --- |
-| PDF | Text-based PDFs; scanned/image-only pages fall back to EasyOCR before ColPali routing |
-| DOCX | Word paragraphs and tables |
-| XLSX | Spreadsheet content |
-| TXT | Plain text |
+| **Document Q&A** | Index PDF, DOCX, XLSX, and TXT files. Ask questions using a locally hosted model and follow citations back to the source. |
+| **Workspace administration** | Manage users, departments, and custom organization-wide or department-scoped roles. |
+| **Google Drive import** | Bring supported files into EKIP with Google OAuth. Imported copies use the access rules you assign in EKIP. |
+| **Scanned PDFs** | Add the optional visual service to index scanned pages and answer questions about them. |
 
-PPTX and CSV are not currently supported.
+Set up OAuth before importing from Drive. [Google Drive integration guide](docs/06_Backend_Handbook.md#google-drive-apis)
 
-### Google Drive import
+## Quickstart
 
-The backend can connect a Google Drive account, list PDF/DOCX/XLSX/TXT files,
-and import them into a workspace with a per-file role list. There is no
-frontend for this yet - it is currently API-only. See
-[Google Drive integration](#google-drive-integration).
+Use **Docker Compose v2**. On Windows, run Docker Desktop with the Linux/WSL 2 engine. The first run needs internet access and room for container images, Python packages, and model files.
 
-
-## Architecture and data
-
-```text
-Browser
-  └── React + Vite frontend ── http://localhost:5173
-       └── Express backend ─── http://localhost:5000
-            ├── PostgreSQL ── accounts, workspaces, documents, chat history
-            └── FastAPI AI ── http://localhost:8000
-                 ├── Qdrant ── indexed passages and vectors
-                 └── Ollama ── local llama3.2:3b model
-```
-
-| Service | Responsibility | Host port |
-| --- | --- | ---: |
-| Frontend | React application and UI | 5173 |
-| Backend | Authentication, workspace administration, document APIs, AI proxy, Google Drive | 5000 |
-| PostgreSQL | Accounts, workspace records, document metadata, answer history | 5432 |
-| AI service | Ingestion, retrieval, reranking, generation, citations | 8000 |
-| Visual AI service | ColPali page embedding, Qwen2-VL visual QA (`ai` profile, GPU) | 8001 |
-| Qdrant | Document chunks and vector search | 6333 |
-| Ollama | Local language model runtime | 11434 |
-
-The visual AI service lives in `apps/ai-service-visual` and is part of the
-Compose `ai` profile with its own Dockerfile. It reserves one NVIDIA GPU and
-runs when the `ai` profile is enabled; scanned PDFs are forwarded to it
-automatically during ingestion. See
-[`docs/08_AI_Handbook.md`](./docs/08_AI_Handbook.md).
-
-The AI service, the visual AI service, Qdrant, and Ollama are in the Compose
-`ai` profile. The
-backend validates JWTs and supplies organization, workspace, department, and
-role context to protected operations. Retrieval applies these access fields
-before returning passages.
-
-Docker Compose persists PostgreSQL, Qdrant, Ollama models, and original
-uploads in named volumes. `docker compose down` keeps those volumes.
-`docker compose down -v` removes them, including user data, indexed content,
-answer history, retained uploads, and model weights.
-
-## Start with Docker Desktop
-
-### Requirements
-
-- Windows 10/11 with Docker Desktop using the Linux/WSL 2 engine.
-- Git and a browser.
-- Internet access for initial image, package, model, and embedding/reranking
-  model downloads.
-- Several gigabytes of disk space for AI dependencies and model weights.
-
-Node.js and Python do not need to be installed on Windows when using Compose.
-
-### 1. Clone and open the repository
-
-In PowerShell:
-
-```powershell
+```sh
 git clone https://github.com/Jnanamithran/ekip-platform.git
-Set-Location ekip-platform
-docker info
-docker compose version
+cd ekip-platform
 ```
 
-Docker Desktop must be running before you start the stack.
+From the repository root, generate three private values for the root `.env` file. You can also use `.env.example` as a template.
 
-### 2. Set the root JWT secret
-
-Create a private `.env` file in the repository root with a random
-`JWT_SECRET`. For example:
+<details open>
+<summary>PowerShell</summary>
 
 ```powershell
-$bytes = New-Object byte[] 32
-$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$secret = [Convert]::ToBase64String($bytes)
-$rng.Dispose()
-Set-Content -Path .env -Value "JWT_SECRET=$secret" -Encoding ASCII
+if (-not (Test-Path .env)) {
+    $bytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($bytes)
+    $jwtSecret = [Convert]::ToBase64String($bytes)
+    $rng.GetBytes($bytes)
+    $aiServiceKey = [Convert]::ToBase64String($bytes)
+    $rng.GetBytes($bytes)
+    $postgresPassword = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+    $rng.Dispose()
+    Set-Content -Path .env -Encoding ASCII -Value @(
+        "JWT_SECRET=$jwtSecret"
+        "AI_SERVICE_API_KEY=$aiServiceKey"
+        "POSTGRES_PASSWORD=$postgresPassword"
+    )
+}
 ```
 
-Do not commit `.env` or share its secret. `.env` is ignored by Git.
+</details>
 
-### 3. Build and start all services
+<details>
+<summary>Bash with OpenSSL</summary>
 
-```powershell
-docker compose --profile ai up --build -d
-docker compose ps
+```bash
+if [ ! -e .env ]; then
+    jwt_secret=$(openssl rand -hex 32) &&
+    ai_service_key=$(openssl rand -hex 32) &&
+    postgres_password=$(openssl rand -hex 32) &&
+    (umask 077; printf 'JWT_SECRET=%s\nAI_SERVICE_API_KEY=%s\nPOSTGRES_PASSWORD=%s\n' \
+        "$jwt_secret" "$ai_service_key" "$postgres_password" > .env)
+fi
 ```
 
-The backend applies pending Prisma migrations at startup. Wait for PostgreSQL
-and the backend health checks to report healthy. AI images and Python
-dependencies can take several minutes to build for the first time.
+</details>
 
-### 4. Download the Ollama model
+Keep `.env` local. An existing `.env` needs separate values for `JWT_SECRET`, `AI_SERVICE_API_KEY`, and `POSTGRES_PASSWORD`. For a new PostgreSQL password, the commands above generate a value safe for use in the database URL. If you already have a Compose database volume, use the password configured for that database. To change it, update the PostgreSQL role password before restarting with the new value.
 
-Download the configured model into its persistent volume:
+Start the frontend and text AI service along with their dependencies. The backend applies the database migrations at startup.
 
-```powershell
-docker compose exec ollama ollama pull llama3.2:3b
-docker compose exec ollama ollama list
+```sh
+docker compose up --build -d frontend ai-service
+docker compose --profile ai ps
+docker compose --profile ai exec ollama ollama pull llama3.2:3b
 ```
 
-Model downloads are needed once per Ollama data volume. The AI service may also
-download embedding and reranking model weights on its first run.
+Open **[http://localhost:5173](http://localhost:5173)** when the services are ready. The first upload and search may download the embedding and reranking models.
 
-### 5. Open EKIP
+- **Without Docker** · Follow the [local Windows setup](LOCAL_RUNNING.md).
+- **With scanned-page support** · On a host with Docker NVIDIA GPU support, add `ai-service-visual` to the `up` command. See the [deployment handbook](docs/10_Deployment_Handbook.md#gpu-limitation-and-text-only-development).
+- **Local development ports** · PostgreSQL, Qdrant, and Ollama are internal by default. For loopback access from host tools, run `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile ai up -d`.
+- **To stop** · Run `docker compose --profile ai down` to stop the services and keep the stored data.
 
-- Signup: <http://localhost:5173/signup>
-- Login: <http://localhost:5173/login>
-- Backend health: <http://localhost:5000/health>
-- AI health: <http://localhost:8000/health>
-- Qdrant dashboard: <http://localhost:6333/dashboard>
+## Try it
 
-After signup, upload documents before asking questions about their content.
+1. **Sign up** to create a workspace, a default department, and its first Owner account.
+2. **Upload a sample file** in **Documents**. Try a TXT file containing “The library is open Monday through Friday from 9 a.m. to 5 p.m.”
+3. **Ask a question** in **Search** once indexing finishes. Try “When is the library open?”
+4. **Open the citation** to check the source. PDF page previews are available when the original PDF is still available.
 
-## Create an account and use EKIP
+## Architecture
 
-1. Open Signup and create an organization, workspace, department, and first
-   Admin account.
-2. Sign in using that Admin account.
-3. Upload a supported document and wait until indexing completes.
-4. Ask a question on Search. The current processing stage is displayed while
-   the system works. Use **Clear chat** to erase your saved question history.
-5. Open a citation’s source to inspect its excerpt, then select **Preview PDF
-   at page N** when the original PDF is available.
-6. Open Workspace Settings to review the workspace overview, member list,
-   department/document totals, and rename the workspace.
-
-Only Admin users can open Workspace Settings and Manage Users. Workspace
-member, department, and document counts come from PostgreSQL.
-
-The Manage Users page is currently a **read-only list**. The backend supports
-creating, editing, deactivating, reactivating users and resetting passwords,
-but those controls are not exposed in the UI yet.
-
-Uploads currently set the document's role list to the uploader's own role.
-Per-document multi-role access is only reachable through the Google Drive
-import API.
-
-## Run services locally
-
-This development setup runs PostgreSQL, Qdrant, and Ollama in Docker while
-running the application code on Windows. Do not run Docker and local versions
-of the same frontend/backend services at the same time; both use the same host
-ports.
-
-### 1. Start infrastructure
-
-From the repository root:
-
-```powershell
-docker compose --profile ai up -d postgres qdrant ollama
-docker compose exec ollama ollama pull llama3.2:3b
+```mermaid
+flowchart LR
+    Web["React + Vite<br/>Web app"] --> API["Express + Prisma<br/>Backend API"]
+    API --> DB["PostgreSQL"]
+    API --> AI["FastAPI<br/>Text AI service"]
+    AI --> Vectors["Qdrant"]
+    AI --> Models["Ollama"]
+    AI -.-> Visual["ColPali + Qwen2-VL<br/>Optional visual service"]
+    Visual --> Vectors
 ```
 
-### 2. Configure and start the backend
+| Path | Role | Local port |
+| --- | --- | ---: |
+| [`apps/frontend`](apps/frontend/) | Workspace UI | 5173 |
+| [`apps/backend`](apps/backend/) | Authentication, access control, and document APIs | 5000 |
+| [`apps/ai-service`](apps/ai-service/) | Ingestion, retrieval, generation, and citations | 8000 |
+| [`apps/ai-service-visual`](apps/ai-service-visual/) | Optional scanned-page embeddings and Q&A | 8001 |
 
-Create `apps/backend/.env` with a private JWT secret and a database URL for
-local Windows access:
+Explore the AI service's experimental PostgreSQL text-to-SQL pipeline in the [model benchmark](apps/ai-service/benchmarks/text_to_sql/README.md).
 
-```dotenv
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ekip?schema=public
-JWT_SECRET=replace-with-a-private-random-secret
-PORT=5000
-AI_SERVICE_URL=http://localhost:8000
-QDRANT_URL=http://localhost:6333
-UPLOAD_STORAGE_DIR=uploads
-FRONTEND_ORIGINS=http://localhost:5173
-```
+## Checks
 
-Then run:
+Run these commands from the repository root with Node.js 20.19+ on the 20.x line or Node.js 22.12+.
 
-```powershell
-Set-Location apps/backend
-npm ci
-npx prisma generate --schema src/prisma/schema.prisma
-npx prisma migrate deploy --schema src/prisma/schema.prisma
-npm run dev
-```
-
-### 3. Configure and start the AI service
-
-In another PowerShell window:
-
-```powershell
-Set-Location apps/ai-service
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-$env:QDRANT_URL = "http://localhost:6333"
-$env:OLLAMA_URL = "http://localhost:11434"
-$env:BACKEND_URL = "http://localhost:5000"
-python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
-```
-
-### 4. Configure and start the frontend
-
-In another PowerShell window:
-
-```powershell
-Set-Location apps/frontend
-npm ci
-```
-
-Create `apps/frontend/.env`:
-
-```dotenv
-VITE_API_URL=http://127.0.0.1:5000
-```
-
-Start Vite:
-
-```powershell
-npm run dev
-```
-
-Open <http://localhost:5173>. Port 5173 is the frontend port both locally and
-in Docker Compose. The browser calls the backend on port 5000.
-
-### Optional: the visual AI service
-
-The visual service is not needed for the text pipeline. It starts with the
-rest of the `ai` profile (`docker compose --profile ai up`) and reserves an
-NVIDIA GPU, so it requires the NVIDIA Container Toolkit on the host. For
-manual setup and VRAM notes, see
-[`docs/08_AI_Handbook.md`](./docs/08_AI_Handbook.md#running-the-services).
-
-### Host and container addresses
-
-Within the Compose network, use service names:
-
-- Backend → PostgreSQL: `postgres:5432`
-- Backend → AI service: `ai-service:8000`
-- AI service → Qdrant: `qdrant:6333`
-- AI service → Ollama: `ollama:11434`
-- AI service → backend progress API: `backend:5000`
-- AI service → visual AI service: `ai-service-visual:8001`
-
-On Windows, local processes use `localhost`/`127.0.0.1` and the published host
-ports. The browser's `VITE_API_URL` must point to the host backend, not the
-Compose-only service name.
-
-## Configuration and ports
-
-| Setting | Used by | Purpose |
-| --- | --- | --- |
-| `JWT_SECRET` | Backend | Signs and verifies access tokens |
-| `DATABASE_URL` | Backend / Prisma | PostgreSQL connection string |
-| `AI_SERVICE_URL` | Backend | AI service base URL |
-| `QDRANT_URL` | Backend and AI service | Qdrant endpoint |
-| `OLLAMA_URL` | AI service | Ollama endpoint |
-| `BACKEND_URL` | AI service | Reports processing stages |
-| `UPLOAD_STORAGE_DIR` | Backend | Private retained originals |
-| `FRONTEND_ORIGINS` | Backend | Allowed browser origin(s) |
-| `VITE_API_URL` | Frontend build/dev server | Backend URL used by the browser |
-
-Do not publish secrets in source code, issue reports, or screenshots.
-
-The AI service also reads `VISUAL_SERVICE_URL` (default
-`http://ai-service-visual:8001`) to forward scanned PDFs and run visual
-queries, and `VISUAL_INGEST_TIMEOUT` (default 120 s) for that forward call.
-The visual service reads `COLPALI_MODEL`, `QWEN_MODEL`, `RENDER_DPI` and
-`VISUAL_STORAGE`.
-
-## Google Drive integration
-
-The backend can import documents from a connected Google Drive account. This
-is **API-only at present** - there is no `/integrations` page in the frontend
-yet, so the flow must be driven with an HTTP client or `curl`.
-
-All routes require an access token and the `Admin` or `Manager` role, except
-the OAuth callback.
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/integrations/google/connect` | Returns the Google sign-in URL to open |
-| `GET` | `/integrations/google/callback` | Google redirects here; exchanges the code |
-| `GET` | `/integrations/google/status` | `{ "connected": true \| false }` |
-| `GET` | `/integrations/google/files` | Lists PDF/DOCX/XLSX/TXT files, not trashed |
-| `POST` | `/integrations/google/import` | Imports 1-5 files with per-file role lists |
-| `DELETE` | `/integrations/google/disconnect` | Deletes the stored connection |
-
-The import body is `{ "files": [{ "file_id", "allowed_roles": ["Admin", "Manager"] }] }`.
-`allowed_roles` must be a non-empty list of valid roles and must include the
-importer's own role. File names and types come from Drive, never from the
-request body. Files over 50 MB are skipped, and one file failing does not fail
-the others.
-
-Drive's own permissions are ignored - EKIP's RBAC applies. Imported files go
-through the same ingestion path as a normal upload, and the same role list is
-saved in Postgres and sent to the AI service for the Qdrant chunks.
-
-### Setup
-
-1. Create an OAuth client in Google Cloud Console (Web application, redirect URI
-   `http://localhost:5000/integrations/google/callback`) and add testers on the
-   consent screen.
-2. Add these to `apps/backend/.env` (and to the Compose `backend` service
-   environment, which does not set them for you):
-
-```dotenv
-GOOGLE_CLIENT_ID=...
-GOOGLE_CLIENT_SECRET=...
-GOOGLE_REDIRECT_URI=http://localhost:5000/integrations/google/callback
-TOKEN_ENCRYPTION_KEY=64-hex-characters
-OAUTH_STATE_SECRET=64-hex-characters
-```
-
-Generate the two secrets with
-`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
-
-Google tokens are encrypted at rest with AES-256-GCM using
-`TOKEN_ENCRYPTION_KEY`. In Google's Testing mode a refresh token expires after
-7 days; the API then returns `GOOGLE_RECONNECT_REQUIRED`.
-
-
-## Development and validation
-
-Frontend build and lint:
-
-```powershell
-npm --prefix apps/frontend run build
+```sh
+npm --prefix apps/frontend ci
 npm --prefix apps/frontend run lint
+npm --prefix apps/frontend run build
+npm --prefix apps/backend ci
+npm --prefix apps/backend test
 ```
 
-Backend JavaScript syntax checks:
+The [local test guide](LOCAL_RUNNING.md#tests) has commands for Python unit tests and the visual service. The [CI workflow](.github/workflows/ci.yml) also runs PostgreSQL integration tests.
 
-```powershell
-Set-Location apps/backend
-node --check src/controllers/admin.controller.js
-node --check src/controllers/ai.controller.js
-node --check src/routes/admin.routes.js
-node --check src/routes/ai.routes.js
-```
+## Documentation
 
-Prisma checks:
+| Start here | Covers |
+| --- | --- |
+| [Local setup](LOCAL_RUNNING.md) · [Deployment](docs/10_Deployment_Handbook.md) | Services, configuration, and troubleshooting |
+| [Project handbook](docs/01_Project_Handbook.md) · [Architecture](docs/05_System_Architecture.md) | Project goals and system design |
+| [Backend](docs/06_Backend_Handbook.md) · [AI](docs/08_AI_Handbook.md) | APIs, Google Drive setup, and document processing |
+| [Roadmap](docs/11_Project_Roadmap.md) · [Project progress](PROJECT_PROGRESS.md) | Planned work and implementation history |
+| [Contributing](CONTRIBUTING.md) | Development checks and pull requests |
 
-```powershell
-Set-Location apps/backend
-npx prisma validate --schema src/prisma/schema.prisma
-npx prisma generate --schema src/prisma/schema.prisma
-```
+## License
 
-AI service tests (install the project requirements and pytest in the active
-Python environment if needed):
-
-```powershell
-Set-Location apps/ai-service
-python -m pytest tests -q
-```
-
-The current result is **13 passed offline; 4 modules require the running
-stack**. `test_citations.py`, `test_generation.py`, `test_hybrid.py` and
-`test_reranker.py` call Qdrant at module import time and need the Compose `ai`
-profile stack running - see [Known issues](#known-issues).
-
-Useful Compose commands from the repository root:
-
-```powershell
-docker compose ps
-docker compose logs --tail 100 backend
-docker compose logs --tail 100 ai-service
-docker compose logs --tail 100 frontend
-docker compose down
-```
-
-## Known issues
-
-The AI-service blockers found during the documentation audit have been
-resolved: the missing `MatchValue` import (PR #97), the four test modules that
-broke pytest collection (PR #98), the `/ask` 500 on a missing visual
-collection (now returns "no visual documents"), and the unwired visual
-pipeline (scanned PDFs are now forwarded to the visual service during
-ingestion). Full detail is in
-[`docs/08_AI_Handbook.md`](./docs/08_AI_Handbook.md#known-issues-and-blockers).
-
-### 1. `tests/demo.py` still uses the old `RBACContext` shape
-
-It is not collected by pytest, but running it directly raises a pydantic
-`ValidationError` because `allowed_roles` is missing.
-
-### 2. Four AI-service test modules need the running stack
-
-`test_citations.py`, `test_generation.py`, `test_hybrid.py` and
-`test_reranker.py` call Qdrant at module import time, so they fail with
-connection errors unless the Compose `ai` profile stack is up.
-
-### 3. Large scanned PDFs can outlive the visual-ingest timeout
-
-The forward call to `/visual/ingest` uses `VISUAL_INGEST_TIMEOUT` (default
-120 s). A timeout is non-fatal - the document is still text-indexed - but it
-skips visual indexing for that document; raise the timeout for large scans.
-
-### 4. Frontend gaps
-
-- No Google Drive page - the backend integration is unreachable from the UI.
-- Manage Users is read-only; create/edit/deactivate/reset-password have no
-  UI.
-- No multi-role control on upload; every uploaded document is visible only to
-  the uploader's role.
-
-
-## Troubleshooting
-
-### Port 5173, 5000, or another service port is already in use
-
-Only run one frontend and one backend on each host port at a time. Stop the
-duplicate local process from its own terminal, or stop the corresponding
-Compose service before starting the local version. Do not terminate a process
-unless you have confirmed what it is.
-
-### The frontend cannot connect to the backend
-
-Check that the backend is running on port 5000 and that `VITE_API_URL` points
-to `http://127.0.0.1:5000` (or `http://localhost:5000`). The configured
-`FRONTEND_ORIGINS` must include `http://localhost:5173`.
-
-```powershell
-curl.exe http://127.0.0.1:5000/health
-docker compose ps
-docker compose logs --tail 100 backend
-```
-
-### Search or upload says the AI service is unavailable
-
-Start the `ai` profile and check AI service, Ollama, and Qdrant logs:
-
-```powershell
-docker compose --profile ai up -d
-docker compose ps
-docker compose logs --tail 100 ai-service ollama qdrant
-docker compose exec ollama ollama list
-```
-
-If the model is missing, run `docker compose exec ollama ollama pull
-llama3.2:3b`.
-
-### Search fails with a 500
-
-Check the AI service log first. The two defects that used to cause 500s on
-the search path (the missing `MatchValue` import and the missing visual
-collection) are fixed; remaining causes are usually Ollama or Qdrant being
-down. A failed visual ingest is logged in the AI service but never fails the
-request.
-
-```powershell
-docker compose logs --tail 100 ai-service
-```
-
-### A PDF citation cannot be previewed
-
-Preview requires a retained original PDF. Older indexed documents may have
-chunks in Qdrant but no original file; re-upload the PDF to enable preview.
-Only authorized users can fetch a retained PDF.
-
-### Prisma reports a missing `DATABASE_URL`
-
-Compose supplies the database URL inside the backend container. A Prisma
-command run directly on Windows does not inherit Compose variables; create
-`apps/backend/.env` with the local connection settings in
-[Run services locally](#run-services-locally).
-
-### Remove all local Docker data
-
-`docker compose down` stops and removes containers but leaves named volumes.
-`docker compose down -v` permanently deletes database rows, indexed vectors,
-retained uploads, and Ollama model files. Use it only when you intentionally
-want a full local reset.
-
-## Project layout
-
-```text
-ekip-platform/
-├── apps/
-│   ├── frontend/          # React, Vite, Tailwind
-│   ├── backend/           # Express API, JWT auth, Prisma schema/migrations
-│   ├── ai-service/        # FastAPI, ingestion, retrieval, citations, generation
-│   └── ai-service-visual/ # FastAPI, ColPali + Qwen2-VL (Compose `ai` profile, GPU)
-├── docs/                  # Deployment and project documentation
-├── docker-compose.yml     # Local service stack and persistent volumes
-├── PROJECT_PROGRESS.md    # Current project status
-└── README.md
-```
+EKIP is licensed under the [MIT License](LICENSE).

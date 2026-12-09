@@ -1,27 +1,48 @@
 import os
+
+# Auto-load apps/ai-service/.env if present (uvicorn does not load .env by itself).
+_env_file = os.path.join(os.path.dirname(__file__), ".env")
+if os.path.exists(_env_file):
+    with open(_env_file, encoding="utf-8") as _f:
+        for _line in _f:
+            _line = _line.strip()
+            if not _line or _line.startswith("#") or "=" not in _line:
+                continue
+            _key, _sep, _val = _line.partition("=")
+            _key = _key.strip()
+            _val = _val.strip()
+            if _key and _key not in os.environ:
+                os.environ[_key] = _val
+
 import json
+import secrets
 import tempfile
 import uuid
 import asyncio
 import httpx
+import psycopg
+from itertools import islice
 from pathlib import Path
+from typing import Annotated, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel, field_validator
-from pydantic import ValidationError
-from typing import List, Optional
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field
 
 from retrieval.schema import RBACContext
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
 from generation.generator import generate_answer
+from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
+from generation.sql_validation import SqlValidationError
+from generation.tenant_sql import SqlTenantScope
 from citations.extractor import extract_citations
 from ingestion.service import ingest_document
 from ingestion.schema import FileType
 from chunking.service import chunk_document
+from data_sources import introspect_schema
 
 from embeddings.qdrant_client import get_client
-from qdrant_client.models import Filter, FieldCondition, MatchValue
+from qdrant_client.models import Filter, FieldCondition, MatchAny, MatchValue
 from qdrant_client.http.exceptions import UnexpectedResponse
 
 app = FastAPI(title='EKIP AI Service', version='0.1.0')
@@ -36,36 +57,67 @@ def health():
 # Request / Response schemas
 # ---------------------------------------------------------------------------
 
-ALLOWED_ROLES = {"Admin", "Owner", "Manager", "Employee", "Intern"}
-
-VISUAL_COLLECTION = "ekip_visual_documents"
+VISUAL_COLLECTIONS = ("ekip_visual_documents_maxsim", "ekip_visual_documents")
 VISUAL_SERVICE_URL = os.getenv("VISUAL_SERVICE_URL", "http://ai-service-visual:8001")
+AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
+VISUAL_ASK_TIMEOUT = float(os.getenv("VISUAL_ASK_TIMEOUT", "1800"))
+SQL_RESULT_ROW_LIMIT = 100
+# Qwen's instructed no-answer reply and the visual service's fallback replies.
+VISUAL_NO_ANSWER_MESSAGES = {
+    "i couldn't find this information in the provided pages",
+    "no relevant visual content found in your accessible documents",
+    "found matching pages but could not load their images",
+    "not found",
+}
+
+
+async def require_backend_service_key(x_ekip_service_key: str | None = Header(default=None)):
+    if len(AI_SERVICE_API_KEY) < 32:
+        raise HTTPException(status_code=503, detail='AI service authentication is not configured')
+    if not x_ekip_service_key or not secrets.compare_digest(
+        x_ekip_service_key,
+        AI_SERVICE_API_KEY,
+    ):
+        raise HTTPException(status_code=401, detail='Invalid service credentials')
+
+
+class DataSourceConnection(BaseModel):
+    host: str
+    port: int = Field(ge=1, le=65535)
+    database: str
+    user: str
+    password: SecretStr
+
+
+@app.post('/data-sources/introspect')
+def get_data_source_schema(
+    source: DataSourceConnection,
+    _service_key: None = Depends(require_backend_service_key),
+):
+    try:
+        with psycopg.connect(
+            host=source.host,
+            port=source.port,
+            dbname=source.database,
+            user=source.user,
+            password=source.password.get_secret_value(),
+            connect_timeout=5,
+            options='-c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog',
+        ) as connection:
+            return introspect_schema(connection)
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=502, detail='Could not introspect data source schema') from exc
 
 
 class RBACInfo(BaseModel):
     org_id: str
     workspace_id: str
     department_id: str
-    role: str
-    allowed_roles: Optional[List[str]] = None   # multiple roles allowed to see uploaded chunks
+    department_ids: Optional[List[str]] = None
+    role_id: str
+    is_owner: bool = False
+    allowed_role_ids: Optional[List[str]] = None
     user_id: Optional[str] = None               # real uploader id, for audit trail
-
-    @field_validator("allowed_roles", mode="after")
-    @classmethod
-    def _validate_allowed_roles(
-        cls, value: Optional[List[str]]
-    ) -> Optional[List[str]]:
-        if value is None:
-            return None
-        seen: List[str] = []
-        for r in value:
-            if r not in ALLOWED_ROLES:
-                raise ValueError(
-                    f"Invalid role: {r!r}. Must be one of {sorted(ALLOWED_ROLES)}"
-                )
-            if r not in seen:
-                seen.append(r)
-        return seen or None
 
 
 class AskRequest(BaseModel):
@@ -80,7 +132,10 @@ class CitationOut(BaseModel):
     document_id: str
     filename: str
     page: int
+    source_num: int | None
+    sheet_name: str | None = None
     excerpt: str
+    type: str = "text"  # "text" | "visual" — visual = ColPali + Qwen2-VL page
 
 
 class AskResponse(BaseModel):
@@ -91,6 +146,61 @@ class AskResponse(BaseModel):
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
 
 
+class SqlTableGrant(BaseModel):
+    schema_name: str
+    table_name: str
+    columns: list[str] | None
+
+
+class SqlSourceConfiguration(BaseModel):
+    connection: DataSourceConnection
+    grants: list[SqlTableGrant] | None
+
+
+class SqlAskRequest(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    data_source_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    tenant: SqlTenantScope | None = None
+    source: SqlSourceConfiguration | None = None
+
+
+class SqlAskResponse(BaseModel):
+    sql: str | None
+    columns: list[str]
+    rows: list[dict[str, JsonValue]]
+    row_count: int
+    truncated: bool = False
+    chart_hint: None = None
+
+    @computed_field
+    @property
+    def summary(self) -> str:
+        if not self.rows:
+            if self.sql is None:
+                return 'No rows were returned. SQL question answering is still under development.'
+            return 'No rows were returned.'
+
+        row_count = len(self.rows)
+        result = 'Returned 1 row.' if row_count == 1 else f'Returned {row_count} rows.'
+        if not self.rows[0]:
+            return result
+
+        fields = []
+        for column, value in islice(self.rows[0].items(), 2):
+            label = column.replace('_', ' ')
+            if len(label) > 40:
+                label = label[:40] + '…'
+            if isinstance(value, str) and len(value) > 40:
+                value = value[:40] + '…'
+            value_text = json.dumps(value, ensure_ascii=False)
+            if len(value_text) > 48:
+                value_text = value_text[:48] + '…'
+            fields.append(f'{value_text} for {label}')
+
+        row_label = 'That row' if row_count == 1 else 'The first row'
+        return f"{result} {row_label} shows {' and '.join(fields)}."
+
+
 async def report_progress(token: str, endpoint: str, **details):
     backend_url = os.getenv('BACKEND_URL', 'http://localhost:5000').rstrip('/')
     async with httpx.AsyncClient(timeout=10) as client:
@@ -99,6 +209,12 @@ async def report_progress(token: str, endpoint: str, **details):
             json=details,
             headers={'Authorization': f'Bearer {token}'},
         )
+        if response.status_code == 401:
+            print(
+                f'[ai-service] progress update skipped for {endpoint}: '
+                'the user access token expired or was rejected'
+            )
+            return
         response.raise_for_status()
 
 
@@ -110,6 +226,12 @@ def report_progress_sync(token: str, endpoint: str, **details):
             json=details,
             headers={'Authorization': f'Bearer {token}'},
         )
+        if response.status_code == 401:
+            print(
+                f'[ai-service] progress update skipped for {endpoint}: '
+                'the user access token expired or was rejected'
+            )
+            return
         response.raise_for_status()
 
 
@@ -118,35 +240,45 @@ def report_progress_sync(token: str, endpoint: str, **details):
 # ---------------------------------------------------------------------------
 
 def has_visual_docs(rbac_dict: dict) -> bool:
-    """Check if this user has any visual-indexed documents in scope.
-
-    Scrolls the visual Qdrant collection with an RBAC filter (limit=1) and
-    returns True when at least one accessible visual page exists.
-    """
+    """Check if this user has any visual-indexed documents in scope."""
     client = get_client()
-    rbac_filter = Filter(must=[
+    conditions = [
         FieldCondition(key="org_id", match=MatchValue(value=rbac_dict["org_id"])),
         FieldCondition(key="workspace_id", match=MatchValue(value=rbac_dict["workspace_id"])),
-        FieldCondition(key="department_id", match=MatchValue(value=rbac_dict["department_id"])),
-        FieldCondition(key="allowed_roles", match=MatchValue(value=rbac_dict["role"])),
-    ])
-    try:
-        result = client.scroll(
-            collection_name=VISUAL_COLLECTION,
-            scroll_filter=rbac_filter,
-            limit=1,
-            with_vectors=False,
-        )
-    except UnexpectedResponse as exc:
-        # The collection does not exist until the first scanned document has
-        # been ingested — treat that as "no visual documents yet".
-        if exc.status == 404:
+    ]
+    if not rbac_dict["is_owner"]:
+        department_ids = rbac_dict.get("department_ids") or [rbac_dict["department_id"]]
+        if not department_ids:
             return False
-        raise
-    except ValueError:
-        # Older qdrant-client versions raise ValueError for a missing collection.
-        return False
-    return len(result[0]) > 0
+        conditions.extend([
+            FieldCondition(
+                key="allowed_role_ids",
+                match=MatchValue(value=rbac_dict["role_id"]),
+            ),
+            FieldCondition(
+                key="department_id",
+                match=MatchAny(any=department_ids),
+            ),
+        ])
+    rbac_filter = Filter(must=conditions)
+    for collection in VISUAL_COLLECTIONS:
+        try:
+            points, _ = client.scroll(
+                collection_name=collection,
+                scroll_filter=rbac_filter,
+                limit=1,
+                with_vectors=False,
+            )
+        except UnexpectedResponse as exc:
+            if exc.status_code != 404:
+                raise
+            continue
+        except ValueError:
+            # Older qdrant-client versions raise ValueError for a missing collection.
+            continue
+        if points:
+            return True
+    return False
 
 
 async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_id: str) -> dict:
@@ -161,16 +293,22 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         )
 
     # --- Step 6: hybrid retrieval (dense + sparse + RRF fusion) ---
+    # Runs in a thread: Qdrant network calls + embedding encode are blocking.
     await update_search('Searching your authorized documents')
-    chunks = hybrid_retrieve(query=query, rbac=rbac, top_k=12)
+    chunks = await asyncio.to_thread(
+        hybrid_retrieve, query=query, rbac=rbac, top_k=12
+    )
 
     # --- Step 7: cross-encoder rerank ---
+    # CPU-bound model inference — offload so the event loop stays free.
     await update_search(f'Ranking {len(chunks)} relevant passages')
-    reranked = rerank(query=query, chunks=chunks, top_n=4)
+    reranked = await asyncio.to_thread(rerank, query=query, chunks=chunks, top_n=4)
 
     # --- Step 8: Ollama LLM generation ---
+    # Ollama chat is a blocking HTTP call — run off the event loop.
     await update_search('Drafting an answer from the selected passages')
-    generation_result = generate_answer(
+    generation_result = await asyncio.to_thread(
+        generate_answer,
         query=query,
         chunks=reranked,
     )
@@ -186,7 +324,10 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             'document_id': c.document_id,
             'filename': c.filename,
             'page': c.page_num,
+            'source_num': c.source_num,
+            'sheet_name': c.sheet_name,
             'excerpt': c.chunk_text,
+            'type': 'text',
         }
         for c in cited.citations
     ]
@@ -203,19 +344,28 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
 async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
     """Ask the visual service and normalize its citations to CitationOut shape."""
 
-    async with httpx.AsyncClient(timeout=60) as client:
+    async with httpx.AsyncClient(timeout=VISUAL_ASK_TIMEOUT) as client:
         response = await client.post(
             f'{VISUAL_SERVICE_URL}/visual/ask',
+            headers={'x-ekip-service-key': AI_SERVICE_API_KEY},
             json={
                 'question': question,
                 'org_id': rbac_dict['org_id'],
                 'workspace_id': rbac_dict['workspace_id'],
                 'department_id': rbac_dict['department_id'],
-                'role': rbac_dict['role'],
+                'department_ids': rbac_dict.get('department_ids') or [rbac_dict['department_id']],
+                'role_id': rbac_dict['role_id'],
+                'is_owner': rbac_dict['is_owner'],
+                'allowed_role_ids': rbac_dict.get('allowed_role_ids') or [rbac_dict['role_id']],
             },
         )
         response.raise_for_status()
         payload = response.json()
+
+    answer = payload.get('answer') or ''
+    normalized_answer = answer.strip().rstrip('.').casefold().replace('\u2019', "'")
+    has_answer = bool(normalized_answer) and normalized_answer not in VISUAL_NO_ANSWER_MESSAGES
+    visual_citations = payload.get('citations', []) if has_answer else []
 
     citations = [
         {
@@ -223,16 +373,18 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
             'document_id': c.get('document_id', 'unknown'),
             'filename': c['filename'],
             'page': c['page_num'],
+            'source_num': None,
             'excerpt': c['text'],
+            'type': c.get('type', 'visual'),
         }
-        for c in payload.get('citations', [])
+        for c in visual_citations
     ]
 
     return {
-        'answer': payload.get('answer', ''),
+        'answer': answer,
         'sources': citations,
         'model': payload.get('model', ''),
-        'has_answer': bool(payload.get('answer')),
+        'has_answer': has_answer,
         'pipeline': 'visual',
     }
 
@@ -241,8 +393,78 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
 # Routes
 # ---------------------------------------------------------------------------
 
+def get_sql_data_source(
+    request: SqlAskRequest,
+    _service_key: None = Depends(require_backend_service_key),
+) -> SqlDataSource | None:
+    """Resolve a source and grants supplied by the authenticated backend."""
+    if request.source is None:
+        return None
+    if request.tenant is None:
+        raise HTTPException(status_code=403, detail="SQL queries require an organization and workspace")
+
+    connection = request.source.connection
+    dsn = psycopg.conninfo.make_conninfo(
+        host=connection.host,
+        port=connection.port,
+        dbname=connection.database,
+        user=connection.user,
+        password=connection.password.get_secret_value(),
+        connect_timeout=5,
+        options="-c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog",
+    )
+    try:
+        with psycopg.connect(dsn) as database:
+            schema = introspect_schema(database)
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=502, detail="Could not read the data source schema") from exc
+
+    grants = request.source.grants
+    return SqlDataSource.postgres(
+        schema, dsn, grants=None if grants is None else {
+            (grant.schema_name, grant.table_name): None if grant.columns is None else set(grant.columns)
+            for grant in grants
+        },
+    )
+
+
+@app.post('/sql/ask', response_model=SqlAskResponse)
+def ask_sql(
+    request: SqlAskRequest,
+    _service_key: None = Depends(require_backend_service_key),
+    source: SqlDataSource | None = Depends(get_sql_data_source),
+) -> SqlAskResponse:
+    """Answer a question about a configured data source."""
+    if source is None:
+        return SqlAskResponse(
+            sql=None,
+            columns=[],
+            rows=[],
+            row_count=0,
+        )
+    if request.tenant is None:
+        raise HTTPException(status_code=403, detail='SQL queries require an organization and workspace')
+
+    try:
+        sql, result = query_with_retry(request.question, request.data_source_id, source, request.tenant)
+    except SqlValidationError as error:
+        raise HTTPException(status_code=502, detail='Generated SQL failed validation') from error
+    except SqlExecutionError as error:
+        raise HTTPException(status_code=502, detail='SQL query failed after one retry') from error
+
+    truncated = len(result.rows) > SQL_RESULT_ROW_LIMIT
+    rows = result.rows[:SQL_RESULT_ROW_LIMIT]
+    return SqlAskResponse(
+        sql=sql,
+        columns=result.columns,
+        rows=rows,
+        row_count=len(rows),
+        truncated=truncated,
+    )
+
+
 @app.post('/ask', response_model=AskResponse)
-async def ask(req: AskRequest):
+async def ask(req: AskRequest, _service_key: None = Depends(require_backend_service_key)):
     '''
     Full RAG pipeline for one query:
 
@@ -252,16 +474,20 @@ async def ask(req: AskRequest):
     The token is also forwarded so the AI service can log who asked what.
 
     When the user's accessible documents include visual-indexed pages, the
-    text and visual pipelines run in parallel and their results are merged.
+    text and visual pipelines run in parallel. The response uses the selected
+    pipeline's answer and citations.
     '''
     # Normalize the incoming RBAC shape into the retrieval-layer contract
-    allowed_roles = req.rbac.allowed_roles or [req.rbac.role]
+    allowed_role_ids = req.rbac.allowed_role_ids or [req.rbac.role_id]
+    department_ids = req.rbac.department_ids or [req.rbac.department_id]
     rbac = RBACContext(
         org_id        = req.rbac.org_id,
         workspace_id  = req.rbac.workspace_id,
         department_id = req.rbac.department_id,
-        role          = req.rbac.role,
-        allowed_roles = allowed_roles,
+        department_ids = department_ids,
+        role_id       = req.rbac.role_id,
+        is_owner      = req.rbac.is_owner,
+        allowed_role_ids = allowed_role_ids,
     )
 
     if not req.token:
@@ -271,28 +497,84 @@ async def ask(req: AskRequest):
         'org_id':        req.rbac.org_id,
         'workspace_id':  req.rbac.workspace_id,
         'department_id': req.rbac.department_id,
-        'role':          req.rbac.role,
+        'department_ids': department_ids,
+        'role_id':       req.rbac.role_id,
+        'is_owner':      req.rbac.is_owner,
+        'allowed_role_ids': allowed_role_ids,
     }
 
-    visual_available = has_visual_docs(rbac_dict)
+    visual_available = await asyncio.to_thread(has_visual_docs, rbac_dict)
+    if visual_available:
+        print('[ai-service] visual QA enabled: accessible visual pages found')
+    else:
+        print(
+            '[ai-service] visual QA skipped: no visual pages match this '
+            "requester's organization, workspace, department, and role"
+        )
 
     if visual_available:
-        # Run text and visual in parallel, merge citations
         text_result, visual_result = await asyncio.gather(
             run_text_pipeline(req.query, rbac, req.token, req.request_id),
             run_visual_pipeline(req.query, rbac_dict),
+            return_exceptions=True,
         )
 
-        # Merge citations from both pipelines
-        all_citations = text_result['sources'] + visual_result['sources']
+        if isinstance(text_result, Exception):
+            if isinstance(visual_result, Exception):
+                print(
+                    f'[ai-service] text and visual answer pipelines failed: '
+                    f'text={text_result}; visual={visual_result}'
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail='Both text and visual answer services failed.',
+                )
+            print(f'[ai-service] text answer pipeline failed: {text_result}')
+            return AskResponse(
+                answer=visual_result['answer'],
+                sources=visual_result['sources'],
+                model=visual_result['model'],
+                has_answer=visual_result['has_answer'],
+                pipeline='visual',
+            )
 
-        # Use answer from pipeline with more citations (more grounded)
-        primary = text_result if len(text_result['sources']) >= \
-            len(visual_result['sources']) else visual_result
+        if isinstance(visual_result, Exception):
+            print(f'[ai-service] visual answer pipeline failed: {visual_result}')
+            if text_result['sources']:
+                return AskResponse(
+                    answer=text_result['answer'],
+                    sources=text_result['sources'],
+                    model=text_result['model'],
+                    has_answer=text_result['has_answer'],
+                    pipeline='text',
+                )
+
+            if isinstance(visual_result, httpx.TimeoutException):
+                raise HTTPException(
+                    status_code=504,
+                    detail=(
+                        'Visual answering timed out while loading or running '
+                        'Qwen2-VL, and the text pipeline found no supporting '
+                        'passages. Retry after the visual model finishes loading.'
+                    ),
+                ) from visual_result
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    'Visual answering failed, and the text pipeline found no '
+                    'supporting passages.'
+                ),
+            ) from visual_result
+
+        # Prefer an answer, using citation count to rank results with the same status.
+        primary = max(
+            (text_result, visual_result),
+            key=lambda result: (result['has_answer'], len(result['sources'])),
+        )
 
         return AskResponse(
             answer=primary['answer'],
-            sources=all_citations,
+            sources=primary['sources'],
             model=primary['model'],
             has_answer=primary['has_answer'],
             pipeline='hybrid',
@@ -311,10 +593,12 @@ async def ask(req: AskRequest):
 
 @app.post('/ingest')
 async def ingest(
+    _service_key: None = Depends(require_backend_service_key),
     rbac: str = Form(...),
     document_id: str = Form(...),
     token: str = Form(...),
     file: UploadFile = File(...),
+    index_version: uuid.UUID | None = Form(None),
 ):
     '''
     Document ingestion pipeline:
@@ -336,6 +620,9 @@ async def ingest(
     filename = os.path.basename((file.filename or 'upload').replace('\\', '/'))
 
     try:
+        visual_indexed = False
+        visual_warning = None
+
         async def update_document(stage: str, progress: int, chunk_count=None):
             details = {'stage': stage, 'progress': progress}
             if chunk_count is not None:
@@ -354,42 +641,54 @@ async def ingest(
             # --- Step 1: parse the uploaded file into pages ---
             await update_document('Parsing document pages', 20)
             ingest_result = ingest_document(str(file_path), filename=filename)
+            page_count = len(ingest_result.pages)
+            needs_visual_index = (
+                ingest_result.file_type == FileType.PDF
+                and getattr(ingest_result, 'has_scanned_pages', False)
+            )
+            print(
+                f'[ai-service] ingest detection: filename={filename!r} '
+                f'file_type={ingest_result.file_type.value} '
+                f'needs_visual_index={needs_visual_index} '
+                f'is_scanned_or_empty={ingest_result.is_scanned_or_empty}'
+            )
             await update_document(
-                f'Parsed {len(ingest_result.pages)} page(s)',
+                f'Parsed {page_count} page(s)',
                 35,
             )
 
             # --- Step 1b: scanned/image-only PDFs are also visual-indexed ---
-            if (
-                ingest_result.is_scanned_or_empty
-                and ingest_result.file_type == FileType.PDF
-            ):
+            if needs_visual_index:
                 await update_document(
                     'Routing scanned pages to the visual pipeline (ColPali)',
                     40,
                 )
+                print(f'[ai-service] sending {filename!r} to visual ingestion')
                 visual_rbac = {
                     'org_id':        rbac_info.org_id,
                     'workspace_id':  rbac_info.workspace_id,
                     'department_id': rbac_info.department_id,
-                    'role':          rbac_info.role,
-                    'allowed_roles': rbac_info.allowed_roles or [rbac_info.role],
+                    'allowed_role_ids': rbac_info.allowed_role_ids or [rbac_info.role_id],
                     'uploaded_by':   rbac_info.user_id
                                      or 'user-' + str(uuid.uuid4())[:8],
                 }
                 try:
+                    visual_timeout = min(
+                        float(os.getenv('VISUAL_INGEST_SECONDS_PER_PAGE', '10')) * page_count,
+                        float(os.getenv('VISUAL_INGEST_TIMEOUT', '600')),
+                    )
                     # The visual service runs in its own container, so the
                     # temp file_path is not shared — forward the bytes
                     # as multipart (the /visual/ingest contract is
                     # rbac + document_id Form fields plus the file upload).
-                    async with httpx.AsyncClient(
-                        timeout=float(os.getenv('VISUAL_INGEST_TIMEOUT', '120')),
-                    ) as visual_client:
+                    async with httpx.AsyncClient(timeout=visual_timeout) as visual_client:
                         visual_response = await visual_client.post(
                             f'{VISUAL_SERVICE_URL}/visual/ingest',
+                            headers={'x-ekip-service-key': AI_SERVICE_API_KEY},
                             data={
                                 'rbac':        json.dumps(visual_rbac),
                                 'document_id': document_id,
+                                **({'index_version': str(index_version)} if index_version else {}),
                             },
                             files={
                                 'file': (
@@ -400,25 +699,38 @@ async def ingest(
                             },
                         )
                         visual_response.raise_for_status()
+                        visual_payload = visual_response.json()
+                        pages_indexed = visual_payload.get('pages_upserted', 0)
+                        visual_indexed = pages_indexed > 0
+                        if not visual_indexed:
+                            visual_warning = 'Visual ingest failed to index any pages.'
+                        print(
+                            f'[ai-service] visual ingestion completed for '
+                            f'{filename!r}: pages_indexed={pages_indexed}'
+                        )
                 except Exception as exc:
-                    # Non-fatal: text indexing below still proceeds, and the
-                    # document remains searchable through the text pipeline.
+                    visual_warning = 'Visual ingest failed.'
                     print(
                         f'[ai-service] visual ingest failed for '
                         f'{document_id}: {exc}'
                     )
 
+            if index_version and visual_warning:
+                raise HTTPException(status_code=502, detail=visual_warning)
+
+            # The backend saves warnings on the document even when text indexing succeeds.
+            warning = ' '.join(filter(None, (visual_warning, ingest_result.warning))) or None
+
             # --- Steps 2-3: chunk + embed + upsert into Qdrant with RBAC ---
             from embeddings.service import embed_and_upsert
             from embeddings.rbac_schema import RBACMetadata
 
-            allowed_roles = rbac_info.allowed_roles or [rbac_info.role]
+            allowed_role_ids = rbac_info.allowed_role_ids or [rbac_info.role_id]
             rbac_metadata = RBACMetadata(
                 org_id       = rbac_info.org_id,
                 workspace_id = rbac_info.workspace_id,
                 department_id = rbac_info.department_id,
-                role         = rbac_info.role,
-                allowed_roles = allowed_roles,
+                allowed_role_ids = allowed_role_ids,
                 uploaded_by  = rbac_info.user_id or 'user-' + str(uuid.uuid4())[:8],
             )
 
@@ -429,6 +741,11 @@ async def ingest(
                 60,
                 chunk_count=len(chunks),
             )
+            if not chunks and not visual_indexed:
+                raise HTTPException(
+                    status_code=422,
+                    detail=warning or 'No searchable content was extracted from this document.',
+                )
             await update_document(
                 f'Generating embeddings for {len(chunks)} chunk(s)',
                 70,
@@ -444,6 +761,7 @@ async def ingest(
                     progress=90,
                     chunk_count=len(chunks),
                 ),
+                **({'index_version': str(index_version)} if index_version else {}),
             )
 
             return {
@@ -452,7 +770,46 @@ async def ingest(
                 'filename': ingest_result.filename,
                 'chunk_count': len(chunks),
                 'status': 'Indexed',
+                'warning': warning,
             }
+    except HTTPException:
+        raise
     except Exception as exc:
         print(f'[ai-service] ingest error: {exc}')
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post('/preview')
+async def preview(
+    file: UploadFile = File(...),
+    _service_key: None = Depends(require_backend_service_key),
+):
+    filename = os.path.basename((file.filename or 'upload').replace('\\', '/'))
+    file_type = Path(filename).suffix.lower()
+    if file_type not in {'.docx', '.xlsx', '.txt'}:
+        raise HTTPException(status_code=415, detail='Preview supports DOCX, XLSX, and TXT files')
+
+    content = await file.read(50 * 1024 * 1024 + 1)
+    if len(content) > 50 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail='File exceeds the 50 MB preview limit')
+
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            file_path = Path(temp_dir) / f'{uuid.uuid4()}{file_type}'
+            file_path.write_bytes(content)
+            result = ingest_document(str(file_path), filename=filename)
+
+        return {
+            'filename': result.filename,
+            'file_type': result.file_type.value,
+            'pages': [
+                {'page_num': page.page_num, 'text': page.text}
+                for page in result.pages
+            ],
+            'warning': result.warning,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail='File could not be previewed') from exc
+    except Exception as exc:
+        print(f'[ai-service] preview error for {filename}: {exc}')
+        raise HTTPException(status_code=422, detail='File could not be previewed') from exc

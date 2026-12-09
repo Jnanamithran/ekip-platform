@@ -7,65 +7,185 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum Role {
-  Admin
-  Manager
-  Employee
-  Intern
-}
-
 model Organization {
-  id         String      @id @default(uuid())
-  name       String
-  created_at DateTime    @default(now())
-  workspaces Workspace[]
+  id            String             @id @default(uuid())
+  name          String
+  owner_user_id String?            @unique
+  created_at    DateTime           @default(now())
+  owner         User?              @relation("OrganizationOwner", fields: [owner_user_id], references: [id], onDelete: Restrict)
+  workspaces    Workspace[]
+  roles         OrganizationRole[]
 }
 
 model Workspace {
-  id          String       @id @default(uuid())
-  org_id      String
-  name        String
+  id           String       @id @default(uuid())
+  org_id       String
+  name         String
   organization Organization @relation(fields: [org_id], references: [id])
-  departments Department[]
+  departments  Department[]
+  data_sources DataSource[]
+}
+
+model DataSource {
+  id                 String    @id @default(uuid())
+  workspace_id       String
+  name               String
+  host               String
+  port               Int
+  database           String
+  user               String
+  encrypted_password String
+  schema_cache       Json?
+  schema_refreshed_at DateTime?
+  workspace          Workspace @relation(fields: [workspace_id], references: [id])
+  table_grants       DataSourceTableGrant[]
+
+  @@index([workspace_id])
 }
 
 model Department {
-  id           String    @id @default(uuid())
-  workspace_id String
-  name         String
-  workspace    Workspace @relation(fields: [workspace_id], references: [id])
-  users        User[]
-  documents    Document[]
+  id               String                     @id @default(uuid())
+  workspace_id     String
+  name             String
+  description      String?
+  is_default       Boolean                    @default(false)
+  workspace        Workspace                  @relation(fields: [workspace_id], references: [id])
+  authorized_users UserAuthorizedDepartment[]
+  users            User[]
+  documents        Document[]
+  roles            OrganizationRole[]         @relation("OrganizationRoleDepartment")
+
+  @@index([workspace_id])
 }
 
 model User {
-  id            String     @id @default(uuid())
-  department_id String
-  email         String     @unique
-  password_hash String
-  role          Role
-  active        Boolean    @default(true)
-  department    Department @relation(fields: [department_id], references: [id])
-  documents     Document[]
-  refresh_tokens RefreshToken[]
-  integration_tokens IntegrationToken[]
+  id                     String                     @id @default(uuid())
+  department_id          String
+  role_id                String
+  email                  String                     @unique
+  password_hash          String
+  active                 Boolean                    @default(true)
+  failed_login_attempts  Int                        @default(0)
+  locked_until           DateTime?
+  department             Department                 @relation(fields: [department_id], references: [id])
+  role                   OrganizationRole           @relation(fields: [role_id], references: [id], onDelete: Restrict)
+  owned_organization     Organization?              @relation("OrganizationOwner")
+  authorized_departments UserAuthorizedDepartment[]
+  documents              Document[]
+  refresh_tokens         RefreshToken[]
+  integration_tokens     IntegrationToken[]
+
+  @@index([role_id])
 }
 
 model Document {
-  id            String     @id @default(uuid())
+  id            String               @id @default(uuid())
   department_id String
   filename      String
   file_type     String
-  status        String     @default("Indexed")
-  stage         String     @default("Complete")
-  progress      Int        @default(100)
-  chunk_count   Int        @default(0)
+  status        String               @default("Indexed")
+  stage         String               @default("Complete")
+  progress      Int                  @default(100)
+  chunk_count   Int                  @default(0)
+  index_version String?
   storage_key   String?
   uploaded_by   String
-  allowed_roles Role[]
-  created_at    DateTime   @default(now())
-  department    Department @relation(fields: [department_id], references: [id])
-  uploader      User       @relation(fields: [uploaded_by], references: [id])
+  created_at    DateTime             @default(now())
+  department    Department           @relation(fields: [department_id], references: [id])
+  uploader      User                 @relation(fields: [uploaded_by], references: [id])
+  allowed_roles DocumentRoleAccess[]
+
+  @@index([department_id])
+}
+
+model UserAuthorizedDepartment {
+  user_id       String
+  department_id String
+  user          User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  department    Department @relation(fields: [department_id], references: [id], onDelete: Cascade)
+
+  @@id([user_id, department_id])
+  @@index([department_id])
+}
+
+model OrganizationRole {
+  id              String               @id @default(uuid())
+  org_id          String
+  name            String
+  permissions     String[]             @default([])
+  is_owner        Boolean              @default(false)
+  scope           String               @default("organization")
+  department_id   String?
+  scope_review_required Boolean        @default(false)
+  created_at      DateTime             @default(now())
+  organization    Organization         @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  users           User[]
+  document_access DocumentRoleAccess[]
+  data_source_grants DataSourceTableGrant[]
+  department      Department?          @relation("OrganizationRoleDepartment", fields: [department_id], references: [id], onDelete: Restrict)
+
+  @@unique([org_id, department_id, name])
+  @@index([org_id])
+  @@index([department_id])
+}
+
+model DataSourceTableGrant {
+  data_source_id String
+  role_id        String
+  schema_name    String
+  table_name     String
+  all_columns    Boolean @default(false)
+  data_source    DataSource @relation(fields: [data_source_id], references: [id], onDelete: Cascade)
+  role           OrganizationRole @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  columns        DataSourceColumnGrant[]
+
+  @@id([data_source_id, role_id, schema_name, table_name])
+  @@index([role_id])
+}
+
+model DataSourceColumnGrant {
+  data_source_id String
+  role_id        String
+  schema_name    String
+  table_name     String
+  column_name    String
+  table_grant    DataSourceTableGrant @relation(fields: [data_source_id, role_id, schema_name, table_name], references: [data_source_id, role_id, schema_name, table_name], onDelete: Cascade)
+
+  @@id([data_source_id, role_id, schema_name, table_name, column_name])
+}
+
+model DocumentRoleAccess {
+  document_id String
+  role_id     String
+  document    Document         @relation(fields: [document_id], references: [id], onDelete: Cascade)
+  role        OrganizationRole @relation(fields: [role_id], references: [id], onDelete: Cascade)
+
+  @@id([document_id, role_id])
+  @@index([role_id])
+}
+
+model AuditLog {
+  id            String   @id @default(uuid())
+  org_id        String?
+  workspace_id  String?
+  actor_id      String?
+  actor_email   String?
+  action        String
+  resource_type String?
+  resource_id   String?
+  metadata      Json?
+  ip            String?
+  user_agent    String?
+  request_id    String?
+  status        String   @default("success")
+  created_at    DateTime @default(now())
+
+  @@index([org_id, created_at, id])
+  @@index([org_id, action, created_at])
+  @@index([workspace_id, created_at])
+  @@index([actor_id, created_at])
+  @@index([resource_type, resource_id])
+  @@index([request_id])
 }
 
 model AiRequestProgress {
@@ -78,15 +198,18 @@ model AiRequestProgress {
 }
 
 model AiAnswerHistory {
-  id         String   @id @default(uuid())
-  request_id String   @unique
-  user_id    String
-  question   String
-  answer     String
-  sources    Json
-  model      String
-  has_answer Boolean
-  created_at DateTime @default(now())
+  id            String   @id @default(uuid())
+  request_id    String   @unique
+  user_id       String
+  question      String
+  answer        String
+  sources       Json
+  model         String
+  has_answer    Boolean
+  sql           String?
+  org_id        String?
+  workspace_id  String?
+  created_at    DateTime @default(now())
 
   @@index([user_id, created_at])
 }

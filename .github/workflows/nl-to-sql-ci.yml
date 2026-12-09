@@ -1,0 +1,34 @@
+name: NL-to-SQL CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  nl-to-sql-test:
+    name: NL-to-SQL Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: fixture_test
+        ports:
+          - 5432/tcp
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 5
+    defaults:
+      run:
+        working-directory: apps/ai-service
+    env:
+      EKIP_SQL_TEST_DSN: postgresql://postgres:fixture_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sed '/^sentence-transformers==/d; /^easyocr$/d' requirements.txt | python -m pip install -r /dev/stdin pytest pytest-asyncio
+      - run: docker exec -i ${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1 < tests/fixtures/nl_to_sql.sql
+      - run: python -m scripts.score_nl_to_sql --mock-model
+      - run: python -m pytest tests/test_ask_endpoint.py -k sql -q --tb=short

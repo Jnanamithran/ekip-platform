@@ -1,18 +1,15 @@
-"""
+﻿"""
 Tests for the OCR fallback applied to scanned / image-only PDFs.
 
-A PDF page whose extracted text is below SCANNED_DOC_CHAR_THRESHOLD is first
-passed through EasyOCR. When OCR returns usable text the page keeps that text
-and the document is no longer flagged as scanned; when OCR is unavailable or
-fails, the original behaviour (empty page + is_scanned_or_empty flag) is kept
-so the document still gets routed to the ColPali visual pipeline.
+A nonblank PDF page with little native text is passed through EasyOCR. OCR
+text is searchable, and visual indexing uses the original sparse-page ratio.
 """
 
 import sys
 import types
 from pathlib import Path
 
-import fitz
+import pymupdf
 import pytest
 
 SVC_DIR = Path(__file__).resolve().parents[1]
@@ -25,14 +22,14 @@ from ingestion.parsers.pdf_parser import parse_pdf  # noqa: E402
 OCR_TEXT = "Scanned document text extracted by OCR engine successfully"
 
 
-# ── fixtures / helpers ───────────────────────────────────────────────────────
+# â”€â”€ fixtures / helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 @pytest.fixture
 def text_pdf(tmp_path):
     """A normal text-based PDF (no OCR should be needed)."""
     path = tmp_path / "text.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page()
     page.insert_text((72, 100), "This is a normal text based PDF page with plenty of words.")
     doc.save(path)
@@ -44,11 +41,11 @@ def text_pdf(tmp_path):
 def image_only_pdf(tmp_path):
     """A page containing only an image and no text layer (simulates a scan)."""
     path = tmp_path / "image_only.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
     page = doc.new_page()
-    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 200, 200))
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 200))
     pix.set_rect(pix.irect, (255, 255, 255))
-    page.insert_image(fitz.Rect(50, 50, 300, 300), pixmap=pix)
+    page.insert_image(pymupdf.Rect(50, 50, 300, 300), pixmap=pix)
     doc.save(path)
     doc.close()
     return path
@@ -58,7 +55,7 @@ def image_only_pdf(tmp_path):
 def empty_pdf(tmp_path):
     """A PDF with a single blank page."""
     path = tmp_path / "empty.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
     doc.new_page()
     doc.save(path)
     doc.close()
@@ -100,7 +97,7 @@ def stub_easyocr(monkeypatch):
 
 
 
-# ── normal text PDFs ─────────────────────────────────────────────────────────
+# â”€â”€ normal text PDFs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def test_text_pdf_keeps_extracted_text_without_calling_ocr(text_pdf, monkeypatch):
@@ -117,10 +114,29 @@ def test_text_pdf_keeps_extracted_text_without_calling_ocr(text_pdf, monkeypatch
     assert calls == [], "OCR must not run for pages that already have a text layer"
     assert "normal text based PDF" in result.pages[0].text
     assert result.is_scanned_or_empty is False
+    assert result.has_scanned_pages is False
     assert result.warning is None
 
 
-# ── OCR unavailable / failing ────────────────────────────────────────────────
+@pytest.mark.parametrize("fail_extraction", [False, True], ids=["success", "error"])
+def test_parse_pdf_closes_document(text_pdf, monkeypatch, fail_extraction):
+    doc = pymupdf.open(text_pdf)
+    monkeypatch.setattr(pdf_parser.pymupdf, "open", lambda _: doc)
+
+    if fail_extraction:
+        def raise_extraction_error(*args, **kwargs):
+            raise RuntimeError("page extraction failed")
+
+        monkeypatch.setattr(pymupdf.Page, "get_text", raise_extraction_error)
+        with pytest.raises(RuntimeError, match="page extraction failed"):
+            parse_pdf(str(text_pdf), "text.pdf")
+    else:
+        parse_pdf(str(text_pdf), "text.pdf")
+
+    assert doc.is_closed
+
+
+# â”€â”€ OCR unavailable / failing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def test_scanned_pdf_falls_back_when_ocr_unavailable(image_only_pdf, monkeypatch):
@@ -135,6 +151,7 @@ def test_scanned_pdf_falls_back_when_ocr_unavailable(image_only_pdf, monkeypatch
 
     assert result.pages[0].text == ""
     assert result.is_scanned_or_empty is True
+    assert result.has_scanned_pages is True
     assert result.warning is not None
     assert "OCR" in result.warning
 
@@ -151,12 +168,13 @@ def test_ocr_failure_is_swallowed_and_does_not_raise(image_only_pdf, monkeypatch
         pytest.fail("parse_pdf must not propagate OCR exceptions")
 
     assert result.is_scanned_or_empty is True
+    assert result.has_scanned_pages is True
     assert result.warning is not None
 
 
 
 
-# ── OCR success ──────────────────────────────────────────────────────────────
+# â”€â”€ OCR success â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 def test_scanned_pdf_uses_ocr_text_when_available(image_only_pdf, stub_easyocr):
@@ -164,6 +182,7 @@ def test_scanned_pdf_uses_ocr_text_when_available(image_only_pdf, stub_easyocr):
 
     assert result.pages[0].text == OCR_TEXT
     assert result.is_scanned_or_empty is False
+    assert result.has_scanned_pages is True
     assert result.warning is None
     assert stub_easyocr["langs"] == ["en"]
 
@@ -171,12 +190,12 @@ def test_scanned_pdf_uses_ocr_text_when_available(image_only_pdf, stub_easyocr):
 def test_ocr_reader_is_cached_and_reused_across_pages(tmp_path, stub_easyocr):
     """The reader must be built once, not once per page."""
     path = tmp_path / "multi.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
     for _ in range(3):
         page = doc.new_page()
-        pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 100, 100))
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 100, 100))
         pix.set_rect(pix.irect, (255, 255, 255))
-        page.insert_image(fitz.Rect(10, 10, 90, 90), pixmap=pix)
+        page.insert_image(pymupdf.Rect(10, 10, 90, 90), pixmap=pix)
     doc.save(path)
     doc.close()
 
@@ -189,13 +208,13 @@ def test_ocr_reader_is_cached_and_reused_across_pages(tmp_path, stub_easyocr):
 def test_ocr_only_runs_for_pages_below_threshold(tmp_path, monkeypatch):
     """Pages with a solid text layer are skipped; sparse pages are OCR'd."""
     path = tmp_path / "mixed.pdf"
-    doc = fitz.open()
+    doc = pymupdf.open()
     rich = doc.new_page()
     rich.insert_text((72, 100), "A page with a genuinely long text layer " * 5)
     sparse = doc.new_page()
-    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 100, 100))
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 100, 100))
     pix.set_rect(pix.irect, (255, 255, 255))
-    sparse.insert_image(fitz.Rect(10, 10, 90, 90), pixmap=pix)
+    sparse.insert_image(pymupdf.Rect(10, 10, 90, 90), pixmap=pix)
     doc.save(path)
     doc.close()
 
@@ -212,42 +231,70 @@ def test_ocr_only_runs_for_pages_below_threshold(tmp_path, monkeypatch):
     assert attempted == [2], "only the sparse page should be sent to OCR"
     assert "genuinely long text layer" in result.pages[0].text
     assert result.pages[1].text.startswith("OCR TEXT")
+    assert result.has_scanned_pages is True
 
 
-# ── edge cases ───────────────────────────────────────────────────────────────
+# â”€â”€ edge cases â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
-def test_empty_pdf_is_flagged_and_does_not_crash(empty_pdf):
+def test_empty_pdf_is_flagged_as_empty_without_ocr(empty_pdf, monkeypatch):
+    def unexpected_ocr(*args, **kwargs):
+        pytest.fail("blank pages should skip OCR")
+
+    monkeypatch.setattr(pdf_parser, "try_ocr_page", unexpected_ocr)
     result = parse_pdf(str(empty_pdf), "empty.pdf")
 
     assert result.total_pages == 1
     assert result.pages[0].text == ""
     assert result.is_scanned_or_empty is True
+    assert result.has_scanned_pages is False
     assert result.warning is not None
-    assert "OCR" in result.warning
+
+
+@pytest.mark.parametrize(
+    ("sparse_pages", "threshold", "expected_scanned"),
+    [(1, None, False), (3, None, False), (4, None, True), (4, "0.50", False)],
+)
+def test_scanned_page_ratio(tmp_path, monkeypatch, sparse_pages, threshold, expected_scanned):
+    monkeypatch.delenv("PDF_SCANNED_PAGE_RATIO_THRESHOLD", raising=False)
+    if threshold is not None:
+        monkeypatch.setenv("PDF_SCANNED_PAGE_RATIO_THRESHOLD", threshold)
+    monkeypatch.setattr(pdf_parser, "try_ocr_page", lambda *args, **kwargs: "")
+    path = tmp_path / "mixed.pdf"
+    with pymupdf.open() as doc:
+        for page_num in range(10):
+            page = doc.new_page()
+            text = "Page title" if page_num < sparse_pages else "A full page with searchable text."
+            page.insert_text((72, 100), text)
+        doc.save(path)
+
+    result = parse_pdf(str(path), "mixed.pdf")
+
+    assert result.has_scanned_pages is expected_scanned
+    assert result.is_scanned_or_empty is False
 
 
 def test_pixmap_conversion_handles_rgb_rgba_and_grayscale():
-    rgb = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 10, 10))
+    rgb = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 10, 10))
     assert pdf_parser._pixmap_to_rgb_array(rgb).shape == (10, 10, 3)
 
-    rgba = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 10, 10), True)
+    rgba = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 10, 10), True)
     assert rgba.n == 4
     assert pdf_parser._pixmap_to_rgb_array(rgba).shape == (10, 10, 3)
 
-    gray = fitz.Pixmap(fitz.csGRAY, fitz.IRect(0, 0, 10, 10))
+    gray = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 10, 10))
     assert pdf_parser._pixmap_to_rgb_array(gray).shape == (10, 10, 3)
 
 
 def test_try_ocr_page_can_reuse_an_open_document(image_only_pdf):
     """When an open doc is supplied the file must not be re-opened."""
-    with fitz.open(str(image_only_pdf)) as doc:
+    with pymupdf.open(str(image_only_pdf)) as doc:
         assert pdf_parser._render_page_to_rgb(doc, 1).shape[2] == 3
         assert pdf_parser._render_page_to_rgb(doc, 1).ndim == 3
 
-def test_try_ocr_page_returns_empty_string_when_easyocr_missing(image_only_pdf):
+def test_try_ocr_page_returns_empty_string_when_easyocr_missing(image_only_pdf, monkeypatch):
     """The real helper must degrade to '' when easyocr cannot be imported."""
-    sys.modules.pop("easyocr", None)
+    monkeypatch.setitem(sys.modules, "easyocr", None)
     pdf_parser._ocr_reader = None
     assert pdf_parser.try_ocr_page(str(image_only_pdf), 1) == ""
 

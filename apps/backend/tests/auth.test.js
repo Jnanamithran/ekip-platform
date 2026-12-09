@@ -1,0 +1,879 @@
+process.env.JWT_SECRET = 'test-secret-that-is-at-least-32-characters-long';
+process.env.TOKEN_ENCRYPTION_KEY = 'cd'.repeat(32);
+
+const request = require('supertest');
+const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
+const { encryptToken } = require('../src/utils/integrationSecurity');
+
+const mockPrisma = {
+  aiAnswerHistory: { create: jest.fn(), findMany: jest.fn() },
+  dataSource: { findFirst: jest.fn(), findMany: jest.fn() },
+  user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+  organization: { findFirst: jest.fn() },
+  auditLog: { create: jest.fn(), findMany: jest.fn() },
+  $transaction: jest.fn(),
+  refreshToken: {
+    create: jest.fn(),
+    findUnique: jest.fn(),
+    deleteMany: jest.fn(),
+  },
+};
+jest.mock('@prisma/client', () => ({
+  PrismaClient: jest.fn(() => mockPrisma),
+}));
+
+const app = require('../src/app');
+
+const payload = {
+  user_id: 'user-1',
+  org_id: 'org-1',
+  workspace_id: 'ws-1',
+  department_id: 'dept-1',
+  role: 'Manager',
+};
+// Mock user shape returned by the new authenticated middleware. Role and
+// permissions come from the organization role record (read from the DB), and
+// org_id is derived through the department -> workspace -> organization chain.
+const ROLE_MANAGER = {
+  id: 'role-manager',
+  name: 'Manager',
+  permissions: ['documents:search', 'documents:upload', 'documents:delete'],
+  is_owner: false,
+};
+const ROLE_INTERN = {
+  id: 'role-intern',
+  name: 'Intern',
+  permissions: ['documents:search'],
+  is_owner: false,
+};
+
+function makeUser({ role = ROLE_MANAGER, isOwner = false } = {}) {
+  return {
+    id: 'user-1',
+    email: 'a@test.com',
+    active: true,
+    role_id: role.id,
+    department_id: 'dept-1',
+    role,
+    department: {
+      name: 'Engineering',
+      workspace_id: 'ws-1',
+      workspace: {
+        org_id: 'org-1',
+        organization: { owner_user_id: isOwner ? 'user-1' : 'user-99' },
+      },
+    },
+  };
+}
+const sign = (data, options) => jwt.sign(data, process.env.JWT_SECRET, options);
+
+beforeEach(() => {
+  mockPrisma.aiAnswerHistory.create.mockReset();
+  mockPrisma.aiAnswerHistory.findMany.mockReset();
+  mockPrisma.dataSource.findMany.mockReset();
+  mockPrisma.auditLog.create.mockReset();
+  mockPrisma.auditLog.findMany.mockReset();
+  mockPrisma.refreshToken.create.mockClear();
+  mockPrisma.user.findUnique.mockReset();
+  mockPrisma.user.update.mockReset();
+});
+
+describe('GET /ai/sql/sources', () => {
+  const getSources = () => request(app).get('/ai/sql/sources')
+    .set('Authorization', 'Bearer ' + sign(payload));
+
+  test('filters by workspace and by grants that allow at least one column', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({
+      role: { ...ROLE_MANAGER, permissions: ['data:query'] },
+    }));
+    const sources = [{ id: 'sales', name: 'Sales' }];
+    mockPrisma.dataSource.findMany.mockResolvedValue(sources);
+
+    await getSources().expect(200, { data_sources: sources });
+    expect(mockPrisma.dataSource.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        workspace_id: 'ws-1',
+        workspace: { org_id: 'org-1' },
+        table_grants: {
+          some: {
+            role_id: 'role-manager',
+            role: { org_id: 'org-1' },
+            OR: [{ all_columns: true }, { columns: { some: {} } }],
+          },
+        },
+      },
+      select: { id: true, name: true },
+    }));
+  });
+
+  test('lets owners list their workspace sources without role grants', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    mockPrisma.dataSource.findMany.mockResolvedValue([]);
+
+    await getSources().expect(200, { data_sources: [] });
+    expect(mockPrisma.dataSource.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { workspace_id: 'ws-1', workspace: { org_id: 'org-1' } },
+    }));
+  });
+
+  test('denies a role pending scope review before listing sources', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({
+      role: { ...ROLE_MANAGER, permissions: ['data:query'], scope_review_required: true },
+    }));
+
+    await getSources().expect(403).expect(({ body }) => {
+      expect(body.code).toBe('ROLE_SCOPE_REVIEW_REQUIRED');
+    });
+    expect(mockPrisma.dataSource.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /ai/sql/ask', () => {
+  const body = { question: 'How many orders?', data_source_id: 'orders' };
+  const emptyResult = { columns: [], rows: [], truncated: false, chart_hint: null };
+  const connection = { host: 'fixture.test', port: 5432, database: 'fixture', user: 'reader', password: 'sample only' };
+  const table_grants = [{
+    schema_name: 'public', table_name: 'orders', all_columns: false,
+    columns: [{ column_name: 'id' }],
+  }];
+  beforeEach(() => {
+    const { password, ...fields } = connection;
+    mockPrisma.dataSource.findFirst.mockReset().mockResolvedValue({
+      ...fields, encrypted_password: encryptToken(password), table_grants,
+    });
+  });
+
+  test('denies document-only roles before reaching the SQL service', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: ROLE_INTERN }));
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: {} });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(403);
+      expect(post).not.toHaveBeenCalled();
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('saves a completed SQL answer and returns it from scoped history', async () => {
+    const role = { ...ROLE_MANAGER, permissions: ['data:query'] };
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role }));
+    const result = {
+      sql: 'SELECT count(*) FROM orders',
+      summary: 'Returned 1 row.',
+      ...emptyResult,
+      columns: ['count'],
+      rows: [{ count: 3 }],
+      row_count: 1,
+    };
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    const created_at = new Date('2026-12-09T00:00:00Z');
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history-1', created_at });
+
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200);
+      const { data } = mockPrisma.aiAnswerHistory.create.mock.calls[0][0];
+      expect(data).toEqual({
+        request_id: expect.any(String), user_id: 'user-1', question: body.question,
+        answer: result.summary, sql: result.sql, org_id: 'org-1', workspace_id: 'ws-1',
+        sources: [], model: '', has_answer: true,
+      });
+      mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{ ...data, id: 'history-1', created_at }]);
+
+      const history = await request(app).get('/ai/history')
+        .set('Authorization', `Bearer ${sign(payload)}`).expect(200);
+      expect(mockPrisma.aiAnswerHistory.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { user_id: 'user-1', OR: [{ sql: { not: null }, org_id: 'org-1', workspace_id: 'ws-1' }] },
+      }));
+      expect(history.body.entries[0]).toMatchObject({
+        query: body.question,
+        result: { sql: result.sql, answer: result.summary, sources: [] },
+      });
+      expect(history.body.entries[0].result).not.toHaveProperty('rows');
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('limits document-only users to document history', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: ROLE_INTERN }));
+    mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([]);
+    await request(app).get('/ai/history')
+      .set('Authorization', `Bearer ${sign(payload)}`).expect(200);
+    expect(mockPrisma.aiAnswerHistory.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { user_id: 'user-1', OR: [{ sql: null }] },
+    }));
+  });
+
+  test.each([false, true])('uses the authenticated tenant for a permitted role (owner=%s)', async (isOwner) => {
+    const role = { ...ROLE_MANAGER, permissions: isOwner ? [] : ['data:query'] };
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role, isOwner }));
+    const rows = isOwner ? [{ id: 1 }] : [];
+    const result = {
+      ...emptyResult, sql: 'SELECT id FROM orders', summary: 'Order IDs',
+      columns: ['id'], rows, row_count: rows.length,
+    };
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    const created_at = '2026-12-09T00:00:00.000Z';
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history-1', created_at });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`)
+        .send({ ...body, tenant: { org_id: 'other-org', workspace_id: 'other-workspace' } })
+        .expect(200, { ...result, history_id: 'history-1', created_at });
+      expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/sql\/ask$/), {
+        ...body, tenant: { org_id: 'org-1', workspace_id: 'ws-1' },
+        source: {
+          connection,
+          grants: isOwner ? null : [{ schema_name: 'public', table_name: 'orders', columns: ['id'] }],
+        },
+      }, expect.any(Object));
+      expect(mockPrisma.dataSource.findFirst).toHaveBeenCalledWith({
+        where: { id: 'orders', workspace_id: 'ws-1', workspace: { org_id: 'org-1' } },
+        select: isOwner
+          ? expect.not.objectContaining({ table_grants: expect.anything() })
+          : expect.objectContaining({
+            table_grants: expect.objectContaining({ where: { role_id: 'role-manager', role: { org_id: 'org-1' } } }),
+          }),
+      });
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          org_id: 'org-1',
+          workspace_id: 'ws-1',
+          actor_id: 'user-1',
+          action: 'sql.query',
+          resource_type: 'data_source',
+          resource_id: 'orders',
+          metadata: { sql: result.sql, row_count: result.row_count },
+        }),
+      });
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('denies a permitted role with no table or column grants before calling the AI service', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({
+      role: { ...ROLE_INTERN, permissions: ['data:query'] },
+    }));
+    mockPrisma.dataSource.findFirst.mockResolvedValue({
+      table_grants: [{ ...table_grants[0], columns: [] }],
+    });
+    const post = jest.spyOn(require('axios'), 'post');
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', 'Bearer ' + sign(payload)).send(body).expect(403);
+      expect(post).not.toHaveBeenCalled();
+      expect(mockPrisma.dataSource.findFirst.mock.calls[0][0].select.table_grants.where.role_id).toBe('role-intern');
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('does not record a null-SQL stub response as an executed query', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const result = { ...emptyResult, sql: null, row_count: 0 };
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200, result);
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  const chartResult = {
+    columns: ['region', 'total'],
+    rows: [{ region: 'North', total: 42 }],
+    truncated: true,
+    chart_hint: { type: 'bar', label_column: 'region', value_column: 'total' },
+  };
+
+  test('reports a gateway timeout without recording a SQL result', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const post = jest.spyOn(require('axios'), 'post').mockRejectedValue({ code: 'ECONNABORTED' });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', 'Bearer ' + sign(payload)).send(body)
+        .expect(504, { error: 'SQL query timed out' });
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test.each([100, 101])('enforces the AI result row contract for %d rows', async (count) => {
+    const isValid = count === 100;
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history-1' });
+    const result = {
+      ...emptyResult, sql: 'SELECT id FROM orders', columns: ['id'], row_count: count,
+      rows: Array.from({ length: count }, (_, id) => ({ id })), truncated: isValid,
+    };
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    try {
+      const response = await request(app).post('/ai/sql/ask')
+        .set('Authorization', 'Bearer ' + sign(payload)).send(body)
+        .expect(isValid ? 200 : 502);
+      if (isValid) {
+        expect(response.body.rows).toHaveLength(100);
+      } else {
+        expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+        expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
+      }
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('returns a valid chart result unchanged', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: chartResult });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200, chartResult);
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test.each([
+    ['non-object result', null],
+    ['missing columns', {
+      ...emptyResult, columns: undefined, sql: 'SELECT id FROM orders', row_count: 0,
+    }],
+    ['duplicate columns', { ...emptyResult, columns: ['total', 'total'] }],
+    ['non-string column', { ...emptyResult, columns: [1] }],
+    ['missing rows', { ...emptyResult, rows: undefined }],
+    ['array row', { ...emptyResult, rows: [[1]] }],
+    ['missing row key', { ...chartResult, rows: [{ region: 'North' }] }],
+    ['extra row key', { ...emptyResult, columns: ['total'], rows: [{ total: null, extra: 1 }] }],
+    ['non-boolean truncated', { ...emptyResult, truncated: 'false' }],
+    ['missing chart hint', { ...emptyResult, chart_hint: undefined }],
+    ['unsupported chart type', { ...chartResult, chart_hint: { ...chartResult.chart_hint, type: 'scatter' } }],
+    ['unknown chart column', { ...chartResult, chart_hint: { ...chartResult.chart_hint, value_column: 'other' } }],
+    ['non-numeric chart value', { ...chartResult, rows: [{ region: 'North', total: '42' }] }],
+  ])('returns 502 for %s', async (_name, result) => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body)
+        .expect(502, { error: 'SQL query service returned an invalid result' });
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+});
+
+describe('GET /admin/audit', () => {
+  const auditRole = { ...ROLE_MANAGER, permissions: ['audit:view'] };
+
+  test('keeps audit results isolated for callers from both organizations', async () => {
+    const members = new Map([['user-1', 'org-1'], ['user-2', 'org-2']]);
+    const rows = [
+      { id: 'row-1', org_id: 'org-1' },
+      { id: 'row-2', org_id: 'org-2' },
+    ];
+    const role = { ...ROLE_MANAGER, permissions: ['audit:view'] };
+    mockPrisma.user.findUnique.mockImplementation(async ({ where }) => {
+      const orgId = members.get(where.id);
+      if (!orgId) return null;
+      const user = makeUser({ role });
+      return {
+        ...user,
+        id: where.id,
+        department: {
+          ...user.department,
+          workspace: { ...user.department.workspace, org_id: orgId },
+        },
+      };
+    });
+    mockPrisma.auditLog.findMany.mockImplementation(async ({ where }) =>
+      rows.filter((row) => row.org_id === where.org_id)
+    );
+
+    for (const [userId, ownOrg, otherOrg] of [
+      ['user-1', 'org-1', 'org-2'],
+      ['user-2', 'org-2', 'org-1'],
+    ]) {
+      await request(app).get('/admin/audit').query({ org_id: otherOrg })
+        .set('Authorization', 'Bearer ' + sign({ user_id: userId }))
+        .expect(200, { rows: rows.filter((row) => row.org_id === ownOrg), nextCursor: null });
+    }
+  });
+
+  test('returns audit rows across the caller organization and ignores supplied org IDs', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: auditRole }));
+    const rows = [
+      { id: 'our-row', org_id: 'org-1', workspace_id: 'ws-1' },
+      { id: 'our-other-workspace-row', org_id: 'org-1', workspace_id: 'ws-2' },
+      { id: 'other-org-row', org_id: 'org-2', workspace_id: 'ws-3' },
+      { id: 'unscoped-row', org_id: null, workspace_id: null },
+    ];
+    mockPrisma.auditLog.findMany.mockImplementation(async ({ where }) =>
+      rows.filter((row) => row.org_id === where.org_id));
+
+    const res = await request(app).get('/admin/audit?org_id=org-2')
+      .set('Authorization', `Bearer ${sign({ ...payload, org_id: 'org-2' })}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ rows: rows.slice(0, 2), nextCursor: null });
+    expect(mockPrisma.auditLog.findMany).toHaveBeenCalledWith({
+      where: { org_id: 'org-1' },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      take: 101,
+    });
+  });
+
+  test('pages through timestamp ties even if the boundary row disappears', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: auditRole }));
+    const timestamp = new Date('2026-11-02T00:00:00.000Z');
+    const older = new Date('2026-11-01T00:00:00.000Z');
+    let rows = [
+      { id: 'e', org_id: 'org-1', created_at: timestamp },
+      { id: 'd', org_id: 'org-1', created_at: timestamp },
+      { id: 'c', org_id: 'org-1', created_at: timestamp },
+      { id: 'b', org_id: 'org-2', created_at: timestamp },
+      { id: 'a', org_id: 'org-1', created_at: older },
+    ];
+    mockPrisma.auditLog.findMany.mockImplementation(async ({ where, take }) => {
+      expect(where.created_at).toEqual({ gte: older });
+      const eligible = rows.filter((row) => row.org_id === where.org_id);
+      if (!where.AND) return eligible.slice(0, take);
+      const [{ created_at: bound, OR: [earlier, tied] }] = where.AND;
+      expect(bound.lte).toEqual(tied.created_at);
+      return eligible.filter((row) =>
+        row.created_at < earlier.created_at.lt ||
+        (+row.created_at === +tied.created_at && row.id < tied.id.lt)
+      ).slice(0, take);
+    });
+    const token = sign(payload);
+    const first = await request(app).get('/admin/audit')
+      .query({ limit: 2, from: '2026-11-01' })
+      .set('Authorization', `Bearer ${token}`);
+    expect(first.status).toBe(200);
+    expect(first.body.rows.map(({ id }) => id)).toEqual(['e', 'd']);
+    expect(first.body.nextCursor).toEqual(expect.any(String));
+
+    rows = [
+      { id: 'newer', org_id: 'org-1', created_at: new Date('2026-11-03T00:00:00.000Z') },
+      ...rows.filter(({ id }) => id !== 'd'),
+    ];
+    const second = await request(app).get('/admin/audit')
+      .query({ limit: 2, cursor: first.body.nextCursor, from: '2026-11-01' })
+      .set('Authorization', `Bearer ${token}`);
+    expect(second.status).toBe(200);
+    expect(second.body.rows.map(({ id }) => id)).toEqual(['c', 'a']);
+    expect(second.body.nextCursor).toBeNull();
+  });
+
+  test.each(['limit=0', 'limit=101', 'limit=2.5', 'limit=1&limit=2', 'cursor=invalid'])(
+    'rejects invalid pagination query %s before querying the audit log',
+    async (query) => {
+      mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: auditRole }));
+      const res = await request(app).get(`/admin/audit?${query}`)
+        .set('Authorization', `Bearer ${sign(payload)}`);
+      expect(res.status).toBe(400);
+      expect(mockPrisma.auditLog.findMany).not.toHaveBeenCalled();
+    }
+  );
+
+  test('returns 403 without audit:view and skips the audit query', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+
+    const res = await request(app).get('/admin/audit')
+      .set('Authorization', `Bearer ${sign(payload)}`);
+
+    expect(res.status).toBe(403);
+    expect(mockPrisma.auditLog.findMany).not.toHaveBeenCalled();
+  });
+
+  test('downloads the newest 1000 matching audit rows as safe CSV', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: auditRole }));
+    mockPrisma.auditLog.findMany.mockImplementation(async ({ take }) =>
+      Array.from({ length: 1001 }, (_, index) => ({
+        id: String(index), action: 'search', actor_email: '=1+1',
+        metadata: { question: 'A "quote", with a comma' },
+      })).slice(0, take));
+    const response = await request(app).get('/admin/audit/export').query({
+      actor_id: 'user-1', action: 'search', resource_type: 'search', resource_id: 'search-1',
+      from: '2026-12-01', to: '2026-12-02T12:00:00Z', org_id: 'org-2', limit: '5000',
+    }).set('Authorization', `Bearer ${sign(payload)}`);
+
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toMatch(/^text\/csv/);
+    expect(response.headers['content-disposition']).toBe('attachment; filename="audit-logs.csv"');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.text.trimEnd().split('\r\n')).toHaveLength(1001);
+    expect(response.text).toContain("\"'=1+1\"");
+    expect(response.text).toContain('""question""');
+    expect(mockPrisma.auditLog.findMany).toHaveBeenCalledWith({
+      where: {
+        org_id: 'org-1', actor_id: 'user-1', action: 'search', resource_type: 'search',
+        resource_id: 'search-1',
+        created_at: { gte: new Date('2026-12-01'), lte: new Date('2026-12-02T12:00:00Z') },
+      },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      take: 1000,
+    });
+  });
+
+  test('rejects malformed export filters before reading the audit log', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: auditRole }));
+    const response = await request(app).get('/admin/audit/export?action=a&action=b')
+      .set('Authorization', `Bearer ${sign(payload)}`);
+
+    expect(response.status).toBe(400);
+    expect(mockPrisma.auditLog.findMany).not.toHaveBeenCalled();
+  });
+
+  test('denies export without audit:view', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+    const response = await request(app).get('/admin/audit/export')
+      .set('Authorization', `Bearer ${sign(payload)}`);
+
+    expect(response.status).toBe(403);
+    expect(mockPrisma.auditLog.findMany).not.toHaveBeenCalled();
+  });
+
+  test('returns 403 when authentication cannot resolve an organization ID', async () => {
+    const user = makeUser({ role: auditRole });
+    delete user.department.workspace.org_id;
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+
+    const res = await request(app).get('/admin/audit')
+      .set('Authorization', `Bearer ${sign(payload)}`);
+
+    expect(res.status).toBe(403);
+    expect(mockPrisma.auditLog.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('Auth middleware', () => {
+  test('valid token -> 200 on /auth/me', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+    const res = await request(app)
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${sign(payload)}`);
+    expect(res.status).toBe(200);
+    expect(res.body.user.role).toBe('Manager');
+  });
+
+  test('missing token -> 401', async () => {
+    const res = await request(app).get('/auth/me');
+    expect(res.status).toBe(401);
+  });
+
+  test('expired token -> 401', async () => {
+    const res = await request(app)
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${sign(payload, { expiresIn: '-1s' })}`);
+    expect(res.status).toBe(401);
+  });
+
+  test('tampered token -> 401', async () => {
+    const tampered = sign(payload).slice(0, -5) + 'XXXXX';
+    const res = await request(app)
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${tampered}`);
+    expect(res.status).toBe(401);
+  });
+
+  test('Intern -> 403 on admin route', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: ROLE_INTERN }));
+    const res = await request(app)
+      .get('/admin/users')
+      .set('Authorization', `Bearer ${sign({ ...payload, role: 'Intern' })}`);
+    expect(res.status).toBe(403);
+  });
+
+  test('Manager -> 403 on admin route', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+    const res = await request(app)
+      .get('/admin/users')
+      .set('Authorization', `Bearer ${sign(payload)}`);
+    expect(res.status).toBe(403);
+  });
+});
+
+describe('Login protection', () => {
+  test.each([
+    ['success', undefined, 200, {}],
+    ['failure', 'wrong_password', 401, {}],
+    ['failure', 'unknown_email', 401, null],
+    ['failure', 'missing_credentials', 400, null],
+    ['failure', 'account_deactivated', 403, { active: false }],
+    ['lockout', 'lockout_started', 401, { failed_login_attempts: 4 }],
+    ['lockout', 'account_locked', 401, { locked_until: new Date('2099-01-01') }],
+  ])('writes one %s audit row (%s)', async (status, reason, httpStatus, userFields) => {
+    const email = `${reason || 'success'}@test.com`;
+    const user = userFields && {
+      ...makeUser(),
+      email,
+      password_hash: bcrypt.hashSync('Password1!', 4),
+      failed_login_attempts: 0,
+      locked_until: null,
+      ...userFields,
+    };
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+    let password = 'Password1!';
+    if (reason === 'wrong_password' || reason === 'lockout_started') password = 'wrong';
+    if (reason === 'missing_credentials') password = undefined;
+
+    const res = await request(app).post('/auth/login')
+      .set('X-Request-Id', 'login-audit-test')
+      .set('User-Agent', 'auth-test')
+      .send({ email, password });
+
+    expect(res.status).toBe(httpStatus);
+    expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: `login.${status}`,
+        status,
+        actor_id: user?.id,
+        actor_email: user?.email,
+        org_id: user?.department.workspace.org_id,
+        workspace_id: user?.department.workspace_id,
+        resource_type: 'user',
+        resource_id: user?.id,
+        metadata: reason ? { status, reason } : { status },
+        ip: expect.any(String),
+        user_agent: 'auth-test',
+        request_id: 'login-audit-test',
+      }),
+    });
+  });
+
+  test('unknown emails and wrong passwords both run a bcrypt comparison at the same cost', async () => {
+    const passwordHash = bcrypt.hashSync('Password1!', 10);
+    mockPrisma.user.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      ...makeUser(),
+      password_hash: passwordHash,
+      failed_login_attempts: 0,
+      locked_until: null,
+    });
+    const compare = jest.spyOn(bcrypt, 'compare');
+
+    try {
+      const unknown = await request(app).post('/auth/login')
+        .send({ email: 'unknown@test.com', password: 'wrong' });
+      const known = await request(app).post('/auth/login')
+        .send({ email: 'a@test.com', password: 'wrong' });
+
+      expect(unknown.status).toBe(401);
+      expect(known.status).toBe(401);
+      expect(unknown.body).toEqual(known.body);
+      expect(compare).toHaveBeenCalledTimes(2);
+      const [[unknownPassword, dummyHash], [knownPassword, storedHash]] = compare.mock.calls;
+      expect(unknownPassword).toBe('wrong');
+      expect(knownPassword).toBe('wrong');
+      expect(storedHash).toBe(passwordHash);
+      expect(dummyHash).toMatch(/^\$2[aby]\$10\$[./A-Za-z0-9]{53}$/);
+      expect(bcrypt.getRounds(dummyHash)).toBe(bcrypt.getRounds(storedHash));
+    } finally {
+      compare.mockRestore();
+    }
+  });
+
+  test('unknown, locked, and wrong-password logins return the same response', async () => {
+    const user = {
+      ...makeUser(),
+      password_hash: bcrypt.hashSync('Password1!', 4),
+      failed_login_attempts: 0,
+      locked_until: null,
+    };
+    const lockedUntil = new Date(Date.now() + 60_000);
+    mockPrisma.user.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...user, locked_until: lockedUntil })
+      .mockResolvedValueOnce(user);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      for (const [email, password] of [
+        ['unknown@test.com', 'wrong'],
+        [user.email, 'Password1!'],
+        [user.email, 'wrong'],
+      ]) {
+        const res = await request(app).post('/auth/login').send({ email, password });
+        expect(res.status).toBe(401);
+        expect(res.body).toEqual({ error: 'Invalid email or password', code: 'INVALID_CREDENTIALS' });
+      }
+      expect(warn.mock.calls.map(([, details]) => details)).toEqual([
+        { reason: 'unknown_email' },
+        { reason: 'account_locked', user_id: user.id, locked_until: lockedUntil },
+        { reason: 'wrong_password', user_id: user.id, failed_login_attempts: 1, locked_until: null },
+      ]);
+      expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a wrong password after the lock expires counts as the first failure', async () => {
+    const user = {
+      ...makeUser(),
+      password_hash: bcrypt.hashSync('Password1!', 4),
+      failed_login_attempts: 5,
+      locked_until: new Date(Date.now() - 60_000),
+    };
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+
+    const res = await request(app)
+      .post('/auth/login')
+      .send({ email: user.email, password: 'wrong' });
+
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe('INVALID_CREDENTIALS');
+    expect(mockPrisma.user.update).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: user.id },
+      data: { failed_login_attempts: 1, locked_until: null },
+    });
+  });
+
+  test('deactivated account -> 403 ACCOUNT_DEACTIVATED', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: 'user-2',
+      email: 'off@test.com',
+      password_hash: bcrypt.hashSync('Password1!', 4),
+      active: false,
+    });
+    const res = await request(app)
+      .post('/auth/login')
+      .send({ email: 'off@test.com', password: 'Password1!' });
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('ACCOUNT_DEACTIVATED');
+  });
+
+  test('5 failed logins -> 6th attempt is rate limited (429)', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(null);
+    for (let i = 0; i < 5; i++) {
+      const res = await request(app)
+        .post('/auth/login')
+        .send({ email: 'locked@test.com', password: 'wrong' });
+      expect(res.status).toBe(401);
+    }
+    const res = await request(app)
+      .post('/auth/login')
+      .send({ email: 'locked@test.com', password: 'wrong' });
+    expect(res.status).toBe(429);
+    expect(res.body.code).toBe('RATE_LIMITED');
+  });
+});
+
+test('only one concurrent refresh can rotate the same token', async () => {
+  const record = {
+    id: 'refresh-1',
+    user_id: 'user-1',
+    user: makeUser(),
+    expires_at: new Date(Date.now() + 60_000),
+  };
+  // Both requests read the same row before either can consume it.
+  let lookups = 0;
+  let releaseLookups;
+  const bothLookups = new Promise((resolve) => { releaseLookups = resolve; });
+  mockPrisma.refreshToken.findUnique.mockImplementation(async () => {
+    lookups += 1;
+    if (lookups === 2) releaseLookups();
+    await bothLookups;
+    return record;
+  });
+  mockPrisma.refreshToken.deleteMany
+    .mockResolvedValueOnce({ count: 1 })
+    .mockResolvedValueOnce({ count: 0 });
+
+  const responses = await Promise.all([
+    request(app).post('/auth/refresh').send({ refresh_token: 'original-token' }),
+    request(app).post('/auth/refresh').send({ refresh_token: 'original-token' }),
+  ]);
+
+  expect(responses.map(({ status }) => status).sort()).toEqual([200, 401]);
+  const { access_token, refresh_token } = responses.find(({ status }) => status === 200).body;
+  expect(jwt.verify(access_token, process.env.JWT_SECRET)).toMatchObject({ user_id: record.user_id });
+  expect(refresh_token).toEqual(expect.any(String));
+  expect(refresh_token).not.toBe('original-token');
+  expect(mockPrisma.refreshToken.create).toHaveBeenCalledWith({
+    data: expect.objectContaining({
+      user_id: record.user_id,
+      token_hash: require('node:crypto').createHash('sha256').update(refresh_token).digest('hex'),
+    }),
+  });
+  expect(responses.find(({ status }) => status === 401).body).toEqual({ error: 'Invalid refresh token' });
+  expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledTimes(2);
+  expect(mockPrisma.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { id: record.id } });
+  expect(mockPrisma.refreshToken.create).toHaveBeenCalledTimes(1);
+});
+
+describe('Authentication audit events', () => {
+  const authorization = `Bearer ${sign(payload)}`;
+
+  beforeEach(() => {
+    mockPrisma.auditLog.create.mockClear();
+    mockPrisma.$transaction.mockResolvedValue([]);
+  });
+
+  function expectAuditEvent(action, targetId, secrets) {
+    expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
+    const [{ data }] = mockPrisma.auditLog.create.mock.calls[0];
+    expect(data).toMatchObject({
+      action,
+      actor_id: 'user-1',
+      org_id: 'org-1',
+      workspace_id: 'ws-1',
+      resource_type: 'user',
+      resource_id: targetId,
+    });
+    expect(data.metadata).toBeUndefined();
+    for (const secret of secrets) expect(JSON.stringify(data)).not.toContain(secret);
+  }
+
+  test('logs the session owner once when a refresh token is revoked', async () => {
+    mockPrisma.refreshToken.findUnique.mockResolvedValue({ id: 'refresh-1', user: makeUser() });
+    mockPrisma.refreshToken.deleteMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await request(app).post('/auth/logout').send({ refresh_token: 'private-refresh-token' }).expect(200);
+    }
+
+    expectAuditEvent('auth.logout', 'user-1', ['private-refresh-token']);
+  });
+
+  test('logs password change without either password', async () => {
+    const currentPassword = 'PreviousPass123';
+    const newPassword = 'ReplacementPass123';
+    const passwordHash = await bcrypt.hash(currentPassword, 4);
+    mockPrisma.user.findUnique.mockResolvedValue({ ...makeUser(), password_hash: passwordHash });
+
+    await request(app).post('/auth/change-password').set('Authorization', authorization)
+      .send({ current_password: currentPassword, new_password: newPassword }).expect(200);
+
+    expectAuditEvent('auth.password_change', 'user-1', [currentPassword, newPassword, passwordHash]);
+  });
+
+  test('logs the admin and target without the generated password', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({
+      role: { ...ROLE_MANAGER, permissions: ['users:manage'] },
+    }));
+    mockPrisma.user.findFirst.mockResolvedValue({ id: 'user-2', role: ROLE_MANAGER });
+    mockPrisma.organization.findFirst.mockResolvedValue(null);
+
+    const response = await request(app).post('/admin/users/user-2/reset-password')
+      .set('Authorization', authorization).expect(200);
+
+    expectAuditEvent('admin.password_reset', 'user-2', [response.body.temp_password]);
+  });
+});

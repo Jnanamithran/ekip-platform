@@ -1,0 +1,516 @@
+{
+  "model": "llama3.2:3b",
+  "ollama_version": "0.31.1",
+  "postgresql_version": 180006,
+  "options": {
+    "temperature": 0,
+    "seed": 42,
+    "num_ctx": 2048,
+    "num_predict": 512,
+    "num_gpu": 99
+  },
+  "digest": "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72",
+  "quantization": "Q4_K_M",
+  "model_vram_bytes": 2317730446,
+  "gpu_before_warmup": [
+    {
+      "name": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+      "total_mib": 6144,
+      "used_mib": 642
+    }
+  ],
+  "gpu_after_last_question": [
+    {
+      "name": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+      "total_mib": 6144,
+      "used_mib": 2991
+    }
+  ],
+  "warmup_load_duration_ns": 43139105300,
+  "summary": {
+    "correct": 16,
+    "total": 30,
+    "median_seconds": 2.257,
+    "p95_seconds": 4.692,
+    "output_tokens_per_second": 43.26
+  },
+  "questions": [
+    {
+      "id": "01",
+      "category": "Filters",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT id, name \nFROM customers \nWHERE region = 'North';\n```",
+      "wall_seconds": 1.781758,
+      "done_reason": "stop",
+      "load_duration_ns": 1256345900,
+      "prompt_tokens": 258,
+      "output_tokens": 19,
+      "output_duration_ns": 428517000
+    },
+    {
+      "id": "02",
+      "category": "Filters",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT o.id, o.ordered_on \nFROM orders o \nWHERE EXTRACT(MONTH FROM o.ordered_on) = 1 AND EXTRACT(YEAR FROM o.ordered_on) = 2025 \nORDER BY o.ordered_on ASC, o.id ASC;\n```",
+      "wall_seconds": 2.266329,
+      "done_reason": "stop",
+      "load_duration_ns": 728132000,
+      "prompt_tokens": 274,
+      "output_tokens": 61,
+      "output_duration_ns": 1415779000
+    },
+    {
+      "id": "03",
+      "category": "Filters",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT p.id, p.name \nFROM products p \nWHERE p.list_price BETWEEN 25 AND 32;\n```",
+      "wall_seconds": 1.786552,
+      "done_reason": "stop",
+      "load_duration_ns": 1114665100,
+      "prompt_tokens": 267,
+      "output_tokens": 27,
+      "output_duration_ns": 610273000
+    },
+    {
+      "id": "04",
+      "category": "Filters",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT o.id \nFROM orders o \nWHERE o.ordered_on >= '2025-02-01' AND o.shipped_on IS NULL; \n```",
+      "wall_seconds": 1.669973,
+      "done_reason": "stop",
+      "load_duration_ns": 785297600,
+      "prompt_tokens": 266,
+      "output_tokens": 36,
+      "output_duration_ns": 820712000
+    },
+    {
+      "id": "05",
+      "category": "Filters",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT p.id, p.name \nFROM products p \nWHERE p.category = 'Travel' \nORDER BY p.list_price DESC, p.id ASC \nLIMIT 3;\n```",
+      "wall_seconds": 2.268593,
+      "done_reason": "stop",
+      "load_duration_ns": 1213676500,
+      "prompt_tokens": 273,
+      "output_tokens": 39,
+      "output_duration_ns": 991127000
+    },
+    {
+      "id": "06",
+      "category": "Joins",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT o.id, c.name \nFROM orders o \nJOIN customers c ON o.customer_id = c.id \nWHERE o.status = 'cancelled';\n```",
+      "wall_seconds": 1.495775,
+      "done_reason": "stop",
+      "load_duration_ns": 639431700,
+      "prompt_tokens": 259,
+      "output_tokens": 34,
+      "output_duration_ns": 788965000
+    },
+    {
+      "id": "07",
+      "category": "Joins",
+      "status": "invalid output",
+      "fixture_outcomes": [],
+      "output": "`SELECT DISTINCT T1.id FROM orders AS T1 JOIN order_items AS T2 ON T1.id = T2.order_id JOIN products AS T3 ON T2.product_id = T3.id WHERE T3.name = 'Stand' AND T1.status = 'completed';`",
+      "wall_seconds": 2.14833,
+      "done_reason": "stop",
+      "load_duration_ns": 718427100,
+      "prompt_tokens": 262,
+      "output_tokens": 58,
+      "output_duration_ns": 1347803000
+    },
+    {
+      "id": "08",
+      "category": "Joins",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT p.name, oi.quantity, oi.unit_price \nFROM order_items oi \nJOIN products p ON oi.product_id = p.id \nWHERE oi.order_id = 219;\n```",
+      "wall_seconds": 1.538233,
+      "done_reason": "stop",
+      "load_duration_ns": 622497300,
+      "prompt_tokens": 266,
+      "output_tokens": 40,
+      "output_duration_ns": 860246000
+    },
+    {
+      "id": "09",
+      "category": "Joins",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT DISTINCT c.id, c.name \nFROM customers c \nJOIN orders o ON c.id = o.customer_id \nJOIN order_items oi ON o.id = oi.order_id \nJOIN products p ON oi.product_id = p.id \nWHERE p.category = 'Travel' OR p.category IS NULL; \n```",
+      "wall_seconds": 2.370774,
+      "done_reason": "stop",
+      "load_duration_ns": 661029900,
+      "prompt_tokens": 270,
+      "output_tokens": 65,
+      "output_duration_ns": 1631482000
+    },
+    {
+      "id": "10",
+      "category": "Joins",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT o.id AS order_id, c.region, p.name \nFROM orders o \nJOIN customers c ON o.customer_id = c.id \nJOIN order_items oi ON o.id = oi.order_id \nJOIN products p ON oi.product_id = p.id \nWHERE o.status = 'Shipped' AND o.ordered_on BETWEEN '2025-02-01' AND '2025-02-28';\n```",
+      "wall_seconds": 3.286095,
+      "done_reason": "stop",
+      "load_duration_ns": 1027453600,
+      "prompt_tokens": 273,
+      "output_tokens": 87,
+      "output_duration_ns": 2189252000
+    },
+    {
+      "id": "11",
+      "category": "Aggregations",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT \n    o.status,\n    COUNT(o.id) AS order_count\nFROM \n    orders o\nWHERE \n    EXTRACT(MONTH FROM o.ordered_on) = 1 AND EXTRACT(YEAR FROM o.ordered_on) = 2025\nGROUP BY \n    o.status;\n```",
+      "wall_seconds": 2.2887,
+      "done_reason": "stop",
+      "load_duration_ns": 527003400,
+      "prompt_tokens": 267,
+      "output_tokens": 66,
+      "output_duration_ns": 1699896000
+    },
+    {
+      "id": "12",
+      "category": "Aggregations",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT \n  p.category,\n  SUM(oio.quantity) AS total_units_sold\nFROM \n  order_items oio\nJOIN \n  orders o ON oio.order_id = o.id\nJOIN \n  customers c ON o.customer_id = c.id\nJOIN \n  products p ON oio.product_id = p.id\nWHERE \n  o.status = 'Shipped'\nGROUP BY \n  p.category\nHAVING \n  SUM(oio.quantity) > 0;\n```",
+      "wall_seconds": 2.915532,
+      "done_reason": "stop",
+      "load_duration_ns": 427473300,
+      "prompt_tokens": 265,
+      "output_tokens": 101,
+      "output_duration_ns": 2428277000
+    },
+    {
+      "id": "13",
+      "category": "Aggregations",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT \n    c.id,\n    COUNT(o.id) AS num_completed_orders\nFROM \n    customers c\nLEFT JOIN \n    orders o ON c.id = o.customer_id\nGROUP BY \n    c.id;\n```",
+      "wall_seconds": 2.182365,
+      "done_reason": "stop",
+      "load_duration_ns": 961833800,
+      "prompt_tokens": 268,
+      "output_tokens": 48,
+      "output_duration_ns": 1124358000
+    },
+    {
+      "id": "14",
+      "category": "Aggregations",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT \n    c.region,\n    SUM(oi.quantity * oi.unit_price) AS revenue\nFROM \n    customers c\nJOIN \n    orders o ON c.id = o.customer_id\nJOIN \n    order_items oi ON o.id = oi.order_id\nWHERE \n    oi.quantity > 0 AND o.status = 'Shipped'\nGROUP BY \n    c.region\nORDER BY \n    revenue DESC;\n```",
+      "wall_seconds": 4.691883,
+      "done_reason": "stop",
+      "load_duration_ns": 2410231100,
+      "prompt_tokens": 279,
+      "output_tokens": 87,
+      "output_duration_ns": 2054987000
+    },
+    {
+      "id": "15",
+      "category": "Aggregations",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT \n    c.id,\n    COUNT(o.id) AS total_orders_2025\nFROM \n    customers c\nJOIN \n    orders o ON c.id = o.customer_id\nWHERE \n    o.ordered_on >= '2025-01-01' AND o.ordered_on < '2026-01-01'\nGROUP BY \n    c.id\nHAVING \n    COUNT(o.id) > 1;\n```",
+      "wall_seconds": 2.925282,
+      "done_reason": "stop",
+      "load_duration_ns": 789960000,
+      "prompt_tokens": 275,
+      "output_tokens": 91,
+      "output_duration_ns": 2067755999
+    },
+    {
+      "id": "16",
+      "category": "Dates",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT \n    o.id,\n    (o.shipped_on - o.ordered_on) :: integer AS elapsed_days\nFROM \n    orders o\nWHERE \n    o.shipped_on IS NOT NULL;\n```",
+      "wall_seconds": 1.656688,
+      "done_reason": "stop",
+      "load_duration_ns": 495554800,
+      "prompt_tokens": 272,
+      "output_tokens": 46,
+      "output_duration_ns": 1091394000
+    },
+    {
+      "id": "17",
+      "category": "Dates",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT \n    EXTRACT(MONTH FROM o.ordered_on) AS month,\n    EXTRACT(DAY FROM MIN(o.ordered_on)) AS first_day,\n    COUNT(*) AS order_count\nFROM \n    orders o\nWHERE \n    EXTRACT(YEAR FROM o.ordered_on) = 2025\nGROUP BY \n    EXTRACT(MONTH FROM o.ordered_on)\nORDER BY \n    month ASC;\n```",
+      "wall_seconds": 2.656025,
+      "done_reason": "stop",
+      "load_duration_ns": 511133600,
+      "prompt_tokens": 282,
+      "output_tokens": 91,
+      "output_duration_ns": 2085485999
+    },
+    {
+      "id": "18",
+      "category": "Dates",
+      "status": "SQL error",
+      "fixture_outcomes": [
+        "SQL error (42703) column \"order_id\" does not exist",
+        "SQL error (42703) column \"order_id\" does not exist"
+      ],
+      "output": "```sql\nSELECT o.id \nFROM orders o \nJOIN (\n  SELECT order_id, MIN(shipped_on) AS shipped_month \n  FROM orders \n  GROUP BY order_id\n) s ON o.id = s.order_id \nWHERE EXTRACT(MONTH FROM o.shipped_on) > EXTRACT(MONTH FROM o.ordered_on);\n```",
+      "wall_seconds": 2.216897,
+      "done_reason": "stop",
+      "load_duration_ns": 473986900,
+      "prompt_tokens": 268,
+      "output_tokens": 73,
+      "output_duration_ns": 1684684000
+    },
+    {
+      "id": "19",
+      "category": "Dates",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT c.id, MIN(o.ordered_on) AS earliest_order_date\nFROM customers c\nJOIN orders o ON c.id = o.customer_id\nWHERE o.ordered_on >= '2025-01-01'\nGROUP BY c.id\nORDER BY earliest_order_date ASC;\n```",
+      "wall_seconds": 2.246691,
+      "done_reason": "stop",
+      "load_duration_ns": 827632200,
+      "prompt_tokens": 272,
+      "output_tokens": 61,
+      "output_duration_ns": 1362146000
+    },
+    {
+      "id": "20",
+      "category": "Dates",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT \n    c.id,\n    COUNT(DISTINCT o.id) AS num_orders_within_30_days\nFROM \n    customers c\nJOIN \n    orders o ON c.id = o.customer_id\nWHERE \n    c.signup_date BETWEEN '2025-01-01' AND '2025-01-31'\nGROUP BY \n    c.id\nORDER BY \n    c.id;\n```",
+      "wall_seconds": 2.468784,
+      "done_reason": "stop",
+      "load_duration_ns": 470963600,
+      "prompt_tokens": 295,
+      "output_tokens": 84,
+      "output_duration_ns": 1927755000
+    },
+    {
+      "id": "21",
+      "category": "Subqueries",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT c.id, c.name \nFROM customers c \nLEFT JOIN orders o ON c.id = o.customer_id \nWHERE o.customer_id IS NULL;\n```",
+      "wall_seconds": 1.268779,
+      "done_reason": "stop",
+      "load_duration_ns": 431043200,
+      "prompt_tokens": 261,
+      "output_tokens": 35,
+      "output_duration_ns": 777339000
+    },
+    {
+      "id": "22",
+      "category": "Subqueries",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT p.id, p.name \nFROM products p \nWHERE p.id NOT IN (\n  SELECT oi.product_id \n  FROM order_items oi \n  JOIN orders o ON oi.order_id = o.id \n  WHERE o.status = 'shipped'\n)\n```",
+      "wall_seconds": 1.896925,
+      "done_reason": "stop",
+      "load_duration_ns": 602348000,
+      "prompt_tokens": 270,
+      "output_tokens": 56,
+      "output_duration_ns": 1225873000
+    },
+    {
+      "id": "23",
+      "category": "Subqueries",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT p.id, p.list_price \nFROM products p \nJOIN (\n  SELECT category, AVG(list_price) AS avg_list_price \n  FROM products \n  GROUP BY category \n) c ON p.category = c.category \nWHERE p.list_price > c.avg_list_price;\n```",
+      "wall_seconds": 1.934345,
+      "done_reason": "stop",
+      "load_duration_ns": 428335300,
+      "prompt_tokens": 274,
+      "output_tokens": 60,
+      "output_duration_ns": 1421619000
+    },
+    {
+      "id": "24",
+      "category": "Subqueries",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT DISTINCT c.id \nFROM customers c \nJOIN orders o ON c.id = o.customer_id \nWHERE o.status = 'Shipped' AND o.id NOT IN (\n  SELECT oi.order_id \n  FROM order_items oi \n  JOIN orders or2 ON oi.order_id = or2.id \n  WHERE or2.status = 'Delivered'\n)\n```",
+      "wall_seconds": 2.245819,
+      "done_reason": "stop",
+      "load_duration_ns": 375290300,
+      "prompt_tokens": 270,
+      "output_tokens": 76,
+      "output_duration_ns": 1817817000
+    },
+    {
+      "id": "25",
+      "category": "Subqueries",
+      "status": "SQL error",
+      "fixture_outcomes": [
+        "SQL error (42P01) missing FROM-clause entry for table \"oi\"",
+        "SQL error (42P01) missing FROM-clause entry for table \"oi\""
+      ],
+      "output": "```sql\nSELECT \n    o.id,\n    SUM(oi.quantity * oi.unit_price) AS order_value\nFROM \n    orders o\nJOIN \n    customers c ON o.customer_id = c.id\nWHERE \n    o.status = 'Shipped'\nGROUP BY \n    o.id\nHAVING \n    SUM(oi.quantity * oi.unit_price) > (\n        SELECT \n            AVG(SUM(oi2.quantity * oi2.unit_price))\n        FROM \n            orders o2\n        JOIN \n            customers c2 ON o2.customer_id = c2.id\n        WHERE \n            o2.status = 'Shipped'\n    )\n```",
+      "wall_seconds": 3.524149,
+      "done_reason": "stop",
+      "load_duration_ns": 475314700,
+      "prompt_tokens": 291,
+      "output_tokens": 132,
+      "output_duration_ns": 2964721000
+    },
+    {
+      "id": "26",
+      "category": "Ranking",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT c.id AS customer_id, o.id AS order_id\nFROM customers c\nJOIN (\n  SELECT customer_id, MAX(id) AS max_order_id\n  FROM orders\n  GROUP BY customer_id\n) m ON c.id = m.customer_id\nJOIN orders o ON m.customer_id = o.customer_id AND m.max_order_id = o.id;\n```",
+      "wall_seconds": 2.239192,
+      "done_reason": "stop",
+      "load_duration_ns": 413701400,
+      "prompt_tokens": 278,
+      "output_tokens": 77,
+      "output_duration_ns": 1766977000
+    },
+    {
+      "id": "27",
+      "category": "Ranking",
+      "status": "correct",
+      "fixture_outcomes": [
+        "match",
+        "match"
+      ],
+      "output": "```sql\nSELECT p.category, p.id AS product_id, p.list_price\nFROM products p\nWHERE (p.category, p.list_price) IN (\n  SELECT p1.category, MAX(p1.list_price)\n  FROM products p1\n  GROUP BY p1.category\n)\nORDER BY p.list_price DESC;\n```",
+      "wall_seconds": 2.517687,
+      "done_reason": "stop",
+      "load_duration_ns": 900595900,
+      "prompt_tokens": 270,
+      "output_tokens": 67,
+      "output_duration_ns": 1557094000
+    },
+    {
+      "id": "28",
+      "category": "Ranking",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT \n    o.id AS order_id,\n    EXTRACT(YEAR FROM o.ordered_on) AS order_year,\n    EXTRACT(MONTH FROM o.ordered_on) AS order_month,\n    COUNT(CASE WHEN o.status = 'Shipped' THEN 1 END) OVER (PARTITION BY o.customer_id ORDER BY o.ordered_on ASC) AS completed_orders_count\nFROM \n    orders o\nWHERE \n    o.customer_id = 11 AND EXTRACT(YEAR FROM o.ordered_on) IN (EXTRACT(YEAR FROM CURRENT_DATE), EXTRACT(YEAR FROM CURRENT_DATE) - 1)\nGROUP BY \n    o.id, EXTRACT(YEAR FROM o.ordered_on), EXTRACT(MONTH FROM o.ordered_on)\nORDER BY \n    o.ordered_on ASC, o.id ASC;\n```",
+      "wall_seconds": 7.62921,
+      "done_reason": "stop",
+      "load_duration_ns": 3664402800,
+      "prompt_tokens": 283,
+      "output_tokens": 173,
+      "output_duration_ns": 3774760000
+    },
+    {
+      "id": "29",
+      "category": "Ranking",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT \n    o.id AS order_id,\n    (o.ordered_on - c.signup_date) * 365 + (o.ordered_on - c.signup_date) % 365 AS days_since_previous_order\nFROM \n    orders o\nJOIN \n    customers c ON o.customer_id = c.id\nWHERE \n    o.id > (SELECT MIN(id) FROM orders WHERE customer_id = c.id)\nORDER BY \n    o.ordered_on, o.id ASC;\n```",
+      "wall_seconds": 2.80788,
+      "done_reason": "stop",
+      "load_duration_ns": 557488900,
+      "prompt_tokens": 290,
+      "output_tokens": 100,
+      "output_duration_ns": 2178885000
+    },
+    {
+      "id": "30",
+      "category": "Ranking",
+      "status": "wrong result",
+      "fixture_outcomes": [
+        "wrong result",
+        "wrong result"
+      ],
+      "output": "```sql\nSELECT \n    p.id,\n    SUM(oi.quantity) AS total_units_sold\nFROM \n    order_items oi\nJOIN \n    orders o ON oi.order_id = o.id\nJOIN \n    customers c ON o.customer_id = c.id\nJOIN \n    products p ON oi.product_id = p.id\nGROUP BY \n    p.id\nORDER BY \n    total_units_sold DESC, p.id ASC\nLIMIT 3;\n```",
+      "wall_seconds": 2.559155,
+      "done_reason": "stop",
+      "load_duration_ns": 469724200,
+      "prompt_tokens": 283,
+      "output_tokens": 92,
+      "output_duration_ns": 2026671000
+    }
+  ]
+}
