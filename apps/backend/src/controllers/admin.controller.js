@@ -955,7 +955,25 @@ async function deleteDepartment(req, res) {
   }
 }
 
+async function listAuditLogs(req, res, next) {
+  const orgId = req.user.org_id;
+  if (!orgId) {
+    return res.status(403).json({ error: 'You do not have permission to do this' });
+  }
+
+  try {
+    const rows = await prisma.auditLog.findMany({
+      where: { org_id: orgId },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+    });
+    return res.json({ rows });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
+  listAuditLogs,
   updateUser,
   resetPassword,
   deactivateUser,
