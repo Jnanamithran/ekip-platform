@@ -72,6 +72,40 @@ beforeEach(() => {
   mockPrisma.user.update.mockReset();
 });
 
+describe('POST /ai/sql/ask', () => {
+  const body = { question: 'How many orders?', data_source_id: 'orders' };
+
+  test('denies document-only roles before reaching the SQL service', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: ROLE_INTERN }));
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: {} });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(403);
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test.each([false, true])('uses the authenticated tenant for a permitted role (owner=%s)', async (isOwner) => {
+    const role = { ...ROLE_MANAGER, permissions: isOwner ? [] : ['data:query'] };
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role, isOwner }));
+    const result = { rows: [], row_count: 0 };
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`)
+        .send({ ...body, tenant: { org_id: 'other-org', workspace_id: 'other-workspace' } })
+        .expect(200, result);
+      expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/sql\/ask$/), {
+        ...body, tenant: { org_id: 'org-1', workspace_id: 'ws-1' },
+      }, expect.any(Object));
+    } finally {
+      post.mockRestore();
+    }
+  });
+});
+
 describe('GET /admin/audit', () => {
   const auditRole = { ...ROLE_MANAGER, permissions: ['audit:view'] };
 
