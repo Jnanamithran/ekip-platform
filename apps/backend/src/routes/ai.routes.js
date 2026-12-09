@@ -25,8 +25,8 @@ router.post('/ask', requirePermission('documents:search'), queryLimiter, aiContr
 router.post('/sql/ask', requirePermission('data:query'), queryLimiter, aiController.askSql);
 router.post('/ask/progress', requirePermission('documents:search'), aiController.updateAskProgress);
 router.get('/ask/progress/:requestId', requirePermission('documents:search'), aiController.getAskProgress);
-router.get('/history', requirePermission('documents:search'), aiController.listAnswerHistory);
-router.delete('/history', requirePermission('documents:search'), aiController.clearAnswerHistory);
+router.get('/history', requireAnyPermission('documents:search', 'data:query'), aiController.listAnswerHistory);
+router.delete('/history', requireAnyPermission('documents:search', 'data:query'), aiController.clearAnswerHistory);
 
 // Upload and process a document (ingestion pipeline)
 router.post(

@@ -81,18 +81,15 @@ async function askSql(req, res) {
     return res.status(403).json({ error: 'SQL queries require an organization and workspace' });
   }
 
+  const sourceId = dataSourceId.trim();
+  let result;
   try {
-    const sourceId = dataSourceId.trim();
     const response = await axios.post(`${AI_SERVICE_URL}/sql/ask`, {
       question: question.trim(),
       data_source_id: sourceId,
       tenant: { org_id, workspace_id },
     }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
-    const { sql, row_count } = response.data || {};
-    if (typeof sql === 'string' && sql.trim() && Number.isInteger(row_count) && row_count >= 0) {
-      await audit.log(req, 'sql.query', { type: 'data_source', id: sourceId }, { sql, row_count });
-    }
-    return res.json(response.data);
+    result = response.data;
   } catch (err) {
     const status = err.response?.status;
     if (status >= 400 && status < 500 && status !== 401) {
@@ -102,6 +99,36 @@ async function askSql(req, res) {
     return res.status(timedOut ? 504 : 502).json({
       error: timedOut ? 'SQL query timed out' : 'SQL query service unavailable',
     });
+  }
+
+  const { sql, row_count } = result || {};
+  if (typeof sql !== 'string' || !sql.trim()) {
+    return res.json(result);
+  }
+  if (Number.isInteger(row_count) && row_count >= 0) {
+    await audit.log(req, 'sql.query', { type: 'data_source', id: sourceId }, { sql, row_count });
+  }
+
+  try {
+    const history = await prisma.aiAnswerHistory.create({
+      data: {
+        request_id: randomUUID(),
+        user_id: req.user.user_id,
+        question: question.trim(),
+        answer: result.summary,
+        sql,
+        org_id,
+        workspace_id,
+        sources: [],
+        model: '',
+        has_answer: true,
+      },
+      select: { id: true, created_at: true },
+    });
+    return res.json({ ...result, history_id: history.id, created_at: history.created_at });
+  } catch (err) {
+    console.error('[ai] SQL answer history write failed', { code: err.code });
+    return res.status(500).json({ error: 'SQL answer could not be saved to history' });
   }
 }
 
@@ -219,8 +246,16 @@ async function ask(req, res) {
 
 async function listAnswerHistory(req, res) {
   try {
+    const { user_id, org_id, workspace_id, permissions, is_owner } = req.user;
+    const answerScopes = [];
+    if (is_owner || permissions.includes('documents:search')) {
+      answerScopes.push({ sql: null });
+    }
+    if (org_id && workspace_id && (is_owner || permissions.includes('data:query'))) {
+      answerScopes.push({ sql: { not: null }, org_id, workspace_id });
+    }
     const entries = await prisma.aiAnswerHistory.findMany({
-      where: { user_id: req.user.user_id },
+      where: { user_id, OR: answerScopes },
       orderBy: { created_at: 'desc' },
       take: 100,
     });
@@ -256,9 +291,11 @@ async function listAnswerHistory(req, res) {
             sources,
             model: entry.model,
             has_answer: entry.has_answer,
-            answer_summary: sources.length
-              ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${documentCount} document${documentCount === 1 ? '' : 's'}.`
-              : 'No supporting passages were found in the documents available to you.',
+            ...(entry.sql ? { sql: entry.sql, summary: entry.answer } : {
+              answer_summary: sources.length
+                ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${documentCount} document${documentCount === 1 ? '' : 's'}.`
+                : 'No supporting passages were found in the documents available to you.',
+            }),
           },
         };
       }),
