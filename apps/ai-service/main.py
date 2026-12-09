@@ -123,9 +123,11 @@ class SqlAskRequest(BaseModel):
 
 class SqlAskResponse(BaseModel):
     sql: str | None
+    columns: list[str]
     rows: list[dict[str, JsonValue]]
     row_count: int
     truncated: bool = False
+    chart_hint: None = None
 
     @computed_field
     @property
@@ -362,6 +364,7 @@ def ask_sql(
     if source is None:
         return SqlAskResponse(
             sql=None,
+            columns=[],
             rows=[],
             row_count=0,
         )
@@ -369,16 +372,17 @@ def ask_sql(
         raise HTTPException(status_code=403, detail='SQL queries require an organization and workspace')
 
     try:
-        sql, rows = query_with_retry(request.question, request.data_source_id, source, request.tenant)
+        sql, result = query_with_retry(request.question, request.data_source_id, source, request.tenant)
     except SqlValidationError as error:
         raise HTTPException(status_code=502, detail='Generated SQL failed validation') from error
     except SqlExecutionError as error:
         raise HTTPException(status_code=502, detail='SQL query failed after one retry') from error
 
-    truncated = len(rows) > SQL_RESULT_ROW_LIMIT
-    rows = rows[:SQL_RESULT_ROW_LIMIT]
+    truncated = len(result.rows) > SQL_RESULT_ROW_LIMIT
+    rows = result.rows[:SQL_RESULT_ROW_LIMIT]
     return SqlAskResponse(
         sql=sql,
+        columns=result.columns,
         rows=rows,
         row_count=len(rows),
         truncated=truncated,

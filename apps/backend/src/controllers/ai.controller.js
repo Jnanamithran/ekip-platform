@@ -69,6 +69,34 @@ async function health(req, res) {
   }
 }
 
+function isJsonObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isStructuredSqlResult(result) {
+  if (!isJsonObject(result)) return false;
+  const { columns, rows, truncated, chart_hint: chartHint } = result;
+  if (
+    !Array.isArray(columns) || !columns.every((column) => typeof column === 'string') ||
+    !Array.isArray(rows) || typeof truncated !== 'boolean'
+  ) return false;
+
+  const columnNames = new Set(columns);
+  if (columnNames.size !== columns.length) return false;
+  if (!rows.every((row) =>
+    isJsonObject(row) &&
+    Object.keys(row).length === columns.length &&
+    columns.every((column) => Object.hasOwn(row, column))
+  )) return false;
+
+  if (chartHint === null) return true;
+  return isJsonObject(chartHint) &&
+    ['bar', 'line', 'pie'].includes(chartHint.type) &&
+    columnNames.has(chartHint.label_column) &&
+    columnNames.has(chartHint.value_column) &&
+    rows.every((row) => Number.isFinite(row[chartHint.value_column]));
+}
+
 async function askSql(req, res) {
   const { question, data_source_id: dataSourceId } = req.body || {};
   if (typeof question !== 'string' || !question.trim() ||
@@ -87,7 +115,11 @@ async function askSql(req, res) {
       data_source_id: dataSourceId.trim(),
       tenant: { org_id, workspace_id },
     }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
-    return res.json(response.data);
+    const result = response.data;
+    if (!isStructuredSqlResult(result)) {
+      return res.status(502).json({ error: 'SQL query service returned an invalid result' });
+    }
+    return res.json(result);
   } catch (err) {
     const status = err.response?.status;
     if (status >= 400 && status < 500 && status !== 401) {

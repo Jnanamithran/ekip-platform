@@ -109,10 +109,9 @@ request/progress information as used by the backend.
 
 #### Structured SQL results
 
-The planned structured result for `POST /sql/ask` carries the data for the
-results table and chart. The current endpoint returns `sql`, `rows`,
-`row_count`, `truncated`, and `summary`. It returns up to 100 rows in query
-result order. `row_count` counts the rows included in the response.
+The structured result for `POST /sql/ask` carries the data for the results table
+and chart, alongside `sql`, `row_count`, and `summary`. It returns up to 100 rows
+in query result order. `row_count` counts the rows included in the response.
 Set `SQL_MAX_ROWS` to control how many rows a generated PostgreSQL query can
 return before the response cap is applied. The query cap defaults to 1,000.
 

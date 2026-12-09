@@ -6,9 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
-from pydantic import JsonValue
-
-from data_sources.postgres import SqlExecutionError, execute_read_only_query
+from data_sources.postgres import SqlExecutionError, SqlQueryResult, execute_read_only_result
 from generation.generator import DEFAULT_MODEL, OLLAMA_CLIENT
 from generation.schema_prompt import DatabaseSchema
 from generation.sql_prompt import build_sql_prompt
@@ -33,7 +31,7 @@ class SqlDataSource:
     """
 
     schema: DatabaseSchema | str
-    execute: Callable[[str, tuple[str, ...]], list[dict[str, JsonValue]]]
+    execute: Callable[[str, tuple[str, ...]], SqlQueryResult]
     default_schema: str = 'public'
 
     @classmethod
@@ -44,7 +42,7 @@ class SqlDataSource:
         """Build an executor for a PostgreSQL source the caller has authorized."""
         return cls(
             schema=schema,
-            execute=partial(execute_read_only_query, dsn, statement_timeout_ms=statement_timeout_ms),
+            execute=partial(execute_read_only_result, dsn, statement_timeout_ms=statement_timeout_ms),
             default_schema=default_schema,
         )
 
@@ -63,7 +61,7 @@ def _generate_sql(prompt: str) -> str:
 
 def query_with_retry(
     question: str, data_source_id: str, source: SqlDataSource, tenant: SqlTenantScope,
-) -> tuple[str, list[dict[str, JsonValue]]]:
+) -> tuple[str, SqlQueryResult]:
     max_rows = int(os.getenv("SQL_MAX_ROWS", "1000"))
     if not 0 < max_rows <= 2**63 - 1:
         raise ValueError("SQL_MAX_ROWS must be a positive PostgreSQL bigint")

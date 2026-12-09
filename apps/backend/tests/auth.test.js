@@ -122,6 +122,7 @@ describe('GET /admin/audit', () => {
 
 describe('POST /ai/sql/ask', () => {
   const body = { question: 'How many orders?', data_source_id: 'orders' };
+  const emptyResult = { columns: ['total'], rows: [], truncated: false, chart_hint: null };
 
   test('denies document-only roles before reaching the SQL service', async () => {
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: ROLE_INTERN }));
@@ -138,7 +139,7 @@ describe('POST /ai/sql/ask', () => {
   test.each([false, true])('uses the authenticated tenant for a permitted role (owner=%s)', async (isOwner) => {
     const role = { ...ROLE_MANAGER, permissions: isOwner ? [] : ['data:query'] };
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role, isOwner }));
-    const result = { rows: [], row_count: 0 };
+    const result = { ...emptyResult, row_count: 0 };
     const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
     try {
       await request(app).post('/ai/sql/ask')
@@ -148,6 +149,50 @@ describe('POST /ai/sql/ask', () => {
       expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/sql\/ask$/), {
         ...body, tenant: { org_id: 'org-1', workspace_id: 'ws-1' },
       }, expect.any(Object));
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  const chartResult = {
+    columns: ['region', 'total'],
+    rows: [{ region: 'North', total: 42 }],
+    truncated: true,
+    chart_hint: { type: 'bar', label_column: 'region', value_column: 'total' },
+  };
+
+  test('returns a valid chart result unchanged', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: chartResult });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200, chartResult);
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test.each([
+    ['non-object result', null],
+    ['missing columns', { ...emptyResult, columns: undefined }],
+    ['duplicate columns', { ...emptyResult, columns: ['total', 'total'] }],
+    ['non-string column', { ...emptyResult, columns: [1] }],
+    ['missing rows', { ...emptyResult, rows: undefined }],
+    ['array row', { ...emptyResult, rows: [[1]] }],
+    ['missing row key', { ...chartResult, rows: [{ region: 'North' }] }],
+    ['extra row key', { ...emptyResult, rows: [{ total: null, extra: 1 }] }],
+    ['non-boolean truncated', { ...emptyResult, truncated: 'false' }],
+    ['missing chart hint', { ...emptyResult, chart_hint: undefined }],
+    ['unsupported chart type', { ...chartResult, chart_hint: { ...chartResult.chart_hint, type: 'scatter' } }],
+    ['unknown chart column', { ...chartResult, chart_hint: { ...chartResult.chart_hint, value_column: 'other' } }],
+    ['non-numeric chart value', { ...chartResult, rows: [{ region: 'North', total: '42' }] }],
+  ])('returns 502 for %s', async (_name, result) => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body)
+        .expect(502, { error: 'SQL query service returned an invalid result' });
     } finally {
       post.mockRestore();
     }
