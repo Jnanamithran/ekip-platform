@@ -850,3 +850,40 @@ def test_ask_preserves_gapped_and_ranged_source_numbers(monkeypatch, answer, sou
     assert [(s["source_num"], s["id"], s["page"]) for s in result["sources"]] == [
         (i, f"chunk-{i}", i * 2) for i in source_numbers
     ]
+
+
+
+def test_configured_sql_source_applies_wire_grants(sql_ask_client, monkeypatch):
+    schema = {"tables": [
+        {"name": "orders", "columns": [
+            {"name": name, "data_type": "text"}
+            for name in ("id", "private_note", "org_id", "workspace_id")
+        ]},
+        {"name": "invoices", "columns": [{"name": "code", "data_type": "text"}]},
+    ]}
+    connect = MagicMock()
+    monkeypatch.setattr(main.psycopg, "connect", connect)
+    monkeypatch.setattr(main, "introspect_schema", lambda _: schema)
+    execute = Mock(return_value=SqlQueryResult(["id"], [{"id": "1"}]))
+    monkeypatch.setattr(sql_query, "execute_read_only_result", execute)
+    chat = Mock(return_value={"message": {"content": "SELECT id FROM orders"}})
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, "chat", chat)
+
+    response = sql_ask_client.post("/sql/ask", json={
+        "question": "List order identifiers", "data_source_id": "orders", "tenant": SQL_TENANT,
+        "source": {
+            "connection": {
+                "host": "fixture.test", "port": 5432, "database": "fixture",
+                "user": "reader", "password": "example-only",
+            },
+            "grants": [{"schema_name": "public", "table_name": "orders", "columns": ["id"]}],
+        },
+    })
+
+    assert response.status_code == 200
+    assert response.json()["rows"] == [{"id": "1"}]
+    prompt = chat.call_args.kwargs["messages"][1]["content"]
+    assert 'Table "orders" ("id" "text")' in prompt
+    assert "private_note" not in prompt and "invoices" not in prompt
+    assert "example-only" not in prompt
+    assert execute.call_args.args[2] == ("org-1", "workspace-1")

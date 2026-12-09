@@ -146,10 +146,22 @@ class AskResponse(BaseModel):
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
 
 
+class SqlTableGrant(BaseModel):
+    schema_name: str
+    table_name: str
+    columns: list[str] | None
+
+
+class SqlSourceConfiguration(BaseModel):
+    connection: DataSourceConnection
+    grants: list[SqlTableGrant] | None
+
+
 class SqlAskRequest(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     data_source_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     tenant: SqlTenantScope | None = None
+    source: SqlSourceConfiguration | None = None
 
 
 class SqlAskResponse(BaseModel):
@@ -381,9 +393,39 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
 # Routes
 # ---------------------------------------------------------------------------
 
-def get_sql_data_source(request: SqlAskRequest) -> SqlDataSource | None:
-    """Resolve a source and caller grants from trusted backend authorization."""
-    return None
+def get_sql_data_source(
+    request: SqlAskRequest,
+    _service_key: None = Depends(require_backend_service_key),
+) -> SqlDataSource | None:
+    """Resolve a source and grants supplied by the authenticated backend."""
+    if request.source is None:
+        return None
+    if request.tenant is None:
+        raise HTTPException(status_code=403, detail="SQL queries require an organization and workspace")
+
+    connection = request.source.connection
+    dsn = psycopg.conninfo.make_conninfo(
+        host=connection.host,
+        port=connection.port,
+        dbname=connection.database,
+        user=connection.user,
+        password=connection.password.get_secret_value(),
+        connect_timeout=5,
+        options="-c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog",
+    )
+    try:
+        with psycopg.connect(dsn) as database:
+            schema = introspect_schema(database)
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=502, detail="Could not read the data source schema") from exc
+
+    grants = request.source.grants
+    return SqlDataSource.postgres(
+        schema, dsn, grants=None if grants is None else {
+            (grant.schema_name, grant.table_name): None if grant.columns is None else set(grant.columns)
+            for grant in grants
+        },
+    )
 
 
 @app.post('/sql/ask', response_model=SqlAskResponse)

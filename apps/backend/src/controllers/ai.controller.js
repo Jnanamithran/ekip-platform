@@ -5,6 +5,7 @@ const path = require('path');
 const { randomUUID } = require('crypto');
 const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
+const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
 const {
   documentAccessWhere,
   qdrantAccessFilter,
@@ -110,16 +111,29 @@ async function askSql(req, res) {
   }
 
   const sourceId = dataSourceId.trim();
+  let source;
+  try {
+    source = await resolveSqlSource(prisma, req.user, sourceId);
+  } catch {
+    return res.status(500).json({ error: 'Could not read saved data source credentials' });
+  }
+  if (source.status === 404) return res.status(404).json({ error: 'Data source not found' });
+  if (source.status === 403) return res.status(403).json({ error: 'You do not have access to this data source' });
+
   let result;
   try {
     const response = await axios.post(`${AI_SERVICE_URL}/sql/ask`, {
       question: question.trim(),
       data_source_id: sourceId,
       tenant: { org_id, workspace_id },
+      source,
     }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
     result = response.data;
   } catch (err) {
     const status = err.response?.status;
+    if (status === 502 && err.response.data?.detail === 'Generated SQL failed validation') {
+      return res.status(422).json({ error: 'SQL query rejected' });
+    }
     if (status >= 400 && status < 500 && status !== 401) {
       return res.status(status).json({ error: 'SQL query rejected' });
     }
