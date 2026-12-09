@@ -1,6 +1,7 @@
 export interface Citation {
   id: string;
   document_id?: string;
+  source_num?: number | null;
   filename?: string;
   page?: number | null;
   page_num?: number | null;

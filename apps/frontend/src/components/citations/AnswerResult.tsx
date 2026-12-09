@@ -36,7 +36,7 @@ export default function AnswerResult({ result, onPreview, onTextPreview, onVisua
             <CitationTab
               key={source.id}
               source={source}
-              index={i + 1}
+              index={source.source_num ?? i + 1}
               onPreview={onPreview}
               onTextPreview={onTextPreview}
               onVisualPreview={onVisualPreview}
