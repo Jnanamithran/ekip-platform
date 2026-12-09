@@ -8,3 +8,9 @@ psql "$EKIP_SQL_TEST_DSN" -v ON_ERROR_STOP=1 -f apps/ai-service/tests/fixtures/n
 
 The expected tenant is organization **org-sample** and workspace **workspace-sample**.
 The extra rows exercise tenant filtering.
+
+From apps/ai-service, run the scorer with the fixture DSN in the environment.
+
+    python -m scripts.score_nl_to_sql
+
+Add --mock-model to verify the fixture and execution pipeline with the reference SQL instead of Ollama.
