@@ -348,7 +348,7 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def get_sql_data_source(request: SqlAskRequest) -> SqlDataSource | None:
-    """Resolve a source authorized for the backend-supplied tenant when configured."""
+    """Resolve a source and caller grants from trusted backend authorization."""
     return None
 
 

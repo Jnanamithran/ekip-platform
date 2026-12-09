@@ -253,6 +253,60 @@ def test_configured_sql_ask_requires_complete_tenant_scope(sql_ask_client, monke
     execute.assert_not_called()
 
 
+@pytest.mark.parametrize(('granted_columns', 'status'), [
+    (frozenset({'id'}), 200),
+    (frozenset(), 502),
+])
+def test_sql_ask_filters_schema_by_grants(sql_ask_client, monkeypatch, granted_columns, status):
+    schema = {'tables': [
+        {
+            'name': 'orders',
+            'columns': [
+                {'name': name, 'data_type': 'text'}
+                for name in ('id', 'internal_note', 'org_id', 'workspace_id')
+            ],
+            'foreign_keys': [
+                {'columns': ['id'], 'referenced_table': 'invoices', 'referenced_columns': ['code']},
+                {'columns': ['id'], 'referenced_table': 'orders', 'referenced_columns': ['internal_note']},
+                {'columns': ['id'], 'referenced_table': 'orders', 'referenced_columns': ['id']},
+            ],
+        },
+        {'name': 'invoices', 'columns': [{'name': 'code', 'data_type': 'text'}]},
+        {'schema': 'archive', 'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'text'}]},
+    ]}
+    execute = Mock(side_effect=[sql_query.SqlExecutionError('invoices.internal_note'), [{'id': '1'}]])
+    source = sql_query.SqlDataSource(
+        schema=json.dumps(schema), execute=execute, grants={('public', 'orders'): granted_columns},
+    )
+    chat = Mock(return_value={'message': {'content': 'SELECT id FROM orders'}})
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    monkeypatch.setenv('SQL_FEW_SHOT_EXAMPLES', json.dumps({
+        'orders': [{'question': 'List invoices', 'sql': 'SELECT internal_note FROM invoices'}],
+    }))
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+
+    response = sql_ask_client.post('/sql/ask', json={
+        'question': 'List order IDs', 'data_source_id': 'orders', 'tenant': SQL_TENANT,
+    })
+
+    assert response.status_code == status
+    for call in chat.call_args_list:
+        prompt = call.kwargs['messages'][1]['content']
+        for hidden in ('internal_note', 'invoices', 'archive', 'org_id', 'workspace_id'):
+            assert hidden not in prompt
+        if granted_columns:
+            assert 'Table "orders" ("id" "text")' in prompt
+            assert 'FK ("id") -> "orders" ("id")' in prompt
+        else:
+            assert '(no tables)' in prompt
+    if granted_columns:
+        assert chat.call_count == execute.call_count == 2
+        assert 'WHERE "org_id" = $1 AND "workspace_id" = $2' in execute.call_args.args[0]
+    else:
+        chat.assert_called_once()
+        execute.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ('rows', 'summary'),
     [
