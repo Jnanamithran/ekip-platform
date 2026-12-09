@@ -82,6 +82,7 @@ describe('POST /ai/sql/ask', () => {
       await request(app).post('/ai/sql/ask')
         .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(403);
       expect(post).not.toHaveBeenCalled();
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
     } finally {
       post.mockRestore();
     }
@@ -90,7 +91,8 @@ describe('POST /ai/sql/ask', () => {
   test.each([false, true])('uses the authenticated tenant for a permitted role (owner=%s)', async (isOwner) => {
     const role = { ...ROLE_MANAGER, permissions: isOwner ? [] : ['data:query'] };
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role, isOwner }));
-    const result = { rows: [], row_count: 0 };
+    const rows = isOwner ? [{ id: 1 }] : [];
+    const result = { sql: 'SELECT id FROM orders', rows, row_count: rows.length };
     const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
     try {
       await request(app).post('/ai/sql/ask')
@@ -100,6 +102,31 @@ describe('POST /ai/sql/ask', () => {
       expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/sql\/ask$/), {
         ...body, tenant: { org_id: 'org-1', workspace_id: 'ws-1' },
       }, expect.any(Object));
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          org_id: 'org-1',
+          workspace_id: 'ws-1',
+          actor_id: 'user-1',
+          action: 'sql.query',
+          resource_type: 'data_source',
+          resource_id: 'orders',
+          metadata: { sql: result.sql, row_count: result.row_count },
+        }),
+      });
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('does not record a null-SQL stub response as an executed query', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const result = { sql: null, rows: [], row_count: 0 };
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200, result);
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
     } finally {
       post.mockRestore();
     }

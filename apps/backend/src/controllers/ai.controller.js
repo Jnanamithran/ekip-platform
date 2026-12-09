@@ -82,11 +82,16 @@ async function askSql(req, res) {
   }
 
   try {
+    const sourceId = dataSourceId.trim();
     const response = await axios.post(`${AI_SERVICE_URL}/sql/ask`, {
       question: question.trim(),
-      data_source_id: dataSourceId.trim(),
+      data_source_id: sourceId,
       tenant: { org_id, workspace_id },
     }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
+    const { sql, row_count } = response.data || {};
+    if (typeof sql === 'string' && sql.trim() && Number.isInteger(row_count) && row_count >= 0) {
+      await audit.log(req, 'sql.query', { type: 'data_source', id: sourceId }, { sql, row_count });
+    }
     return res.json(response.data);
   } catch (err) {
     const status = err.response?.status;
