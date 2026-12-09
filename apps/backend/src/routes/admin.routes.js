@@ -1,4 +1,5 @@
 const express = require('express');
+const { getDataSourceSchema, refreshDataSourceSchema } = require('../controllers/dataSourceSchema.controller');
 const {
   authenticate,
   requirePermission,
@@ -67,5 +68,8 @@ router.get(
   requireAnyPermission('departments:manage', 'workspace:manage', 'users:manage', 'roles:manage'),
   listDepartments
 );
+
+router.get('/data-sources/:id/schema', requirePermission('workspace:manage'), getDataSourceSchema);
+router.post('/data-sources/:id/schema/refresh', requirePermission('workspace:manage'), refreshDataSourceSchema);
 
 module.exports = router;
