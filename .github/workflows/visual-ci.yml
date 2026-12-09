@@ -1,0 +1,23 @@
+name: Visual AI CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  visual-test:
+    name: Visual AI Service Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/ai-service-visual
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install -r requirements-test.txt
+      - run: python -m pytest tests -q --tb=short
