@@ -58,12 +58,12 @@ function AuditDetails({ row, onClose }: { row: AuditRow; onClose: () => void }) 
         {Object.entries(row).filter(([name]) => name !== "metadata").map(([name, value]) => (
           <div key={name}>
             <dt className="font-medium capitalize text-muted">{name.replaceAll("_", " ")}</dt>
-            <dd className="mt-1 wrap-anywhere">{value == null ? "?" : String(value)}</dd>
+            <dd className="mt-1 wrap-anywhere">{value == null ? "—" : String(value)}</dd>
           </div>
         ))}
         <div>
           <dt className="font-medium text-muted">Metadata</dt>
-          <dd><pre className="mt-1 overflow-x-auto rounded bg-subtle p-3 text-xs">{JSON.stringify(row.metadata, null, 2) ?? "?"}</pre></dd>
+          <dd><pre className="mt-1 overflow-x-auto rounded bg-subtle p-3 text-xs">{JSON.stringify(row.metadata, null, 2) ?? "—"}</pre></dd>
         </div>
       </dl>
     </dialog>
@@ -90,7 +90,7 @@ function AuditTable({ rows, onSelect }: { rows: AuditRow[]; onSelect: (row: Audi
               </td>
               <td className="px-4 py-3 wrap-anywhere">{row.actor_email || row.actor_id || "System"}</td>
               <td className="px-4 py-3">{row.action}</td>
-              <td className="px-4 py-3 wrap-anywhere">{[row.resource_type, row.resource_id].filter(Boolean).join(" ? ") || "?"}</td>
+              <td className="px-4 py-3 wrap-anywhere">{[row.resource_type, row.resource_id].filter(Boolean).join(" · ") || "—"}</td>
               <td className="px-4 py-3">{row.status}</td>
               <td className="px-4 py-3">
                 <Button type="button" variant="secondary" onClick={() => onSelect(row)}>Details</Button>
@@ -118,7 +118,7 @@ function AuditTimeline({ rows, onSelect }: {
             {row.action}
           </button>
           <p className="text-sm text-muted wrap-anywhere">
-            {[row.resource_type, row.resource_id, row.status].filter(Boolean).join(" ? ")}
+            {[row.resource_type, row.resource_id, row.status].filter(Boolean).join(" · ")}
           </p>
         </li>
       ))}
@@ -218,7 +218,7 @@ export default function AuditLog() {
         {!rows.length && !loading && !error && (
           <p className="p-4 text-sm text-muted">No audit events.</p>
         )}
-        {loading && <p role="status" className="p-4 text-sm text-muted">Loading audit events?</p>}
+        {loading && <p role="status" className="p-4 text-sm text-muted">Loading audit events…</p>}
         {error && (
           <div className="flex flex-wrap items-center gap-3 p-4">
             <p role="alert" className="text-sm text-danger">{error}</p>

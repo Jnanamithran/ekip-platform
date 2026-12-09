@@ -94,7 +94,7 @@ Open **[http://localhost:5173](http://localhost:5173)** when the services are re
 
 - **Without Docker** · Follow the [local Windows setup](LOCAL_RUNNING.md).
 - **With scanned-page support** · On a host with Docker NVIDIA GPU support, add `ai-service-visual` to the `up` command. See the [deployment handbook](docs/10_Deployment_Handbook.md#gpu-limitation-and-text-only-development).
-- **Local development ports** ? PostgreSQL, Qdrant, and Ollama are internal by default. For loopback access from host tools, run `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile ai up -d`.
+- **Local development ports** · PostgreSQL, Qdrant, and Ollama are internal by default. For loopback access from host tools, run `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile ai up -d`.
 - **To stop** · Run `docker compose --profile ai down` to stop the services and keep the stored data.
 
 ## Try it

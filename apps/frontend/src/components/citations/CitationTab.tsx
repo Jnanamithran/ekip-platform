@@ -6,7 +6,7 @@ export default function CitationTab({ source, index, onPreview, onTextPreview, o
   const location = source.page == null
     ? source.sheet_name
     : isWorksheet
-      ? [source.sheet_name, "Row " + source.page].filter(Boolean).join(" ? ")
+      ? [source.sheet_name, "Row " + source.page].filter(Boolean).join(" · ")
       : "p." + source.page;
 
   function handleCitationClick() {
