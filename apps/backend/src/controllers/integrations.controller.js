@@ -381,6 +381,7 @@ async function importFiles(req, res) {
 
         const { status: code, body } = await ingestDocument({
           user: req.user,
+          auditRequest: req,
           token,
           buffer,
           filename: path.parse(meta.name).name + ext,
