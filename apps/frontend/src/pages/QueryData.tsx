@@ -101,7 +101,7 @@ export default function QueryData() {
           </>
         )}
       </div>
-      {searching && <p role="status" className="text-sm text-muted">Running your query?</p>}
+      {searching && <p role="status" className="text-sm text-muted">Running your query…</p>}
       {error && <p role="alert" className="notice notice-error">{error}</p>}
     </PageTransition>
   );
