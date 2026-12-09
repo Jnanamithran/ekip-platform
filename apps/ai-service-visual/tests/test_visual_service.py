@@ -494,6 +494,37 @@ def test_qdrant_search_applies_rbac_filter_before_query(
         assert condition_map["department_id"].match.any == department_ids
 
 
+def test_visual_ask_skips_model_for_pages_below_score_floor(client, monkeypatch):
+    qdrant = Mock()
+    qdrant.collection_exists.side_effect = (
+        lambda name: name == colpali_embedder.VISUAL_COLLECTION
+    )
+    qdrant.query_points.return_value.points = [
+        Mock(score=0.49, payload={
+            "document_id": "doc-low", "filename": "low.pdf",
+            "page_num": 2, "image_path": "unused.jpg",
+        }),
+    ]
+    monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: qdrant)
+    monkeypatch.setattr(colpali_embedder, "embed_query", lambda _query: torch.eye(128)[:1])
+    monkeypatch.setattr(colpali_embedder, "VISUAL_MIN_SCORE", 0.5)
+    generate = Mock()
+    monkeypatch.setattr(visual_service, "answer_from_images", generate)
+
+    response = client.post(
+        "/visual/ask",
+        json={**SEARCH_REQUEST, "question": "What happened to revenue?"},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    qdrant.query_points.assert_called_once()
+    generate.assert_not_called()
+    assert response.json()["citations"] == []
+    assert response.json()["pages_used"] == []
+    assert response.json()["answer"] == "No relevant visual content found in your accessible documents."
+
+
 def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
     qdrant = QdrantClient(":memory:")
     vector = torch.eye(128)[:2].tolist()
