@@ -78,13 +78,31 @@ export default function QueryData() {
           </Button>
         </form>
       </Card>
+      <div aria-busy={searching} className="flex min-w-0 flex-col gap-3">
+        {result && (
+          <>
+            {(result.rows.length > 0 || result.sql) && (
+              <AnswerResult result={{ answer: result.rows.length ? result.summary : undefined, sql: result.sql ?? undefined }} />
+            )}
+            {result.rows.length > 0 ? (
+              <>
+                {result.truncated && (
+                  <p role="status" className="text-sm text-muted">
+                    Showing the first {result.row_count} rows. Narrow your question to see fewer results.
+                  </p>
+                )}
+                <ResultsView result={result} />
+              </>
+            ) : (
+              <p role="status" className="text-sm text-muted">
+                {result.sql ? "No rows matched your question." : "No results were available from this data source."}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      {searching && <p role="status" className="text-sm text-muted">Running your query?</p>}
       {error && <p role="alert" className="notice notice-error">{error}</p>}
-      {result && (
-        <>
-          <AnswerResult result={{ answer: result.summary, sql: result.sql ?? undefined }} />
-          {result.columns.length > 0 && <ResultsView result={result} />}
-        </>
-      )}
     </PageTransition>
   );
 }
