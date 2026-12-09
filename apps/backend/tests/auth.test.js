@@ -8,7 +8,7 @@ const { encryptToken } = require('../src/utils/integrationSecurity');
 
 const mockPrisma = {
   aiAnswerHistory: { create: jest.fn(), findMany: jest.fn() },
-  dataSource: { findFirst: jest.fn() },
+  dataSource: { findFirst: jest.fn(), findMany: jest.fn() },
   user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
   organization: { findFirst: jest.fn() },
   auditLog: { create: jest.fn(), findMany: jest.fn() },
@@ -71,11 +71,62 @@ const sign = (data, options) => jwt.sign(data, process.env.JWT_SECRET, options);
 beforeEach(() => {
   mockPrisma.aiAnswerHistory.create.mockReset();
   mockPrisma.aiAnswerHistory.findMany.mockReset();
+  mockPrisma.dataSource.findMany.mockReset();
   mockPrisma.auditLog.create.mockReset();
   mockPrisma.auditLog.findMany.mockReset();
   mockPrisma.refreshToken.create.mockClear();
   mockPrisma.user.findUnique.mockReset();
   mockPrisma.user.update.mockReset();
+});
+
+describe('GET /ai/sql/sources', () => {
+  const getSources = () => request(app).get('/ai/sql/sources')
+    .set('Authorization', 'Bearer ' + sign(payload));
+
+  test('filters by workspace and by grants that allow at least one column', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({
+      role: { ...ROLE_MANAGER, permissions: ['data:query'] },
+    }));
+    const sources = [{ id: 'sales', name: 'Sales' }];
+    mockPrisma.dataSource.findMany.mockResolvedValue(sources);
+
+    await getSources().expect(200, { data_sources: sources });
+    expect(mockPrisma.dataSource.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        workspace_id: 'ws-1',
+        workspace: { org_id: 'org-1' },
+        table_grants: {
+          some: {
+            role_id: 'role-manager',
+            role: { org_id: 'org-1' },
+            OR: [{ all_columns: true }, { columns: { some: {} } }],
+          },
+        },
+      },
+      select: { id: true, name: true },
+    }));
+  });
+
+  test('lets owners list their workspace sources without role grants', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    mockPrisma.dataSource.findMany.mockResolvedValue([]);
+
+    await getSources().expect(200, { data_sources: [] });
+    expect(mockPrisma.dataSource.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { workspace_id: 'ws-1', workspace: { org_id: 'org-1' } },
+    }));
+  });
+
+  test('denies a role pending scope review before listing sources', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({
+      role: { ...ROLE_MANAGER, permissions: ['data:query'], scope_review_required: true },
+    }));
+
+    await getSources().expect(403).expect(({ body }) => {
+      expect(body.code).toBe('ROLE_SCOPE_REVIEW_REQUIRED');
+    });
+    expect(mockPrisma.dataSource.findMany).not.toHaveBeenCalled();
+  });
 });
 
 describe('POST /ai/sql/ask', () => {

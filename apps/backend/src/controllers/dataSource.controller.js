@@ -58,13 +58,28 @@ async function listDataSources(req, res) {
 }
 
 async function listQueryableDataSources(req, res, next) {
-  const { workspace_id, org_id } = req.user;
+  const { workspace_id, org_id, is_owner, role_id } = req.user;
   if (!workspace_id || !org_id) {
     return res.status(403).json({ error: 'SQL queries require an organization and workspace' });
   }
+  if (!is_owner && !role_id) {
+    return res.json({ data_sources: [] });
+  }
   try {
     const data_sources = await prisma.dataSource.findMany({
-      where: { workspace_id, workspace: { org_id } },
+      where: {
+        workspace_id,
+        workspace: { org_id },
+        ...(!is_owner && {
+          table_grants: {
+            some: {
+              role_id,
+              role: { org_id },
+              OR: [{ all_columns: true }, { columns: { some: {} } }],
+            },
+          },
+        }),
+      },
       select: { id: true, name: true },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
     });
