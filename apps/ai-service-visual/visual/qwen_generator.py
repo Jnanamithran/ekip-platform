@@ -15,8 +15,6 @@ import torch
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
 
-from transformers import Qwen2VLForConditionalGeneration, AutoProcessor
-
 QWEN_MODEL = os.getenv("QWEN_MODEL", "Qwen/Qwen2-VL-2B-Instruct")
 NO_VISUAL_ANSWER = "I couldn't find this information in the provided pages."
 
@@ -51,6 +49,8 @@ def get_qwen():
     """Lazy-load Qwen2-VL with 4-bit quantization (falls back to float16)."""
     global _model, _processor
     if _model is None:
+        from transformers import AutoProcessor, Qwen2VLForConditionalGeneration
+
         print("Loading Qwen2-VL model (downloads weights only if not cached)...")
 
         # Try 4-bit quantization via bitsandbytes first

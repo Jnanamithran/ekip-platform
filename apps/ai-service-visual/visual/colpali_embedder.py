@@ -17,16 +17,18 @@ VRAM usage on RTX 3050 6GB:
   Leave Ollama OFF when running this service to avoid OOM.
 """
 
+from __future__ import annotations
+
 import os
 import uuid
 import gc
 import torch
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 from PIL import Image
 import pymupdf  # PyMuPDF
 
-from colpali_engine.models import ColPali, ColPaliProcessor
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
     Distance, HnswConfigDiff, MultiVectorComparator, MultiVectorConfig,
@@ -34,6 +36,9 @@ from qdrant_client.models import (
     Filter, FieldCondition, MatchValue, MatchAny, PayloadSchemaType,
 )
 from qdrant_client.http.exceptions import UnexpectedResponse
+
+if TYPE_CHECKING:
+    from colpali_engine.models import ColPali, ColPaliProcessor
 
 # ── Config ────────────────────────────────────────────────────────────────────
 LEGACY_VISUAL_COLLECTION = "ekip_visual_documents"
@@ -63,6 +68,8 @@ _client:    QdrantClient | None     = None
 def get_colpali() -> tuple[ColPali, ColPaliProcessor]:
     global _model, _processor
     if _model is None:
+        from colpali_engine.models import ColPali, ColPaliProcessor
+
         device = "cuda" if torch.cuda.is_available() else "cpu"
         print(f"[colpali] Loading {COLPALI_MODEL} on {device} …")
         _model = ColPali.from_pretrained(
