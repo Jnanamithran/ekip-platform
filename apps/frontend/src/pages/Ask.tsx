@@ -26,7 +26,42 @@ interface Question {
 }
 
 type HistoryEntry = Question & { sourceName?: string } &
-  ({ result: Answer } | { sqlResult: SqlResult });
+  ({ result: Answer } | { sqlResult: SqlResult } | { legacySqlAnswer: Answer });
+
+interface SavedHistoryEntry {
+  id: string;
+  query: string;
+  result: Answer & Partial<SqlResult>;
+}
+
+function mapHistoryEntry(entry: SavedHistoryEntry): HistoryEntry {
+  const { id, query, result } = entry;
+  if (typeof result.sql === "string") {
+    if (
+      Array.isArray(result.columns) &&
+      Array.isArray(result.rows) &&
+      typeof result.row_count === "number" &&
+      typeof result.truncated === "boolean" &&
+      result.chart_hint !== undefined
+    ) {
+      return {
+        id,
+        query,
+        sqlResult: {
+          sql: result.sql,
+          summary: result.summary || result.answer || "",
+          columns: result.columns,
+          rows: result.rows,
+          row_count: result.row_count,
+          truncated: result.truncated,
+          chart_hint: result.chart_hint,
+        },
+      };
+    }
+    return { id, query, legacySqlAnswer: result };
+  }
+  return { id, query, result };
+}
 
 function sqlErrorMessage(error: Error & { status?: number }) {
   if (error.status === 504) return "The query took too long. Try narrowing your question.";
@@ -66,7 +101,7 @@ export default function Ask() {
     let active = true;
     getAnswerHistory()
       .then((result) => {
-        if (active) setHistory(result.entries);
+        if (active) setHistory(result.entries.map(mapHistoryEntry));
       })
       .catch((err) => {
         if (active) setHistoryError(err.message);
@@ -198,7 +233,7 @@ export default function Ask() {
         {historyLoading && <p role="status" className="text-sm text-muted">Loading question history.</p>}
         {historyError && <p role="alert" className="notice notice-error">{historyError}</p>}
         {history.map((entry) => {
-          const isSql = "sqlResult" in entry || Boolean(entry.result.sql);
+          const isSql = "sqlResult" in entry || "legacySqlAnswer" in entry;
           return (
             <FadeIn key={entry.id} className="flex min-w-0 flex-col gap-3">
               <div className="max-w-[85%] self-end rounded-lg border border-line bg-subtle px-4 py-3">
@@ -207,6 +242,13 @@ export default function Ask() {
               </div>
               {"sqlResult" in entry ? (
                 <SqlAnswerResult result={entry.sqlResult} />
+              ) : "legacySqlAnswer" in entry ? (
+                <>
+                  <AnswerResult result={entry.legacySqlAnswer} />
+                  <p role="status" className="text-sm text-muted">
+                    Rows weren&apos;t saved for this earlier database answer. Ask again to load its results.
+                  </p>
+                </>
               ) : entry.result.error ? (
                 <p role="alert" className="notice notice-error">{entry.result.error}</p>
               ) : (

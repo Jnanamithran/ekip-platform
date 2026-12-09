@@ -179,6 +179,13 @@ describe('POST /ai/sql/ask', () => {
       expect(data).toEqual({
         request_id: expect.any(String), user_id: 'user-1', question: body.question,
         answer: result.summary, sql: result.sql, org_id: 'org-1', workspace_id: 'ws-1',
+        sql_result: {
+          columns: result.columns,
+          rows: result.rows,
+          row_count: result.row_count,
+          truncated: result.truncated,
+          chart_hint: result.chart_hint,
+        },
         sources: [], model: '', has_answer: true,
       });
       mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{ ...data, id: 'history-1', created_at }]);
@@ -190,9 +197,28 @@ describe('POST /ai/sql/ask', () => {
       }));
       expect(history.body.entries[0]).toMatchObject({
         query: body.question,
-        result: { sql: result.sql, answer: result.summary, sources: [] },
+        result: {
+          sql: result.sql,
+          answer: result.summary,
+          sources: [],
+          columns: result.columns,
+          rows: result.rows,
+          row_count: result.row_count,
+          truncated: result.truncated,
+          chart_hint: result.chart_hint,
+        },
       });
-      expect(history.body.entries[0].result).not.toHaveProperty('rows');
+
+      mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([
+        { ...data, id: 'legacy-history', created_at, sql_result: null },
+      ]);
+      const legacyHistory = await request(app).get('/ai/history')
+        .set('Authorization', `Bearer ${sign(payload)}`).expect(200);
+      expect(legacyHistory.body.entries[0].result).toMatchObject({
+        sql: result.sql,
+        answer: result.summary,
+      });
+      expect(legacyHistory.body.entries[0].result).not.toHaveProperty('rows');
     } finally {
       post.mockRestore();
     }
@@ -324,6 +350,8 @@ describe('POST /ai/sql/ask', () => {
         .expect(isValid ? 200 : 502);
       if (isValid) {
         expect(response.body.rows).toHaveLength(100);
+        expect(mockPrisma.aiAnswerHistory.create.mock.calls[0][0].data.sql_result.rows)
+          .toHaveLength(100);
       } else {
         expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
         expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
