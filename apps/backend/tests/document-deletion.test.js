@@ -1,3 +1,4 @@
+jest.mock('../src/utils/audit');
 jest.mock('axios');
 jest.mock('@prisma/client', () => ({
   PrismaClient: jest.fn(() => ({
@@ -6,6 +7,7 @@ jest.mock('@prisma/client', () => ({
 }));
 
 const axios = require('axios');
+const audit = require('../src/utils/audit');
 const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
@@ -65,6 +67,8 @@ it('retries visual cleanup using the text chunk when the Prisma row is missing',
   expect(remainingPoints.has(maxsimCollection)).toBe(true);
 
   await deleteDocument(req, retryResponse);
+  expect(audit.log).toHaveBeenCalledTimes(1);
+  expect(audit.log).toHaveBeenCalledWith(req, 'document.delete', { type: 'document', id: 'document-1' });
   expect(retryResponse.status).not.toHaveBeenCalled();
   expect(retryResponse.json).toHaveBeenCalledWith({ message: 'Document deleted', id: 'document-1' });
   expect(remainingPoints.size).toBe(0);

@@ -14,6 +14,7 @@ const PERMISSIONS = Object.freeze([
   'analytics:view',
 ]);
 
-const OWNER_PERMISSIONS = PERMISSIONS;
+// PERMISSIONS is the allowlist for custom roles. Audit access is reserved for owners.
+const OWNER_PERMISSIONS = Object.freeze([...PERMISSIONS, 'audit:view']);
 
 module.exports = { PERMISSIONS, OWNER_PERMISSIONS };
