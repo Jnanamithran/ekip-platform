@@ -8,7 +8,7 @@ import { askSql, getQueryableDataSources } from "../lib/apiClient";
 
 function sqlErrorMessage(error: Error & { status?: number }) {
   if (error.status === 504) return "The query took too long. Try narrowing your question.";
-  if (error.status === 403) return "You don?t have access to query this data source.";
+  if (error.status === 403) return "You don't have access to query this data source.";
   if (error.status === 404) return "This data source is no longer available. Select another source.";
   if (error.status === 429) return "Too many queries. Wait a moment and try again.";
   if (error.status === 400 || error.status === 422) return "The query was rejected. Try rephrasing your question.";
@@ -62,7 +62,7 @@ export default function QueryData() {
             Data source
             <select className="form-control min-w-0" value={sourceId} disabled={loadingSources || searching}
               onChange={(event) => setSourceId(event.target.value)}>
-              {!sources.length && <option value="">{loadingSources ? "Loading sources?" : "No data sources"}</option>}
+              {!sources.length && <option value="">{loadingSources ? "Loading sources…" : "No data sources"}</option>}
               {sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
             </select>
           </label>
@@ -73,7 +73,7 @@ export default function QueryData() {
               onChange={(event) => setQuestion(event.target.value)} />
           </label>
           <Button type="submit" className="justify-self-start" disabled={!sourceId || !question.trim() || searching}>
-            {searching ? "Running query?" : "Run query"}
+            {searching ? "Running query…" : "Run query"}
           </Button>
         </form>
       </Card>
