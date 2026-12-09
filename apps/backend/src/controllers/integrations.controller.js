@@ -1,6 +1,7 @@
 const path = require('path');
 const { google } = require('googleapis');
 const { PrismaClient } = require('@prisma/client');
+const audit = require('../utils/audit');
 const {
   encryptToken,
   decryptToken,
@@ -119,11 +120,14 @@ async function callback(req, res) {
       where: { id: userId },
       select: {
         active: true,
+        email: true,
         role: { select: { permissions: true } },
         department: {
           select: {
             workspace: {
               select: {
+                id: true,
+                org_id: true,
                 organization: { select: { owner_user_id: true } },
               },
             },
@@ -151,6 +155,14 @@ async function callback(req, res) {
       update: data,
       create: { user_id: userId, provider: PROVIDER, ...data },
     });
+    const { workspace } = user.department;
+    req.user = {
+      user_id: userId,
+      email: user.email,
+      workspace_id: workspace.id,
+      org_id: workspace.org_id,
+    };
+    await audit.log(req, 'drive.connect', { type: 'integration', id: PROVIDER });
     return back('connected=google');
   } catch (err) {
     console.error('[integrations] callback failed:', err.message);
@@ -381,6 +393,7 @@ async function importFiles(req, res) {
 
         const { status: code, body } = await ingestDocument({
           user: req.user,
+          auditRequest: req,
           token,
           buffer,
           filename: path.parse(meta.name).name + ext,
@@ -388,6 +401,9 @@ async function importFiles(req, res) {
           allowedRoleIds: selection.allowed_role_ids,
           departmentId: selection.department_id,
         });
+        if (code === 200) {
+          await audit.log(req, 'drive.import', { type: 'document', id: body.document_id });
+        }
 
         results.push(
           code === 200
@@ -419,9 +435,12 @@ async function importFiles(req, res) {
 // DELETE /integrations/google/disconnect
 async function disconnect(req, res) {
   try {
-    await prisma.integrationToken.deleteMany({
+    const { count } = await prisma.integrationToken.deleteMany({
       where: { user_id: req.user.user_id, provider: PROVIDER },
     });
+    if (count > 0) {
+      await audit.log(req, 'drive.disconnect', { type: 'integration', id: PROVIDER });
+    }
     res.json({ message: 'Google Drive disconnected.' });
   } catch (err) {
     console.error('[integrations] disconnect failed:', err.message);

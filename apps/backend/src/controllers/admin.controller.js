@@ -955,7 +955,117 @@ async function deleteDepartment(req, res) {
   }
 }
 
+const MAX_AUDIT_PAGE_SIZE = 100;
+
+function decodeAuditCursor(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,1024}$/.test(value)) {
+    throw new Error('Invalid audit cursor');
+  }
+  const cursor = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+  if (!Array.isArray(cursor) || cursor.length !== 2) throw new Error('Invalid audit cursor');
+  const [id, timestamp] = cursor;
+  if (typeof id !== 'string' || !id || id.includes('\0') || typeof timestamp !== 'string') {
+    throw new Error('Invalid audit cursor');
+  }
+  const createdAt = new Date(timestamp);
+  if (createdAt.toISOString() !== timestamp) throw new Error('Invalid audit cursor');
+  return { id, createdAt };
+}
+
+function parseAuditDate(value, endOfDay = false) {
+  if (typeof value !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) {
+    return null;
+  }
+
+  const day = value.slice(0, 10);
+  const midnight = new Date(`${day}T00:00:00.000Z`);
+  const date = new Date(value);
+  if (Number.isNaN(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== day ||
+    Number.isNaN(date.getTime())) {
+    return null;
+  }
+
+  if (endOfDay && value === day) date.setUTCHours(23, 59, 59, 999);
+  return date;
+}
+
+async function listAuditLogs(req, res, next) {
+  const orgId = req.user.org_id;
+  if (!orgId) {
+    return res.status(403).json({ error: 'You do not have permission to do this' });
+  }
+
+  const { limit: requestedLimit, cursor: requestedCursor } = req.query;
+  if (requestedLimit !== undefined && (
+    typeof requestedLimit !== 'string' ||
+    !/^[1-9]\d*$/.test(requestedLimit) ||
+    Number(requestedLimit) > MAX_AUDIT_PAGE_SIZE
+  )) {
+    return res.status(400).json({ error: 'limit must be an integer from 1 to 100' });
+  }
+  const limit = Number(requestedLimit ?? MAX_AUDIT_PAGE_SIZE);
+  let cursor;
+  try {
+    if (requestedCursor !== undefined) cursor = decodeAuditCursor(requestedCursor);
+  } catch {
+    return res.status(400).json({ error: 'Invalid audit cursor' });
+  }
+
+  const where = { org_id: orgId };
+  for (const field of ['actor_id', 'action', 'resource_type', 'resource_id']) {
+    const value = req.query[field];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !value.trim()) {
+      return res.status(400).json({ error: `${field} must be a non-empty string` });
+    }
+    where[field] = value;
+  }
+
+  const { from, to } = req.query;
+  const start = parseAuditDate(from);
+  const end = parseAuditDate(to, true);
+  if ((from !== undefined && !start) || (to !== undefined && !end)) {
+    return res.status(400).json({ error: 'from and to must be ISO dates or timestamps with a timezone' });
+  }
+  if (start && end && start > end) {
+    return res.status(400).json({ error: 'from must be earlier than or equal to to' });
+  }
+  if (start || end) {
+    where.created_at = { ...(start && { gte: start }), ...(end && { lte: end }) };
+  }
+  if (cursor) {
+    where.AND = [{
+      // Give the organization/timestamp index a bound to seek to.
+      created_at: { lte: cursor.createdAt },
+      OR: [
+        { created_at: { lt: cursor.createdAt } },
+        { created_at: cursor.createdAt, id: { lt: cursor.id } },
+      ],
+    }];
+  }
+
+  try {
+    const rows = await prisma.auditLog.findMany({
+      where,
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+    });
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return res.json({
+      rows: page,
+      nextCursor: rows.length > limit
+        ? Buffer.from(JSON.stringify([last.id, last.created_at])).toString('base64url')
+        : null,
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
+  listAuditLogs,
   updateUser,
   resetPassword,
   deactivateUser,

@@ -1,0 +1,65 @@
+jest.mock('axios');
+jest.mock('fs/promises', () => ({ mkdir: jest.fn(), writeFile: jest.fn() }));
+jest.mock('../src/utils/audit');
+jest.mock('../src/services/documentAuthorization', () => ({
+  documentAccessWhere: jest.fn(),
+  validateDocumentDepartment: jest.fn().mockResolvedValue({ departmentId: 'department' }),
+  validateAllowedRoleIds: jest.fn().mockResolvedValue({ roleIds: ['role'] }),
+}));
+jest.mock('@prisma/client', () => ({
+  PrismaClient: jest.fn().mockReturnValue({
+    document: {
+      create: jest.fn(),
+      update: jest.fn(),
+      findFirst: jest.fn().mockResolvedValue({ id: 'document', department_id: 'department' }),
+    },
+    documentRoleAccess: { deleteMany: jest.fn(), createMany: jest.fn() },
+    $transaction: jest.fn(),
+  }),
+}));
+
+const axios = require('axios');
+const { PrismaClient } = require('@prisma/client');
+const audit = require('../src/utils/audit');
+const { ingest, updateDocumentAccess } = require('../src/controllers/ai.controller');
+
+const { document } = PrismaClient.mock.results[0].value;
+const user = { user_id: 'user', org_id: 'org', role_id: 'role' };
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  axios.post.mockResolvedValue({ data: { status: 'ok' } });
+});
+
+test('records the uploaded document ID even if indexing fails after the row is created', async () => {
+  const req = {
+    user,
+    file: { originalname: 'document.txt', buffer: Buffer.from('content'), mimetype: 'text/plain' },
+    body: {},
+    headers: {},
+  };
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+  axios.post.mockRejectedValueOnce(new Error('Index failed'));
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await ingest(req, res);
+  } finally {
+    log.mockRestore();
+  }
+
+  const { id } = document.create.mock.calls[0][0].data;
+  expect(res.status).toHaveBeenCalledWith(500);
+  expect(audit.log).toHaveBeenCalledTimes(1);
+  expect(audit.log).toHaveBeenCalledWith(req, 'document.upload', { type: 'document', id });
+});
+
+test('records the document ID after updating access', async () => {
+  const req = { user, params: { id: 'document' }, body: { allowed_role_ids: ['role'] } };
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+
+  await updateDocumentAccess(req, res);
+
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ updated: true }));
+  expect(audit.log).toHaveBeenCalledTimes(1);
+  expect(audit.log).toHaveBeenCalledWith(req, 'document.access.update', { type: 'document', id: 'document' });
+});
