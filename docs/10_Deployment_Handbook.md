@@ -32,7 +32,7 @@ incorrect.
 Then build and start:
 
 ```powershell
-docker compose up --build -d frontend ai-service
+docker compose up --build -d backend frontend ai-service
 docker compose --profile ai ps
 docker compose --profile ai exec ollama ollama pull llama3.2:3b
 ```

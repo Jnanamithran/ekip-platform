@@ -207,6 +207,7 @@ model AiAnswerHistory {
   model         String
   has_answer    Boolean
   sql           String?
+  sql_result    Json?
   org_id        String?
   workspace_id  String?
   created_at    DateTime @default(now())

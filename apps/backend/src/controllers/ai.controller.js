@@ -101,6 +101,22 @@ function isStructuredSqlResult(result) {
     rows.every((row) => Number.isFinite(row[chartHint.value_column]));
 }
 
+function storedSqlResult(value) {
+  if (
+    !isJsonObject(value) ||
+    !isStructuredSqlResult(value) ||
+    !Number.isInteger(value.row_count) ||
+    value.row_count < 0
+  ) return null;
+  return {
+    columns: value.columns,
+    rows: value.rows,
+    row_count: value.row_count,
+    truncated: value.truncated,
+    chart_hint: value.chart_hint,
+  };
+}
+
 async function askSql(req, res) {
   const { question, data_source_id: dataSourceId } = req.body || {};
   if (typeof question !== 'string' || !question.trim() ||
@@ -165,6 +181,13 @@ async function askSql(req, res) {
         question: question.trim(),
         answer: result.summary,
         sql,
+        sql_result: {
+          columns: result.columns,
+          rows: result.rows,
+          row_count: result.row_count,
+          truncated: result.truncated,
+          chart_hint: result.chart_hint,
+        },
         org_id,
         workspace_id,
         sources: [],
@@ -331,21 +354,26 @@ async function listAnswerHistory(req, res) {
       entries: visibleEntries.reverse().map((entry) => {
         const sources = Array.isArray(entry.sources) ? entry.sources : [];
         const documentCount = new Set(sources.map((source) => source.filename)).size;
+        const result = {
+          answer: entry.answer,
+          sources,
+          model: entry.model,
+          has_answer: entry.has_answer,
+          ...(entry.sql ? {
+            sql: entry.sql,
+            summary: entry.answer,
+            ...storedSqlResult(entry.sql_result),
+          } : {
+            answer_summary: sources.length
+              ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${documentCount} document${documentCount === 1 ? '' : 's'}.`
+              : 'No supporting passages were found in the documents available to you.',
+          }),
+        };
         return {
           id: entry.id,
           query: entry.question,
           created_at: entry.created_at,
-          result: {
-            answer: entry.answer,
-            sources,
-            model: entry.model,
-            has_answer: entry.has_answer,
-            ...(entry.sql ? { sql: entry.sql, summary: entry.answer } : {
-              answer_summary: sources.length
-                ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${documentCount} document${documentCount === 1 ? '' : 's'}.`
-                : 'No supporting passages were found in the documents available to you.',
-            }),
-          },
+          result,
         };
       }),
     });
