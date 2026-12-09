@@ -55,21 +55,26 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
         Download CSV
       </Button>
     )}
-    <div className="max-w-full overflow-x-auto rounded-md border border-line">
-      <table className="w-full text-left text-sm">
+    <div
+      role="region"
+      aria-label="Scrollable query results"
+      tabIndex={0}
+      className="min-w-0 max-w-full overflow-x-auto rounded-md border border-line focus-visible:outline-2 focus-visible:outline-accent"
+    >
+      <table className="w-max min-w-full text-left text-sm">
         <caption className="sr-only">SQL query results</caption>
         <thead className="bg-subtle text-muted">
           <tr>
             {columns.map((column) => {
               const direction = sort?.column === column ? sort.direction : undefined;
               return (
-                <th key={column} scope="col" aria-sort={direction} className="px-4 py-3 font-medium">
+                <th key={column} scope="col" aria-sort={direction} className="max-w-48 px-4 py-3 font-medium">
                   <button
                     type="button"
-                    className="inline-flex items-center gap-2 rounded text-left"
+                    className="inline-flex items-center gap-2 rounded text-left focus-visible:outline-2 focus-visible:outline-accent"
                     onClick={() => setSort({ column, direction: direction === "ascending" ? "descending" : "ascending" })}
                   >
-                    {column}
+                    <span className="min-w-0 wrap-anywhere">{column}</span>
                     <span aria-hidden="true">{direction === "ascending" ? "↑" : direction === "descending" ? "↓" : "↕"}</span>
                   </button>
                 </th>
@@ -81,7 +86,7 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
           {sorted.slice(start, start + PAGE_SIZE).map((row, index) => (
             <tr key={index}>
               {columns.map((column) => (
-                <td key={column} className="max-w-80 px-4 py-3 align-top wrap-anywhere">{displayCell(row[column])}</td>
+                <td key={column} className="max-w-48 px-4 py-3 align-top wrap-anywhere sm:max-w-80">{displayCell(row[column])}</td>
               ))}
             </tr>
           ))}

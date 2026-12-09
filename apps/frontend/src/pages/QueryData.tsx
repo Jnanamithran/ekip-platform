@@ -3,8 +3,7 @@ import AnswerResult from "../components/citations/AnswerResult";
 import PageTransition from "../components/motion/PageTransition";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
-import ResultsTable from "../components/results/ResultsTable";
-import SqlChart from "../components/results/SqlChart";
+import ResultsView from "../components/results/ResultsView";
 import type { SqlResult } from "../components/results/sqlResultTypes";
 import { askSql, getQueryableDataSources } from "../lib/apiClient";
 
@@ -58,9 +57,9 @@ export default function QueryData() {
   return (
     <PageTransition className="page-stack min-w-0 max-w-5xl">
       <h1 className="text-2xl font-semibold tracking-tight text-content">Query data</h1>
-      <Card className="p-4 sm:p-6">
-        <form onSubmit={run} className="grid gap-3">
-          <label className="grid gap-1 text-sm font-medium">
+      <Card className="min-w-0 max-w-full p-4 sm:p-6">
+        <form onSubmit={run} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
+          <label className="grid min-w-0 gap-1 text-sm font-medium">
             Data source
             <select className="form-control min-w-0" value={sourceId} disabled={loadingSources || searching}
               onChange={(event) => setSourceId(event.target.value)}>
@@ -69,7 +68,7 @@ export default function QueryData() {
             </select>
           </label>
           {sourceError && <p role="alert" className="text-sm text-danger">{sourceError}</p>}
-          <label className="grid gap-1 text-sm font-medium">
+          <label className="grid min-w-0 gap-1 text-sm font-medium">
             Question
             <input className="form-control min-w-0" value={question} required disabled={searching}
               onChange={(event) => setQuestion(event.target.value)} />
@@ -79,14 +78,31 @@ export default function QueryData() {
           </Button>
         </form>
       </Card>
+      <div aria-busy={searching} className="flex min-w-0 flex-col gap-3">
+        {result && (
+          <>
+            {(result.rows.length > 0 || result.sql) && (
+              <AnswerResult result={{ answer: result.rows.length ? result.summary : undefined, sql: result.sql ?? undefined }} />
+            )}
+            {result.rows.length > 0 ? (
+              <>
+                {result.truncated && (
+                  <p role="status" className="text-sm text-muted">
+                    Showing the first {result.row_count} rows. Narrow your question to see fewer results.
+                  </p>
+                )}
+                <ResultsView result={result} />
+              </>
+            ) : (
+              <p role="status" className="text-sm text-muted">
+                {result.sql ? "No rows matched your question." : "No results were available from this data source."}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      {searching && <p role="status" className="text-sm text-muted">Running your query…</p>}
       {error && <p role="alert" className="notice notice-error">{error}</p>}
-      {result && (
-        <>
-          <AnswerResult result={{ answer: result.summary, sql: result.sql ?? undefined }} />
-          <SqlChart result={result} />
-          {result.columns.length > 0 && <ResultsTable columns={result.columns} rows={result.rows} />}
-        </>
-      )}
     </PageTransition>
   );
 }
