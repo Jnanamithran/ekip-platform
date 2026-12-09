@@ -153,7 +153,7 @@ model AuditLog {
   status        String   @default("success")
   created_at    DateTime @default(now())
 
-  @@index([org_id, created_at])
+  @@index([org_id, created_at, id])
   @@index([org_id, action, created_at])
   @@index([workspace_id, created_at])
   @@index([actor_id, created_at])
