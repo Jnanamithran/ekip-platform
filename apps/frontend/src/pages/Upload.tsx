@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   deleteDocument,
   getDepartments,
-  getDocuments,
+  getDocumentsPage,
   getOrganizationRoles,
   reindexDocument,
   updateDocumentAccess,
@@ -75,6 +75,10 @@ export default function Upload() {
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [uploads, setUploads] = useState<UploadRow[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadedPages = useRef(1);
+  const documentRequest = useRef<Promise<void> | null>(null);
   const [uploadQueue, setUploadQueue] = useState<QueueItem[]>([]);
   const [loadError, setLoadError] = useState("");
   const [deleteError, setDeleteError] = useState("");
@@ -101,11 +105,27 @@ export default function Upload() {
   const [notice, setNotice] = useState("");
   const [reindexError, setReindexError] = useState("");
 
-  const refreshDocuments = useCallback(async () => {
-    try {
-      const result = await getDocuments();
-      setUploads(
-        result.documents.map((doc: DocumentRecord) => ({
+  const fetchDocuments = useCallback((after?: string) => {
+    const previous = documentRequest.current;
+    if (previous && !after) return previous;
+
+    const job = (async () => {
+      await previous;
+      try {
+        const documents: DocumentRecord[] = [];
+        let cursor: string | null | undefined = after;
+        let warning = "";
+        const pageCount = after ? 1 : loadedPages.current;
+
+        for (let pageNumber = 0; pageNumber < pageCount; pageNumber += 1) {
+          const page = await getDocumentsPage(cursor);
+          documents.push(...page.documents);
+          cursor = page.nextCursor;
+          warning = page.warning || warning;
+          if (!cursor) break;
+        }
+
+        const items = documents.map((doc) => ({
           id: doc.id,
           filename: doc.filename,
           fileType: doc.file_type,
@@ -124,13 +144,37 @@ export default function Upload() {
               : doc.status,
           warning: doc.status === "Indexed" && doc.stage !== "Complete" ? doc.stage : null,
           progress: doc.progress,
-        }))
-      );
-      setLoadError(result.warning || "");
-    } catch (err) {
-      setLoadError((err as Error).message || "Failed to load documents");
-    }
+        }));
+        setUploads((current) => {
+          if (!after) return items;
+          const byId = new Map(current.map((item) => [item.id, item]));
+          for (const item of items) byId.set(item.id, item);
+          return [...byId.values()];
+        });
+        if (after) loadedPages.current += 1;
+        setNextCursor(cursor ?? null);
+        setLoadError(warning);
+      } catch (err) {
+        setLoadError((err as Error).message || "Failed to load documents");
+      }
+    })();
+    documentRequest.current = job;
+    return job.finally(() => {
+      if (documentRequest.current === job) documentRequest.current = null;
+    });
   }, []);
+
+  const refreshDocuments = useCallback(() => fetchDocuments(), [fetchDocuments]);
+
+  async function loadMoreDocuments() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      await fetchDocuments(nextCursor);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   useEffect(() => {
     if (!canManageAccess) return;
@@ -710,6 +754,11 @@ export default function Upload() {
               </div>
             ))}
           </Card>
+        )}
+        {nextCursor && (
+          <Button className="mt-4" variant="secondary" onClick={loadMoreDocuments} disabled={loadingMore}>
+            {loadingMore ? "Loading documents?" : "Load more"}
+          </Button>
         )}
       </div>
 

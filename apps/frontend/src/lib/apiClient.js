@@ -322,18 +322,9 @@ export async function uploadDocument(file, onProgress = () => { }, allowedRoleId
     }
 }
 
-export async function getDocuments() {
-    const documents = [];
-    let cursor;
-    let warning;
-    do {
-        const query = cursor ? '?' + new URLSearchParams({ cursor }) : '';
-        const page = await apiFetch('/ai/documents' + query);
-        for (const document of page.documents) documents.push(document);
-        warning = page.warning || warning;
-        cursor = page.nextCursor;
-    } while (cursor);
-    return { documents, warning };
+export function getDocumentsPage(cursor) {
+    const query = cursor ? '?' + new URLSearchParams({ cursor }) : '';
+    return apiFetch('/ai/documents' + query);
 }
 
 export async function deleteDocument(id) {
