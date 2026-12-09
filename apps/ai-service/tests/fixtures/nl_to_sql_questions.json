@@ -1,0 +1,272 @@
+[
+  {
+    "question": "How many orders are there?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders",
+    "expected": [
+      [
+        7
+      ]
+    ]
+  },
+  {
+    "question": "What is the total order amount?",
+    "reference_sql": "SELECT SUM(amount) AS answer FROM ekip_sql_fixture.orders",
+    "expected": [
+      [
+        280
+      ]
+    ]
+  },
+  {
+    "question": "What is the smallest order amount?",
+    "reference_sql": "SELECT MIN(amount) AS answer FROM ekip_sql_fixture.orders",
+    "expected": [
+      [
+        10
+      ]
+    ]
+  },
+  {
+    "question": "What is the largest order amount?",
+    "reference_sql": "SELECT MAX(amount) AS answer FROM ekip_sql_fixture.orders",
+    "expected": [
+      [
+        70
+      ]
+    ]
+  },
+  {
+    "question": "What is the average order amount as a whole number?",
+    "reference_sql": "SELECT CAST(AVG(amount) AS INTEGER) AS answer FROM ekip_sql_fixture.orders",
+    "expected": [
+      [
+        40
+      ]
+    ]
+  },
+  {
+    "question": "How many distinct regions have orders?",
+    "reference_sql": "SELECT COUNT(DISTINCT region) AS answer FROM ekip_sql_fixture.orders",
+    "expected": [
+      [
+        3
+      ]
+    ]
+  },
+  {
+    "question": "How many different order statuses appear?",
+    "reference_sql": "SELECT COUNT(DISTINCT status) AS answer FROM ekip_sql_fixture.orders",
+    "expected": [
+      [
+        3
+      ]
+    ]
+  },
+  {
+    "question": "How many orders are complete?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE status = 'complete'",
+    "expected": [
+      [
+        4
+      ]
+    ]
+  },
+  {
+    "question": "How many orders are pending?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE status = 'pending'",
+    "expected": [
+      [
+        2
+      ]
+    ]
+  },
+  {
+    "question": "How many orders were cancelled?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE status = 'cancelled'",
+    "expected": [
+      [
+        1
+      ]
+    ]
+  },
+  {
+    "question": "What is the sum of completed order amounts?",
+    "reference_sql": "SELECT SUM(amount) AS answer FROM ekip_sql_fixture.orders WHERE status = 'complete'",
+    "expected": [
+      [
+        160
+      ]
+    ]
+  },
+  {
+    "question": "What is the sum of pending order amounts?",
+    "reference_sql": "SELECT SUM(amount) AS answer FROM ekip_sql_fixture.orders WHERE status = 'pending'",
+    "expected": [
+      [
+        80
+      ]
+    ]
+  },
+  {
+    "question": "What is the value of cancelled orders?",
+    "reference_sql": "SELECT SUM(amount) AS answer FROM ekip_sql_fixture.orders WHERE status = 'cancelled'",
+    "expected": [
+      [
+        40
+      ]
+    ]
+  },
+  {
+    "question": "How many orders are in the North?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE region = 'North'",
+    "expected": [
+      [
+        3
+      ]
+    ]
+  },
+  {
+    "question": "How many orders are in the South?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE region = 'South'",
+    "expected": [
+      [
+        2
+      ]
+    ]
+  },
+  {
+    "question": "How many orders are in the East?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE region = 'East'",
+    "expected": [
+      [
+        2
+      ]
+    ]
+  },
+  {
+    "question": "What is the total amount of North orders?",
+    "reference_sql": "SELECT SUM(amount) AS answer FROM ekip_sql_fixture.orders WHERE region = 'North'",
+    "expected": [
+      [
+        100
+      ]
+    ]
+  },
+  {
+    "question": "What is the total amount of South orders?",
+    "reference_sql": "SELECT SUM(amount) AS answer FROM ekip_sql_fixture.orders WHERE region = 'South'",
+    "expected": [
+      [
+        70
+      ]
+    ]
+  },
+  {
+    "question": "What is the total amount of East orders?",
+    "reference_sql": "SELECT SUM(amount) AS answer FROM ekip_sql_fixture.orders WHERE region = 'East'",
+    "expected": [
+      [
+        110
+      ]
+    ]
+  },
+  {
+    "question": "How many completed orders are in the North?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE region = 'North' AND status = 'complete'",
+    "expected": [
+      [
+        2
+      ]
+    ]
+  },
+  {
+    "question": "What is the smallest amount among pending orders?",
+    "reference_sql": "SELECT MIN(amount) AS answer FROM ekip_sql_fixture.orders WHERE status = 'pending'",
+    "expected": [
+      [
+        20
+      ]
+    ]
+  },
+  {
+    "question": "What is the largest amount among pending orders?",
+    "reference_sql": "SELECT MAX(amount) AS answer FROM ekip_sql_fixture.orders WHERE status = 'pending'",
+    "expected": [
+      [
+        60
+      ]
+    ]
+  },
+  {
+    "question": "How many orders exceed an amount of 40?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE amount > 40",
+    "expected": [
+      [
+        3
+      ]
+    ]
+  },
+  {
+    "question": "How many orders cost 30 or less?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE amount <= 30",
+    "expected": [
+      [
+        3
+      ]
+    ]
+  },
+  {
+    "question": "What is the combined amount of orders worth at least 50?",
+    "reference_sql": "SELECT SUM(amount) AS answer FROM ekip_sql_fixture.orders WHERE amount >= 50",
+    "expected": [
+      [
+        180
+      ]
+    ]
+  },
+  {
+    "question": "How many orders were placed in January 2026?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE ordered_on >= DATE '2026-01-01' AND ordered_on < DATE '2026-02-01'",
+    "expected": [
+      [
+        3
+      ]
+    ]
+  },
+  {
+    "question": "How many orders were placed in February 2026?",
+    "reference_sql": "SELECT COUNT(*) AS answer FROM ekip_sql_fixture.orders WHERE ordered_on >= DATE '2026-02-01' AND ordered_on < DATE '2026-03-01'",
+    "expected": [
+      [
+        3
+      ]
+    ]
+  },
+  {
+    "question": "What is the total amount ordered in March 2026?",
+    "reference_sql": "SELECT SUM(amount) AS answer FROM ekip_sql_fixture.orders WHERE ordered_on >= DATE '2026-03-01' AND ordered_on < DATE '2026-04-01'",
+    "expected": [
+      [
+        70
+      ]
+    ]
+  },
+  {
+    "question": "What is the earliest order date?",
+    "reference_sql": "SELECT MIN(ordered_on) AS answer FROM ekip_sql_fixture.orders",
+    "expected": [
+      [
+        "2026-01-02"
+      ]
+    ]
+  },
+  {
+    "question": "What is the latest order date?",
+    "reference_sql": "SELECT MAX(ordered_on) AS answer FROM ekip_sql_fixture.orders",
+    "expected": [
+      [
+        "2026-03-01"
+      ]
+    ]
+  }
+]
