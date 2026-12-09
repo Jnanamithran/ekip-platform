@@ -23,6 +23,7 @@ const {
   deleteDepartment,
   queryAnalytics,
   listAuditLogs,
+  exportAuditLogs,
 } = require('../controllers/admin.controller');
 const { createDataSource, listDataSources } = require('../controllers/dataSource.controller');
 
@@ -32,6 +33,7 @@ router.use(authenticate);
 router.post('/data-sources', requirePermission('workspace:manage'), createDataSource);
 router.get('/data-sources', requirePermission('workspace:manage'), listDataSources);
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
+router.get('/audit/export', requirePermission('audit:view'), exportAuditLogs);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
 router.post('/users', requirePermission('users:manage'), createUser);
 router.get('/users', requirePermission('users:manage'), listUsers);
