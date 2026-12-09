@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import Button from "../ui/Button";
 import type { SqlCell, SqlRow } from "./sqlResultTypes";
 
 export function displayCell(value: SqlCell | undefined) {
@@ -6,8 +7,11 @@ export function displayCell(value: SqlCell | undefined) {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
+const PAGE_SIZE = 25;
+
 export default function ResultsTable({ columns, rows }: { columns: string[]; rows: SqlRow[] }) {
   const [sort, setSort] = useState<{ column: string; direction: "ascending" | "descending" } | null>(null);
+  const [page, setPage] = useState(0);
   const sorted = useMemo(() => {
     if (!sort) return rows;
     const direction = sort.direction === "ascending" ? 1 : -1;
@@ -20,7 +24,12 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
     });
   }, [rows, sort]);
 
+  const lastPage = Math.max(0, Math.ceil(sorted.length / PAGE_SIZE) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const start = currentPage * PAGE_SIZE;
+
   return (
+    <>
     <div className="max-w-full overflow-x-auto rounded-md border border-line">
       <table className="w-full text-left text-sm">
         <caption className="sr-only">SQL query results</caption>
@@ -44,7 +53,7 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
-          {sorted.map((row, index) => (
+          {sorted.slice(start, start + PAGE_SIZE).map((row, index) => (
             <tr key={index}>
               {columns.map((column) => (
                 <td key={column} className="max-w-80 px-4 py-3 align-top wrap-anywhere">{displayCell(row[column])}</td>
@@ -54,5 +63,15 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
         </tbody>
       </table>
     </div>
+    {lastPage > 0 && (
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+        <p aria-live="polite">{start + 1}?{Math.min(start + PAGE_SIZE, sorted.length)} of {sorted.length} rows</p>
+        <div className="flex gap-2">
+          <Button type="button" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+          <Button type="button" variant="secondary" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next</Button>
+        </div>
+      </div>
+    )}
+    </>
   );
 }
