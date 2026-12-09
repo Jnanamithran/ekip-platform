@@ -96,14 +96,14 @@ services:
   qdrant:
     profiles:
       - ai
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.20.0
     volumes:
       - qdrant_data:/qdrant/storage
     networks:
       - ekip-net
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project root .env file}
@@ -121,7 +121,7 @@ services:
   ollama:
     profiles:
       - ai
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.21
     volumes:
       - ollama_data:/root/.ollama
     networks:
