@@ -110,6 +110,7 @@ describe('GET /admin/audit', () => {
       { id: 'a', org_id: 'org-1', created_at: older },
     ];
     mockPrisma.auditLog.findMany.mockImplementation(async ({ where, take }) => {
+      expect(where.created_at).toEqual({ gte: older });
       const eligible = rows.filter((row) => row.org_id === where.org_id);
       if (!where.AND) return eligible.slice(0, take);
       const [{ created_at: bound, OR: [earlier, tied] }] = where.AND;
@@ -120,7 +121,8 @@ describe('GET /admin/audit', () => {
       ).slice(0, take);
     });
     const token = sign(payload);
-    const first = await request(app).get('/admin/audit?limit=2')
+    const first = await request(app).get('/admin/audit')
+      .query({ limit: 2, from: '2026-11-01' })
       .set('Authorization', `Bearer ${token}`);
     expect(first.status).toBe(200);
     expect(first.body.rows.map(({ id }) => id)).toEqual(['e', 'd']);
@@ -131,7 +133,7 @@ describe('GET /admin/audit', () => {
       ...rows.filter(({ id }) => id !== 'd'),
     ];
     const second = await request(app).get('/admin/audit')
-      .query({ limit: 2, cursor: first.body.nextCursor })
+      .query({ limit: 2, cursor: first.body.nextCursor, from: '2026-11-01' })
       .set('Authorization', `Bearer ${token}`);
     expect(second.status).toBe(200);
     expect(second.body.rows.map(({ id }) => id)).toEqual(['c', 'a']);
