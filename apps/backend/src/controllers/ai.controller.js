@@ -302,6 +302,7 @@ function documentFailureStage(err) {
 // Returns { status, body } so each caller decides how to reply.
 async function ingestDocument({
   user,
+  auditRequest = { user },
   token,
   buffer,
   filename: rawFilename,
@@ -347,6 +348,7 @@ async function ingestDocument({
       },
     });
     documentCreated = true;
+    await audit.log(auditRequest, 'document.upload', { type: 'document', id: documentId });
 
     await fs.mkdir(UPLOAD_STORAGE_DIR, { recursive: true });
     await fs.writeFile(storedDocumentPath(storageKey), buffer, { flag: 'wx' });
@@ -442,6 +444,7 @@ async function ingest(req, res) {
 
   const { status, body } = await ingestDocument({
     user: req.user,
+    auditRequest: req,
     token: req.headers['x-ai-token'] || '',
     buffer: req.file.buffer,
     filename: req.file.originalname,
@@ -608,6 +611,7 @@ async function updateDocumentAccess(req, res) {
           }
         }
       }
+      await audit.log(req, 'document.access.update', { type: 'document', id });
       return res.json({
         updated: true,
         allowed_role_ids: access.roleIds,
@@ -751,6 +755,7 @@ async function reindexDocument(req, res) {
     // A new reindex can now start. Remove only the version this attempt replaced.
     await cleanReindexVectors(id, req.user.org_id, document.index_version);
     await cleanReindexPageImages(id, document.index_version);
+    await audit.log(req, 'document.reindex', { type: 'document', id });
     return res.json({ message: 'Re-indexing complete.', id });
   } catch (err) {
     console.error('[ai] /documents/:id/reindex failed:', err.message);
@@ -1120,6 +1125,7 @@ async function deleteDocument(req, res) {
       await prisma.document.delete({ where: { id: document.id } });
     }
 
+    await audit.log(req, 'document.delete', { type: 'document', id });
     res.json({ message: 'Document deleted', id });
   } catch (err) {
     console.error('[ai] /documents/:id delete failed:', err.message);
