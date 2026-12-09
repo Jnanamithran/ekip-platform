@@ -36,7 +36,7 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
                     onClick={() => setSort({ column, direction: direction === "ascending" ? "descending" : "ascending" })}
                   >
                     {column}
-                    <span aria-hidden="true">{direction === "ascending" ? "?" : direction === "descending" ? "?" : "?"}</span>
+                    <span aria-hidden="true">{direction === "ascending" ? "↑" : direction === "descending" ? "↓" : "↕"}</span>
                   </button>
                 </th>
               );
