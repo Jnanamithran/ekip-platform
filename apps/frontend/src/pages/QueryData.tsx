@@ -3,8 +3,7 @@ import AnswerResult from "../components/citations/AnswerResult";
 import PageTransition from "../components/motion/PageTransition";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
-import ResultsTable from "../components/results/ResultsTable";
-import SqlChart from "../components/results/SqlChart";
+import ResultsView from "../components/results/ResultsView";
 import type { SqlResult } from "../components/results/sqlResultTypes";
 import { askSql, getQueryableDataSources } from "../lib/apiClient";
 
@@ -83,8 +82,7 @@ export default function QueryData() {
       {result && (
         <>
           <AnswerResult result={{ answer: result.summary, sql: result.sql ?? undefined }} />
-          <SqlChart result={result} />
-          {result.columns.length > 0 && <ResultsTable columns={result.columns} rows={result.rows} />}
+          {result.columns.length > 0 && <ResultsView result={result} />}
         </>
       )}
     </PageTransition>
