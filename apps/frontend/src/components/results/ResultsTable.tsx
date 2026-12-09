@@ -65,7 +65,7 @@ export default function ResultsTable({ columns, rows }: { columns: string[]; row
     </div>
     {lastPage > 0 && (
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
-        <p aria-live="polite">{start + 1}?{Math.min(start + PAGE_SIZE, sorted.length)} of {sorted.length} rows</p>
+        <p aria-live="polite">{start + 1}–{Math.min(start + PAGE_SIZE, sorted.length)} of {sorted.length} rows</p>
         <div className="flex gap-2">
           <Button type="button" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
           <Button type="button" variant="secondary" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Next</Button>
