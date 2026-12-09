@@ -990,26 +990,25 @@ function parseAuditDate(value, endOfDay = false) {
   return date;
 }
 
-async function listAuditLogs(req, res, next) {
+const MAX_AUDIT_EXPORT_ROWS = 1000;
+const AUDIT_CSV_COLUMNS = [
+  'id', 'created_at', 'org_id', 'workspace_id', 'actor_id', 'actor_email',
+  'action', 'resource_type', 'resource_id', 'status', 'ip', 'user_agent',
+  'request_id', 'metadata',
+];
+
+function auditCsvCell(value) {
+  let text = value == null ? '' : value instanceof Date ? value.toISOString()
+    : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  // Quoting alone does not stop spreadsheet applications from evaluating formulas.
+  if (/^\s*[=+@-]|^[\t\r\n]/u.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+async function listAuditLogs(req, res, next, csv = false) {
   const orgId = req.user.org_id;
   if (!orgId) {
     return res.status(403).json({ error: 'You do not have permission to do this' });
-  }
-
-  const { limit: requestedLimit, cursor: requestedCursor } = req.query;
-  if (requestedLimit !== undefined && (
-    typeof requestedLimit !== 'string' ||
-    !/^[1-9]\d*$/.test(requestedLimit) ||
-    Number(requestedLimit) > MAX_AUDIT_PAGE_SIZE
-  )) {
-    return res.status(400).json({ error: 'limit must be an integer from 1 to 100' });
-  }
-  const limit = Number(requestedLimit ?? MAX_AUDIT_PAGE_SIZE);
-  let cursor;
-  try {
-    if (requestedCursor !== undefined) cursor = decodeAuditCursor(requestedCursor);
-  } catch {
-    return res.status(400).json({ error: 'Invalid audit cursor' });
   }
 
   const where = { org_id: orgId };
@@ -1034,38 +1033,73 @@ async function listAuditLogs(req, res, next) {
   if (start || end) {
     where.created_at = { ...(start && { gte: start }), ...(end && { lte: end }) };
   }
-  if (cursor) {
-    where.AND = [{
-      // Give the organization/timestamp index a bound to seek to.
-      created_at: { lte: cursor.createdAt },
-      OR: [
-        { created_at: { lt: cursor.createdAt } },
-        { created_at: cursor.createdAt, id: { lt: cursor.id } },
-      ],
-    }];
+
+  let limit = MAX_AUDIT_PAGE_SIZE;
+  if (!csv) {
+    const { limit: requestedLimit, cursor: requestedCursor } = req.query;
+    if (requestedLimit !== undefined && (
+      typeof requestedLimit !== 'string' ||
+      !/^[1-9]\d*$/.test(requestedLimit) ||
+      Number(requestedLimit) > MAX_AUDIT_PAGE_SIZE
+    )) {
+      return res.status(400).json({ error: 'limit must be an integer from 1 to 100' });
+    }
+    limit = Number(requestedLimit ?? MAX_AUDIT_PAGE_SIZE);
+    if (requestedCursor !== undefined) {
+      let cursor;
+      try {
+        cursor = decodeAuditCursor(requestedCursor);
+      } catch {
+        return res.status(400).json({ error: 'Invalid audit cursor' });
+      }
+      where.AND = [{
+        // Give the organization/timestamp index a bound to seek to.
+        created_at: { lte: cursor.createdAt },
+        OR: [
+          { created_at: { lt: cursor.createdAt } },
+          { created_at: cursor.createdAt, id: { lt: cursor.id } },
+        ],
+      }];
+    }
   }
 
   try {
     const rows = await prisma.auditLog.findMany({
       where,
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-      take: limit + 1,
+      take: csv ? MAX_AUDIT_EXPORT_ROWS : limit + 1,
     });
-    const page = rows.slice(0, limit);
-    const last = page.at(-1);
-    return res.json({
-      rows: page,
-      nextCursor: rows.length > limit
-        ? Buffer.from(JSON.stringify([last.id, last.created_at])).toString('base64url')
-        : null,
-    });
+    if (!csv) {
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return res.json({
+        rows: page,
+        nextCursor: rows.length > limit
+          ? Buffer.from(JSON.stringify([last.id, last.created_at])).toString('base64url')
+          : null,
+      });
+    }
+
+    const lines = [AUDIT_CSV_COLUMNS.join(',')];
+    for (const row of rows) {
+      lines.push(AUDIT_CSV_COLUMNS.map((column) => auditCsvCell(row[column])).join(','));
+    }
+    return res.attachment('audit-logs.csv')
+      .type('text/csv')
+      .set('Cache-Control', 'no-store')
+      .send(lines.join('\r\n') + '\r\n');
   } catch (err) {
     return next(err);
   }
 }
 
+function exportAuditLogs(req, res, next) {
+  return listAuditLogs(req, res, next, true);
+}
+
 module.exports = {
   listAuditLogs,
+  exportAuditLogs,
   updateUser,
   resetPassword,
   deactivateUser,

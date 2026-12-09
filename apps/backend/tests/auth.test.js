@@ -161,6 +161,54 @@ describe('GET /admin/audit', () => {
     expect(mockPrisma.auditLog.findMany).not.toHaveBeenCalled();
   });
 
+  test('downloads the newest 1000 matching audit rows as safe CSV', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: auditRole }));
+    mockPrisma.auditLog.findMany.mockImplementation(async ({ take }) =>
+      Array.from({ length: 1001 }, (_, index) => ({
+        id: String(index), action: 'search', actor_email: '=1+1',
+        metadata: { question: 'A "quote", with a comma' },
+      })).slice(0, take));
+    const response = await request(app).get('/admin/audit/export').query({
+      actor_id: 'user-1', action: 'search', resource_type: 'search', resource_id: 'search-1',
+      from: '2026-12-01', to: '2026-12-02T12:00:00Z', org_id: 'org-2', limit: '5000',
+    }).set('Authorization', `Bearer ${sign(payload)}`);
+
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toMatch(/^text\/csv/);
+    expect(response.headers['content-disposition']).toBe('attachment; filename="audit-logs.csv"');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.text.trimEnd().split('\r\n')).toHaveLength(1001);
+    expect(response.text).toContain("\"'=1+1\"");
+    expect(response.text).toContain('""question""');
+    expect(mockPrisma.auditLog.findMany).toHaveBeenCalledWith({
+      where: {
+        org_id: 'org-1', actor_id: 'user-1', action: 'search', resource_type: 'search',
+        resource_id: 'search-1',
+        created_at: { gte: new Date('2026-12-01'), lte: new Date('2026-12-02T12:00:00Z') },
+      },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      take: 1000,
+    });
+  });
+
+  test('rejects malformed export filters before reading the audit log', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: auditRole }));
+    const response = await request(app).get('/admin/audit/export?action=a&action=b')
+      .set('Authorization', `Bearer ${sign(payload)}`);
+
+    expect(response.status).toBe(400);
+    expect(mockPrisma.auditLog.findMany).not.toHaveBeenCalled();
+  });
+
+  test('denies export without audit:view', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+    const response = await request(app).get('/admin/audit/export')
+      .set('Authorization', `Bearer ${sign(payload)}`);
+
+    expect(response.status).toBe(403);
+    expect(mockPrisma.auditLog.findMany).not.toHaveBeenCalled();
+  });
+
   test('returns 403 when authentication cannot resolve an organization ID', async () => {
     const user = makeUser({ role: auditRole });
     delete user.department.workspace.org_id;
