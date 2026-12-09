@@ -5,6 +5,11 @@ export const NAV_ITEMS = [
     permissions: ["documents:search"],
   },
   {
+    label: "Query Data",
+    path: "/app/query-data",
+    permissions: ["data:query"],
+  },
+  {
     label: "Documents",
     path: "/app/upload",
     permissions: ["documents:upload", "documents:delete", "documents:reindex", "documents:manage_access"],

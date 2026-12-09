@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const aiController = require('../controllers/ai.controller');
+const { listQueryableDataSources } = require('../controllers/dataSource.controller');
 const {
   authenticate,
   requirePermission,
@@ -22,6 +23,7 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+router.get('/sql/sources', requirePermission('data:query'), listQueryableDataSources);
 router.post('/sql/ask', requirePermission('data:query'), queryLimiter, aiController.askSql);
 router.post('/ask/progress', requirePermission('documents:search'), aiController.updateAskProgress);
 router.get('/ask/progress/:requestId', requirePermission('documents:search'), aiController.getAskProgress);

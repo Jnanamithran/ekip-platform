@@ -14,6 +14,7 @@ import DashboardLayout from "./layouts/DashboardLayout";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import Search from "./pages/Search";
+import QueryData from "./pages/QueryData";
 import Upload from "./pages/Upload";
 import ManageUsers from "./pages/ManageUsers";
 import WorkspaceSettings from "./pages/WorkspaceSettings";
@@ -81,6 +82,15 @@ function AppRoutes() {
           element={
             <RequirePermission path="/app/search">
               <Search />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="query-data"
+          element={
+            <RequirePermission path="/app/query-data">
+              <QueryData />
             </RequirePermission>
           }
         />
