@@ -23,6 +23,23 @@ model Workspace {
   name         String
   organization Organization @relation(fields: [org_id], references: [id])
   departments  Department[]
+  data_sources DataSource[]
+}
+
+model DataSource {
+  id                 String    @id @default(uuid())
+  workspace_id       String
+  name               String
+  host               String
+  port               Int
+  database           String
+  user               String
+  encrypted_password String
+  schema_cache       Json?
+  schema_refreshed_at DateTime?
+  workspace          Workspace @relation(fields: [workspace_id], references: [id])
+
+  @@index([workspace_id])
 }
 
 model Department {

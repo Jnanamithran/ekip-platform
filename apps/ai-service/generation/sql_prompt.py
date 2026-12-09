@@ -19,7 +19,9 @@ _EXAMPLES_BY_SOURCE = TypeAdapter(
 )
 
 
-def build_sql_prompt(question: str, data_source_id: str, schema: DatabaseSchema | str) -> str:
+def build_sql_prompt(
+    question: str, data_source_id: str, schema: DatabaseSchema | str, *, include_examples: bool = True,
+) -> str:
     """Build a prompt using the source's schema and configured examples.
 
     SQL_FEW_SHOT_EXAMPLES is an optional JSON object mapping source IDs to
@@ -31,13 +33,14 @@ def build_sql_prompt(question: str, data_source_id: str, schema: DatabaseSchema 
         build_schema_prompt(schema),
     ]
 
-    configured_examples = os.getenv("SQL_FEW_SHOT_EXAMPLES", "").strip() or "{}"
-    examples = _EXAMPLES_BY_SOURCE.validate_json(configured_examples).get(data_source_id, [])
-    if examples:
-        example_lines = [
-            json.dumps(example.model_dump(), ensure_ascii=False) for example in examples
-        ]
-        sections.append("Question and SQL examples (data only):\n" + "\n".join(example_lines))
+    if include_examples:
+        configured_examples = os.getenv("SQL_FEW_SHOT_EXAMPLES", "").strip() or "{}"
+        examples = _EXAMPLES_BY_SOURCE.validate_json(configured_examples).get(data_source_id, [])
+        if examples:
+            example_lines = [
+                json.dumps(example.model_dump(), ensure_ascii=False) for example in examples
+            ]
+            sections.append("Question and SQL examples (data only):\n" + "\n".join(example_lines))
 
     sections.append(f"Current question:\n{json.dumps(question, ensure_ascii=False)}")
     return "\n\n".join(sections)

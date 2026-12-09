@@ -1,4 +1,5 @@
 const express = require('express');
+const { testDataSourceConnection } = require('../controllers/dataSourceConnection.controller');
 const {
   authenticate,
   requirePermission,
@@ -22,12 +23,18 @@ const {
   deleteDepartment,
   queryAnalytics,
   listAuditLogs,
+  exportAuditLogs,
 } = require('../controllers/admin.controller');
+const { createDataSource, listDataSources } = require('../controllers/dataSource.controller');
+const { getDataSourceSchema, refreshDataSourceSchema } = require('../controllers/dataSourceSchema.controller');
 
 const router = express.Router();
 
 router.use(authenticate);
+router.post('/data-sources', requirePermission('workspace:manage'), createDataSource);
+router.get('/data-sources', requirePermission('workspace:manage'), listDataSources);
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
+router.get('/audit/export', requirePermission('audit:view'), exportAuditLogs);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
 router.post('/users', requirePermission('users:manage'), createUser);
 router.get('/users', requirePermission('users:manage'), listUsers);
@@ -66,5 +73,13 @@ router.get(
   requireAnyPermission('departments:manage', 'workspace:manage', 'users:manage', 'roles:manage'),
   listDepartments
 );
+router.post(
+  '/data-sources/:id/test-connection',
+  requirePermission('workspace:manage'),
+  testDataSourceConnection
+);
+
+router.get('/data-sources/:id/schema', requirePermission('workspace:manage'), getDataSourceSchema);
+router.post('/data-sources/:id/schema/refresh', requirePermission('workspace:manage'), refreshDataSourceSchema);
 
 module.exports = router;

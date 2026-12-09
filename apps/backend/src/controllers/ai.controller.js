@@ -81,11 +81,12 @@ async function askSql(req, res) {
     return res.status(403).json({ error: 'SQL queries require an organization and workspace' });
   }
 
+  const sourceId = dataSourceId.trim();
   let result;
   try {
     const response = await axios.post(`${AI_SERVICE_URL}/sql/ask`, {
       question: question.trim(),
-      data_source_id: dataSourceId.trim(),
+      data_source_id: sourceId,
       tenant: { org_id, workspace_id },
     }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
     result = response.data;
@@ -100,18 +101,22 @@ async function askSql(req, res) {
     });
   }
 
-  try {
-    if (typeof result.sql !== 'string' || !result.sql.trim()) {
-      return res.json(result);
-    }
+  const { sql, row_count } = result || {};
+  if (typeof sql !== 'string' || !sql.trim()) {
+    return res.json(result);
+  }
+  if (Number.isInteger(row_count) && row_count >= 0) {
+    await audit.log(req, 'sql.query', { type: 'data_source', id: sourceId }, { sql, row_count });
+  }
 
+  try {
     const history = await prisma.aiAnswerHistory.create({
       data: {
         request_id: randomUUID(),
         user_id: req.user.user_id,
         question: question.trim(),
         answer: result.summary,
-        sql: result.sql,
+        sql,
         org_id,
         workspace_id,
         sources: [],
