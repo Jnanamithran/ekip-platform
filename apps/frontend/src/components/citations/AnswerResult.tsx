@@ -16,9 +16,12 @@ export default function AnswerResult({ result, onPreview, onTextPreview, onVisua
       </p>
 
       {result.sql && (
-        <pre className="mt-3 overflow-x-auto rounded border border-line p-3 text-sm text-content" aria-label="SQL query">
-          <code>{result.sql}</code>
-        </pre>
+        <details className="mt-3 min-w-0 rounded border border-line text-sm text-content">
+          <summary className="cursor-pointer px-3 py-2 font-medium">Generated SQL</summary>
+          <pre className="overflow-x-auto border-t border-line p-3" aria-label="SQL query">
+            <code>{result.sql}</code>
+          </pre>
+        </details>
       )}
 
       {result.answer_summary && (
@@ -36,7 +39,7 @@ export default function AnswerResult({ result, onPreview, onTextPreview, onVisua
             <CitationTab
               key={source.id}
               source={source}
-              index={i + 1}
+              index={source.source_num ?? i + 1}
               onPreview={onPreview}
               onTextPreview={onTextPreview}
               onVisualPreview={onVisualPreview}

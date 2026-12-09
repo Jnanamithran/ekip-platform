@@ -1,11 +1,8 @@
 """
 RBAC Leakage Tests — proves unauthorized content never reaches retrieval.
-Run with: pytest tests/test_rbac_leakage.py -v -m integration
-
-Requires local Qdrant running on localhost:6333 (see LOCAL_RUNNING.md).
+Run with pytest tests/test_rbac_leakage.py using an in-memory Qdrant instance.
 """
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -20,9 +17,9 @@ qdrant_client = pytest.importorskip(
 
 from embeddings import embed_and_upsert, RBACMetadata  # noqa: E402
 from retrieval import sparse_retrieve, RBACContext  # noqa: E402
-from embeddings.qdrant_client import get_client, COLLECTION_NAME  # noqa: E402
-
-pytestmark = pytest.mark.integration
+from embeddings import qdrant_client as connection, service as indexing  # noqa: E402
+from embeddings.embedder import VECTOR_SIZE  # noqa: E402
+from retrieval.rbac_filter import fetch_authorized_chunks  # noqa: E402
 
 ROLE_ADMIN = "role-admin"
 ROLE_MANAGER = "role-manager"
@@ -30,29 +27,14 @@ ROLE_EMPLOYEE = "role-employee"
 ROLE_INTERN = "role-intern"
 
 
-def _delete_org(org_id: str) -> None:
-    """Remove all points for an org — best-effort (Qdrant may be empty)."""
-    from qdrant_client.models import Filter, FieldCondition, MatchValue
-
-    try:
-        get_client().delete(
-            collection_name=COLLECTION_NAME,
-            points_selector=Filter(
-                must=[FieldCondition(key="org_id", match=MatchValue(value=org_id))]
-            ),
-        )
-    except Exception:
-        pass
-
-
 @pytest.fixture(autouse=True)
-def cleanup_test_data():
-    """Remove test data before and after each test."""
-    _delete_org("test-org-rbac")
-    _delete_org("test-org-b-rbac")
+def local_vector_store(monkeypatch):
+    client = qdrant_client.QdrantClient(":memory:")
+    monkeypatch.setattr(connection, "_client", client)
+    monkeypatch.setattr(connection, "_write_client", client)
+    monkeypatch.setattr(indexing, "embed_texts", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
     yield
-    _delete_org("test-org-rbac")
-    _delete_org("test-org-b-rbac")
+    client.close()
 
 
 def seed_chunk(text, department_id, allowed_role_ids, doc_id):
@@ -69,9 +51,6 @@ def seed_chunk(text, department_id, allowed_role_ids, doc_id):
         uploaded_by="user-test",
     )
     embed_and_upsert([chunk], rbac)
-    # Qdrant upserts are not instantly visible to subsequent scroll/search
-    # calls; without this the retrieval assertions below are flaky.
-    time.sleep(1)
 
 
 def test_cross_department_isolation():
@@ -96,7 +75,7 @@ def test_cross_department_isolation():
     )
     results = sparse_retrieve("salary compensation HR", rbac, top_k=10)
 
-    # Must return zero HR results
+    assert [chunk["document_id"] for chunk in fetch_authorized_chunks(rbac)] == ["doc-eng-public"]
     for r in results:
         assert "salary" not in r.text.lower(), (
             f"RBAC LEAK: HR content '{r.text}' reached Engineering user!"
@@ -118,6 +97,7 @@ def test_role_isolation():
     )
     results = sparse_retrieve("board meeting executive decisions", rbac, top_k=10)
 
+    assert fetch_authorized_chunks(rbac) == []
     for r in results:
         assert "board meeting" not in r.text.lower(), (
             f"RBAC LEAK: Admin-only content '{r.text}' reached Employee!"
@@ -141,7 +121,6 @@ def test_cross_org_isolation():
         uploaded_by="user-b",
     )
     embed_and_upsert([chunk], rbac_b)
-    time.sleep(1)
 
     # Query as Org A user
     rbac_a = RBACContext(
@@ -151,6 +130,7 @@ def test_cross_org_isolation():
     )
     results = sparse_retrieve("Project Phoenix secret", rbac_a, top_k=10)
 
+    assert fetch_authorized_chunks(rbac_a) == []
     for r in results:
         assert "phoenix" not in r.text.lower(), (
             "CROSS-ORG LEAK: Org B content reached Org A user!"

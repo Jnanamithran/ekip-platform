@@ -96,22 +96,18 @@ services:
   qdrant:
     profiles:
       - ai
-    image: qdrant/qdrant:latest
-    ports:
-      - "6333:6333"
+    image: qdrant/qdrant:v1.20.0
     volumes:
       - qdrant_data:/qdrant/storage
     networks:
       - ekip-net
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project root .env file}
       POSTGRES_DB: ekip
-    ports:
-      - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -125,9 +121,7 @@ services:
   ollama:
     profiles:
       - ai
-    image: ollama/ollama:latest
-    ports:
-      - "11434:11434"
+    image: ollama/ollama:0.40.21
     volumes:
       - ollama_data:/root/.ollama
     networks:

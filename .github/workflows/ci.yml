@@ -39,20 +39,9 @@ jobs:
             --max-line-length 100 \
             --extend-ignore E501,W503,E402,E401,E221,E251,E302,E303,W292,E203,F401,F541,E131
 
-      - name: Run AI unit tests (mocked — no real services)
-        # NOTE: only the real pytest files are run explicitly. The tests/
-        # directory also contains demo scripts (test_citations.py,
-        # test_generation.py, test_hybrid.py, test_reranker.py, demo.py) that
-        # require live Qdrant/Ollama and break pytest collection, so a bare
-        # `pytest tests/` (or `-m "not integration and not e2e"`, which no
-        # test uses) would fail in CI. New unit test files must be added to
-        # this list when they land (see test/ai-unit-coverage).
-        run: |
-          cd apps/ai-service
-          pytest tests/test_ask_endpoint.py tests/test_citation_extractor.py tests/test_ingest_endpoint.py \
-            tests/test_pdf_parser_ocr.py tests/test_retrieval.py tests/test_qdrant_retry.py \
-            tests/test_schema_prompt.py tests/test_sql_prompt.py tests/test_sql_validation.py \
-            tests/test_tenant_sql.py -v --tb=short
+      - name: Run AI tests
+        working-directory: apps/ai-service
+        run: python -m pytest tests -q --tb=short
 
   postgres-schema-test:
     name: PostgreSQL Schema — Integration Test
@@ -78,6 +67,22 @@ jobs:
           python -m pip install pytest 'psycopg[binary]==3.2.13' 'pydantic==2.7.1' 'sqlglot==30.26.0' \
             'ollama==0.3.3' 'httpx==0.27.0'
           python -m pytest tests/test_postgres_schema.py tests/test_postgres_query.py tests/test_tenant_sql.py -v --tb=short
+
+  backend-test:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: apps/backend/package-lock.json
+      - run: npm ci
+      - run: npm test -- --ci --runInBand
 
   backend-lint:
     name: Backend — Lint

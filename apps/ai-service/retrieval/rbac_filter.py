@@ -21,7 +21,7 @@ from .schema import RBACContext
 logger = logging.getLogger(__name__)
 
 SCROLL_PAGE_SIZE = 1000
-MAX_AUTHORIZED_CHUNKS = 5000
+MAX_AUTHORIZED_CHUNKS = 10_000
 
 
 def fetch_authorized_chunks(rbac: RBACContext) -> List[Dict[str, Any]]:

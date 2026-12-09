@@ -133,6 +133,7 @@ class CitationOut(BaseModel):
     filename: str
     page: int
     source_num: int | None
+    sheet_name: str | None = None
     excerpt: str
     type: str = "text"  # "text" | "visual" — visual = ColPali + Qwen2-VL page
 
@@ -312,6 +313,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             'filename': c.filename,
             'page': c.page_num,
             'source_num': c.source_num,
+            'sheet_name': c.sheet_name,
             'excerpt': c.chunk_text,
             'type': 'text',
         }
