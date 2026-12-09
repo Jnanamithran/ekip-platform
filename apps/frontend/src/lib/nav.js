@@ -40,6 +40,11 @@ export const NAV_ITEMS = [
     permissions: ["analytics:view"],
   },
   {
+    label: "Audit Log",
+    path: "/app/audit",
+    permissions: ["audit:view"],
+  },
+  {
     label: "Account",
     path: "/app/account",
     permissions: [],

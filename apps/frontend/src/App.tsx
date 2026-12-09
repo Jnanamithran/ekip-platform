@@ -22,6 +22,7 @@ import RoleManagement from "./pages/RoleManagement";
 import DepartmentEdit from "./pages/DepartmentEdit";
 import AccountSettings from "./pages/AccountSettings";
 import Analytics from "./pages/Analytics";
+import AuditLog from "./pages/AuditLog";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -138,6 +139,15 @@ function AppRoutes() {
           element={
             <RequirePermission path="/app/settings">
               <WorkspaceSettings />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="audit"
+          element={
+            <RequirePermission path="/app/audit">
+              <AuditLog />
             </RequirePermission>
           }
         />
