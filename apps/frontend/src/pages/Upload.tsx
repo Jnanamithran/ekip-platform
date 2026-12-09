@@ -757,7 +757,7 @@ export default function Upload() {
         )}
         {nextCursor && (
           <Button className="mt-4" variant="secondary" onClick={loadMoreDocuments} disabled={loadingMore}>
-            {loadingMore ? "Loading documents?" : "Load more"}
+            {loadingMore ? "Loading documents…" : "Load more"}
           </Button>
         )}
       </div>
