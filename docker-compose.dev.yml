@@ -1,0 +1,10 @@
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+  qdrant:
+    ports:
+      - "127.0.0.1:6333:6333"
+  ollama:
+    ports:
+      - "127.0.0.1:11434:11434"
