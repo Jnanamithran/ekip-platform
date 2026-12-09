@@ -11,6 +11,7 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 from fastapi.testclient import TestClient
 
 import main
+from data_sources.postgres import SqlQueryResult
 from generation import sql_query
 
 
@@ -33,9 +34,11 @@ def test_sql_ask_returns_stub(sql_ask_client):
     assert response.status_code == 200
     assert response.json() == {
         'sql': None,
+        'columns': [],
         'rows': [],
         'row_count': 0,
         'truncated': False,
+        'chart_hint': None,
         'summary': 'No rows were returned. SQL question answering is still under development.',
     }
 
@@ -95,7 +98,10 @@ def test_sql_ask_database_retry(
                 "(2, 'org-1', 'workspace-2'), (3, 'org-2', 'workspace-1')"
             )
             try:
-                return [dict(row) for row in database.execute(sql, params)]
+                cursor = database.execute(sql, params)
+                return SqlQueryResult(
+                    [column[0] for column in cursor.description], [dict(row) for row in cursor],
+                )
             except sqlite3.OperationalError as error:
                 raise sql_query.SqlExecutionError(str(error)) from error
 
@@ -145,9 +151,11 @@ def test_sql_ask_database_retry(
     if expected_status == 200:
         assert response.json() == {
             'sql': executed[-1][0],
+            'columns': ['total'],
             'rows': [{'total': 1}],
             'row_count': 1,
             'truncated': False,
+            'chart_hint': None,
             'summary': 'Returned 1 row. That row shows 1 for total.',
         }
     else:
@@ -174,7 +182,10 @@ def test_sql_ask_caps_database_query(sql_ask_client, monkeypatch, clause, expect
                 "(2, 'org-1', 'workspace-1'), (3, 'org-1', 'workspace-1'), "
                 "(4, 'org-1', 'workspace-1'), (0, 'org-2', 'workspace-1')"
             )
-            return [dict(row) for row in database.execute(sql, params)]
+            cursor = database.execute(sql, params)
+            return SqlQueryResult(
+                [column[0] for column in cursor.description], [dict(row) for row in cursor],
+            )
 
     executor = Mock(side_effect=execute)
     source = sql_query.SqlDataSource(
@@ -201,6 +212,7 @@ def test_sql_ask_caps_database_query(sql_ask_client, monkeypatch, clause, expect
     assert executed_sql.endswith(f'ORDER BY "id" LIMIT {expected_limit} OFFSET 1')
     assert params == ('org-1', 'workspace-1')
     assert result['sql'] == executed_sql
+    assert result['columns'] == ['id']
     assert result['rows'] == [{'id': order_id} for order_id in expected_ids]
     assert result['row_count'] == len(expected_ids)
     assert result['truncated'] is False
@@ -297,7 +309,10 @@ def test_sql_ask_filters_schema_by_grants(sql_ask_client, monkeypatch, granted_c
         {'name': 'invoices', 'columns': [{'name': 'code', 'data_type': 'text'}]},
         {'schema': 'archive', 'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'text'}]},
     ]}
-    execute = Mock(side_effect=[sql_query.SqlExecutionError('invoices.internal_note'), [{'id': '1'}]])
+    execute = Mock(side_effect=[
+        sql_query.SqlExecutionError('invoices.internal_note'),
+        SqlQueryResult(['id'], [{'id': '1'}]),
+    ])
     source = sql_query.SqlDataSource(
         schema=json.dumps(schema), execute=execute, grants={('public', 'orders'): granted_columns},
     )
@@ -346,14 +361,16 @@ def test_sql_ask_filters_schema_by_grants(sql_ask_client, monkeypatch, granted_c
     ],
 )
 def test_sql_result_summary_matches_rows(rows, summary):
-    response = main.SqlAskResponse(sql='SELECT * FROM orders', rows=rows, row_count=len(rows))
+    response = main.SqlAskResponse(
+        sql='SELECT * FROM orders', columns=list(rows[0]) if rows else [], rows=rows, row_count=len(rows),
+    )
 
     assert response.model_dump()['summary'] == summary
 
 
 def test_sql_result_summary_is_bounded():
     rows = [{'notes': 'x' * 1000, 'order_count': 12, 'status': 'open'}]
-    response = main.SqlAskResponse(sql='SELECT * FROM orders', rows=rows, row_count=1)
+    response = main.SqlAskResponse(sql='SELECT * FROM orders', columns=list(rows[0]), rows=rows, row_count=1)
 
     result = response.model_dump()
     assert result['rows'] == rows
@@ -373,7 +390,7 @@ def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, result_size, tr
     rows = [{'id': index} for index in range(result_size)]
     source = sql_query.SqlDataSource(
         schema={'tables': []},
-        execute=lambda _sql, _params: rows,
+        execute=lambda _sql, _params: SqlQueryResult(['id'], rows),
     )
     monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', Mock(return_value={'message': {'content': sql}}))
@@ -385,9 +402,11 @@ def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, result_size, tr
     assert response.status_code == 200
     assert response.json() == {
         'sql': f'{sql} LIMIT 1000',
+        'columns': ['id'],
         'rows': rows[:100],
         'row_count': 100,
         'truncated': truncated,
+        'chart_hint': None,
         'summary': 'Returned 100 rows. The first row shows 0 for id.',
     }
 

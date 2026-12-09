@@ -77,6 +77,7 @@ beforeEach(() => {
 
 describe('POST /ai/sql/ask', () => {
   const body = { question: 'How many orders?', data_source_id: 'orders' };
+  const emptyResult = { columns: [], rows: [], truncated: false, chart_hint: null };
 
   test('denies document-only roles before reaching the SQL service', async () => {
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: ROLE_INTERN }));
@@ -97,6 +98,8 @@ describe('POST /ai/sql/ask', () => {
     const result = {
       sql: 'SELECT count(*) FROM orders',
       summary: 'Returned 1 row.',
+      ...emptyResult,
+      columns: ['count'],
       rows: [{ count: 3 }],
       row_count: 1,
     };
@@ -144,7 +147,10 @@ describe('POST /ai/sql/ask', () => {
     const role = { ...ROLE_MANAGER, permissions: isOwner ? [] : ['data:query'] };
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role, isOwner }));
     const rows = isOwner ? [{ id: 1 }] : [];
-    const result = { sql: 'SELECT id FROM orders', summary: 'Order IDs', rows, row_count: rows.length };
+    const result = {
+      ...emptyResult, sql: 'SELECT id FROM orders', summary: 'Order IDs',
+      columns: ['id'], rows, row_count: rows.length,
+    };
     const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
     const created_at = '2026-12-09T00:00:00.000Z';
     mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history-1', created_at });
@@ -175,11 +181,59 @@ describe('POST /ai/sql/ask', () => {
 
   test('does not record a null-SQL stub response as an executed query', async () => {
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
-    const result = { sql: null, rows: [], row_count: 0 };
+    const result = { ...emptyResult, sql: null, row_count: 0 };
     const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
     try {
       await request(app).post('/ai/sql/ask')
         .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200, result);
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  const chartResult = {
+    columns: ['region', 'total'],
+    rows: [{ region: 'North', total: 42 }],
+    truncated: true,
+    chart_hint: { type: 'bar', label_column: 'region', value_column: 'total' },
+  };
+
+  test('returns a valid chart result unchanged', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: chartResult });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200, chartResult);
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test.each([
+    ['non-object result', null],
+    ['missing columns', {
+      ...emptyResult, columns: undefined, sql: 'SELECT id FROM orders', row_count: 0,
+    }],
+    ['duplicate columns', { ...emptyResult, columns: ['total', 'total'] }],
+    ['non-string column', { ...emptyResult, columns: [1] }],
+    ['missing rows', { ...emptyResult, rows: undefined }],
+    ['array row', { ...emptyResult, rows: [[1]] }],
+    ['missing row key', { ...chartResult, rows: [{ region: 'North' }] }],
+    ['extra row key', { ...emptyResult, columns: ['total'], rows: [{ total: null, extra: 1 }] }],
+    ['non-boolean truncated', { ...emptyResult, truncated: 'false' }],
+    ['missing chart hint', { ...emptyResult, chart_hint: undefined }],
+    ['unsupported chart type', { ...chartResult, chart_hint: { ...chartResult.chart_hint, type: 'scatter' } }],
+    ['unknown chart column', { ...chartResult, chart_hint: { ...chartResult.chart_hint, value_column: 'other' } }],
+    ['non-numeric chart value', { ...chartResult, rows: [{ region: 'North', total: '42' }] }],
+  ])('returns 502 for %s', async (_name, result) => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`).send(body)
+        .expect(502, { error: 'SQL query service returned an invalid result' });
       expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
       expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
     } finally {
