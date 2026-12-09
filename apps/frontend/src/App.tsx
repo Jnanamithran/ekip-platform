@@ -17,6 +17,7 @@ import Search from "./pages/Search";
 import Upload from "./pages/Upload";
 import ManageUsers from "./pages/ManageUsers";
 import WorkspaceSettings from "./pages/WorkspaceSettings";
+import DataSources from "./pages/DataSources";
 import Integrations from "./pages/Integrations";
 import RoleManagement from "./pages/RoleManagement";
 import DepartmentEdit from "./pages/DepartmentEdit";
@@ -138,6 +139,15 @@ function AppRoutes() {
           element={
             <RequirePermission path="/app/settings">
               <WorkspaceSettings />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="data-sources"
+          element={
+            <RequirePermission path="/app/data-sources">
+              <DataSources />
             </RequirePermission>
           }
         />

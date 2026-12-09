@@ -35,6 +35,11 @@ export const NAV_ITEMS = [
     permissions: ["workspace:manage"],
   },
   {
+    label: "Data Sources",
+    path: "/app/data-sources",
+    permissions: ["workspace:manage"],
+  },
+  {
     label: "Analytics",
     path: "/app/analytics",
     permissions: ["analytics:view"],
