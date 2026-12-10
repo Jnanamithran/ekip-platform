@@ -37,6 +37,7 @@ CREATE TABLE sales.product_log (
     CONSTRAINT product_fk FOREIGN KEY (tenant_id, product_id)
         REFERENCES catalog.product (account_id, id)
 );
+ALTER TABLE sales.product_log ENABLE ROW LEVEL SECURITY;
 CREATE TABLE sales.partial_grant (
     tenant_id integer,
     product_id bigint,
@@ -62,7 +63,7 @@ def test_introspect_sample_postgres_schema():
 
     with psycopg.connect(dsn) as connection:
         try:
-            assert introspect_schema(connection) == {"tables": []}
+            assert introspect_schema(connection)["tables"] == []
             connection.execute(SAMPLE_SCHEMA)
             schema = introspect_schema(connection)
         finally:
@@ -70,10 +71,13 @@ def test_introspect_sample_postgres_schema():
 
     assert json.loads(json.dumps(schema)) == schema
     assert schema == {
+        "connection": {"is_superuser": False, "bypass_rls": False},
         "tables": [
             {
                 "schema": "catalog",
                 "name": "product",
+                "relation_type": "table",
+                "row_security": False,
                 "columns": [
                     {"name": "account_id", "data_type": "integer", "nullable": False},
                     {"name": "id", "data_type": "bigint", "nullable": False},
@@ -83,12 +87,16 @@ def test_introspect_sample_postgres_schema():
             {
                 "schema": "sales",
                 "name": "partial_grant",
+                "relation_type": "table",
+                "row_security": False,
                 "columns": [{"name": "tenant_id", "data_type": "integer", "nullable": True}],
                 "foreign_keys": [],
             },
             {
                 "schema": "sales",
                 "name": "product",
+                "relation_type": "table",
+                "row_security": False,
                 "columns": [
                     {"name": "sku", "data_type": "catalog.product_code", "nullable": False},
                     {"name": "tenant_id", "data_type": "integer", "nullable": True},
@@ -110,6 +118,8 @@ def test_introspect_sample_postgres_schema():
             {
                 "schema": "sales",
                 "name": "product_log",
+                "relation_type": "table",
+                "row_security": True,
                 "columns": [
                     {"name": "tenant_id", "data_type": "integer", "nullable": True},
                     {"name": "product_id", "data_type": "bigint", "nullable": True},
@@ -124,6 +134,14 @@ def test_introspect_sample_postgres_schema():
                         "referenced_columns": ["account_id", "id"],
                     }
                 ],
+            },
+            {
+                "schema": "sales",
+                "name": "product_view",
+                "relation_type": "view",
+                "row_security": False,
+                "columns": [{"name": "sku", "data_type": "catalog.product_code", "nullable": True}],
+                "foreign_keys": [],
             },
         ]
     }
