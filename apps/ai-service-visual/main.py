@@ -13,6 +13,7 @@ Endpoints:
 
 import os
 import threading
+import httpx
 
 # Auto-load apps/ai-service-visual/.env if present (uvicorn does not load .env by itself).
 _env_file = os.path.join(os.path.dirname(__file__), ".env")
@@ -55,6 +56,7 @@ from PIL import Image
 
 app = FastAPI(title="EKIP Visual AI Service", version="0.1.0")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
+BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:5000").rstrip("/")
 _visual_model_lock = threading.RLock()
 
 
@@ -119,6 +121,7 @@ class VisualQARequest(BaseModel):
     role_id:      str
     is_owner:     bool = False
     top_k:        int = 4
+    token:        str
 
 
 class VisualCitation(BaseModel):
@@ -135,6 +138,29 @@ class VisualQAResponse(BaseModel):
     citations: list[VisualCitation]
     model:    str
     pipeline: str = "visual"
+    context_document_versions: dict[str, int] = Field(default_factory=dict)
+
+
+async def authorize_document_context(token: str, document_ids: list[str]) -> dict[str, int]:
+    if not document_ids:
+        return {}
+    async with httpx.AsyncClient(timeout=10) as client:
+        response = await client.post(
+            f"{BACKEND_URL}/ai/authorize-context",
+            json={"document_ids": document_ids},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        response.raise_for_status()
+    documents = response.json().get("documents")
+    if not isinstance(documents, dict) or any(
+        not isinstance(document_id, str)
+        or not isinstance(version, int)
+        or isinstance(version, bool)
+        or version < 1
+        for document_id, version in documents.items()
+    ):
+        raise ValueError("Backend returned invalid document authorization metadata")
+    return documents
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -301,6 +327,14 @@ async def ask_visual(
                     top_k  = req.top_k,
                 )
                 print(f"[visual] ColPali returned {len(top_pages)} pages")
+                initial_versions = await authorize_document_context(
+                    req.token,
+                    sorted({page["document_id"] for page in top_pages if page.get("document_id")}),
+                )
+                top_pages = [
+                    page for page in top_pages
+                    if page.get("document_id") in initial_versions
+                ]
 
                 if not top_pages:
                     print("[visual] No accessible visual pages; skipping Qwen2-VL")
@@ -333,6 +367,30 @@ async def ask_visual(
                         model    = QWEN_MODEL,
                     )
 
+                latest_versions = await authorize_document_context(
+                    req.token,
+                    sorted(set(document_ids)),
+                )
+                authorized_indexes = [
+                    index for index, document_id in enumerate(document_ids)
+                    if document_id in latest_versions
+                    and initial_versions.get(document_id) == latest_versions[document_id]
+                ]
+                images = [images[index] for index in authorized_indexes]
+                filenames = [filenames[index] for index in authorized_indexes]
+                page_nums = [page_nums[index] for index in authorized_indexes]
+                document_ids = [document_ids[index] for index in authorized_indexes]
+                if not images:
+                    return VisualQAResponse(
+                        answer="No relevant visual content found in your accessible documents.",
+                        citations=[],
+                        model=QWEN_MODEL,
+                    )
+                context_versions = {
+                    document_id: latest_versions[document_id]
+                    for document_id in set(document_ids)
+                }
+
                 # The GPU cannot hold both models on supported 6-GB cards.
                 unload_colpali()
                 try:
@@ -362,6 +420,7 @@ async def ask_visual(
                         for c in result["citations"]
                     ],
                     model   = result["model"],
+                    context_document_versions=context_versions,
                 )
             finally:
                 unload_colpali()

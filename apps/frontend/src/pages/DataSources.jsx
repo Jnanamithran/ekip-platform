@@ -5,6 +5,11 @@ import Card from "../components/ui/Card";
 import { apiFetch } from "../lib/apiClient";
 
 const blank = { name: "", host: "", port: "5432", database: "", user: "", password: "" };
+const policyModes = [
+  ["DEDICATED_SOURCE", "Dedicated source"],
+  ["MAPPED_ROW_POLICY", "Shared source with mapped row policies"],
+  ["NATIVE_RESTRICTED_SOURCE", "Database-native restricted source"],
+];
 const fields = [
   { name: "name", label: "Name", type: "text" },
   { name: "host", label: "Host", type: "text" },
@@ -22,6 +27,14 @@ export default function DataSources() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [tests, setTests] = useState({});
+  const [editingId, setEditingId] = useState("");
+  const [policy, setPolicy] = useState(null);
+  const [policyMode, setPolicyMode] = useState("DEDICATED_SOURCE");
+  const [grantDraft, setGrantDraft] = useState([]);
+  const [rowPolicyDraft, setRowPolicyDraft] = useState([]);
+  const [rowPolicyEntry, setRowPolicyEntry] = useState(null);
+  const [policyError, setPolicyError] = useState("");
+  const [policyBusy, setPolicyBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -57,9 +70,150 @@ export default function DataSources() {
       await apiFetch("/admin/data-sources/" + encodeURIComponent(source.id) + "/test-connection", {
         method: "POST",
       });
+      await apiFetch("/admin/data-sources/" + encodeURIComponent(source.id) + "/schema/refresh", {
+        method: "POST",
+      });
       setTests((current) => ({ ...current, [source.id]: { passed: true } }));
     } catch (error) {
       setTests((current) => ({ ...current, [source.id]: { error: error.message } }));
+    }
+  }
+
+  async function configurePolicy(source) {
+    if (editingId === source.id) {
+      setEditingId("");
+      setPolicy(null);
+      setPolicyError("");
+      return;
+    }
+    setPolicyBusy(true);
+    setPolicyError("");
+    try {
+      const current = await apiFetch(
+        "/admin/data-sources/" + encodeURIComponent(source.id) + "/policy"
+      );
+      if (!current.schema?.tables?.length) {
+        throw new Error("Test the connection first to discover schemas, tables, and views.");
+      }
+      setEditingId(source.id);
+      setPolicy(current);
+      setPolicyMode(current.authorization_mode === "LEGACY_TENANT_COLUMNS"
+        ? "LEGACY_TENANT_COLUMNS"
+        : current.authorization_mode || "DEDICATED_SOURCE");
+      setGrantDraft((current.table_grants || []).map((grant) => ({
+        role_id: grant.role_id,
+        schema_name: grant.schema_name,
+        table_name: grant.table_name,
+        columns: grant.all_columns
+          ? null
+          : grant.columns.map(({ column_name }) => column_name),
+      })));
+      setRowPolicyDraft(current.row_policies || []);
+      setRowPolicyEntry({
+        schema_name: current.schema.tables[0].schema || "public",
+        table_name: current.schema.tables[0].name,
+        column_name: "",
+        scope_type: "organization",
+        scope_id: current.scope_context.organization_id,
+        external_value: "",
+      });
+    } catch (error) {
+      setPolicyError(error.message);
+    } finally {
+      setPolicyBusy(false);
+    }
+  }
+
+  function updateGrant(roleId, table, update) {
+    const schemaName = table.schema || "public";
+    setGrantDraft((current) => {
+      const index = current.findIndex((grant) =>
+        grant.role_id === roleId &&
+        grant.schema_name === schemaName &&
+        grant.table_name === table.name
+      );
+      if (index < 0) {
+        return [...current, {
+          role_id: roleId,
+          schema_name: schemaName,
+          table_name: table.name,
+          columns: [],
+        }];
+      }
+      const next = [...current];
+      const updated = update(next[index]);
+      if (updated === null) next.splice(index, 1);
+      else next[index] = updated;
+      return next;
+    });
+  }
+
+  function addRowPolicy() {
+    if (!rowPolicyEntry?.column_name || !rowPolicyEntry.external_value) {
+      setPolicyError("Choose a column and provide its external value.");
+      return;
+    }
+    setRowPolicyDraft((current) => [...current, rowPolicyEntry]);
+    setRowPolicyEntry((current) => ({ ...current, external_value: "" }));
+    setPolicyError("");
+  }
+
+  async function savePolicy() {
+    if (!policy) return;
+    setPolicyBusy(true);
+    setPolicyError("");
+    try {
+      const response = await apiFetch(
+        "/admin/data-sources/" + encodeURIComponent(policy.id) + "/policy",
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            authorization_mode: policyMode,
+            table_grants: grantDraft,
+            row_policies: policyMode === "MAPPED_ROW_POLICY" ? rowPolicyDraft : [],
+          }),
+        }
+      );
+      setPolicy((current) => ({
+        ...current,
+        authorization_mode: response.authorization_mode,
+        is_active: false,
+        table_grants: grantDraft.map((grant) => ({
+          ...grant,
+          all_columns: grant.columns === null,
+          columns: grant.columns === null
+            ? []
+            : grant.columns.map((column_name) => ({ column_name })),
+        })),
+        row_policies: rowPolicyDraft,
+      }));
+      setSources((current) => current.map((source) => source.id === policy.id
+        ? { ...source, authorization_mode: response.authorization_mode, is_active: false }
+        : source));
+    } catch (error) {
+      setPolicyError(error.message);
+    } finally {
+      setPolicyBusy(false);
+    }
+  }
+
+  async function setSourceActive(active) {
+    if (!policy) return;
+    setPolicyBusy(true);
+    setPolicyError("");
+    try {
+      await apiFetch(
+        "/admin/data-sources/" + encodeURIComponent(policy.id) + (active ? "/activate" : "/deactivate"),
+        { method: "POST" }
+      );
+      setPolicy((current) => ({ ...current, is_active: active }));
+      setSources((current) => current.map((source) => source.id === policy.id
+        ? { ...source, is_active: active }
+        : source));
+    } catch (error) {
+      setPolicyError(error.message);
+    } finally {
+      setPolicyBusy(false);
     }
   }
 
@@ -99,12 +253,270 @@ export default function DataSources() {
             <div className="min-w-0">
               <h2 className="font-medium wrap-anywhere">{source.name}</h2>
               <p className="text-sm text-muted wrap-anywhere">{source.host}:{source.port} ? {source.database}</p>
+              <p className="mt-1 text-xs text-muted">
+                {source.is_active
+                  ? `Active · ${source.authorization_mode}`
+                  : `Inactive · ${source.authorization_mode || "UNCONFIGURED"}`}
+              </p>
               {tests[source.id]?.passed && <p role="status" className="text-sm text-success">Connection passed.</p>}
               {tests[source.id]?.error && <p role="alert" className="text-sm text-danger">{tests[source.id].error}</p>}
             </div>
-            <Button type="button" variant="secondary" disabled={tests[source.id]?.pending} onClick={() => testConnection(source)}>
-              {tests[source.id]?.pending ? "Testing?" : "Test connection"}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={tests[source.id]?.pending}
+                onClick={() => testConnection(source)}
+              >
+                {tests[source.id]?.pending ? "Verifying…" : "Verify and discover schema"}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={policyBusy}
+                onClick={() => configurePolicy(source)}
+              >
+                {editingId === source.id ? "Close policy" : "Configure access"}
+              </Button>
+            </div>
+            {editingId === source.id && policy && (
+              <section className="basis-full space-y-4 border-t border-line pt-4" aria-label="Data source policy">
+                <div>
+                  <label className="flex max-w-xl flex-col gap-1 text-sm font-medium">
+                    Authorization mode
+                    <select
+                      className="form-control"
+                      value={policyMode}
+                      disabled={policyBusy}
+                      onChange={(event) => setPolicyMode(event.target.value)}
+                    >
+                      {policyModes.map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                      {policyMode === "LEGACY_TENANT_COLUMNS" && (
+                        <option value="LEGACY_TENANT_COLUMNS">Legacy EKIP tenant columns</option>
+                      )}
+                    </select>
+                  </label>
+                  <p className="mt-1 max-w-3xl text-xs text-muted">
+                    Dedicated sources authorize only EKIP-approved resources. Mapped sources require an organization
+                    mapping for each queried table. Native mode accepts only approved views or row-level-secured tables
+                    and rejects roles that bypass RLS. Unconfigured sources cannot be queried.
+                  </p>
+                </div>
+
+                <div>
+                  <h3 className="font-medium">Table and column permissions</h3>
+                  <p className="mb-3 text-xs text-muted">
+                    No table or column is granted by default. Select each role and the exact columns it may query.
+                  </p>
+                  <div className="space-y-2">
+                    {policy.schema.tables.map((table) => {
+                      const schemaName = table.schema || "public";
+                      return (
+                        <details key={`${schemaName}.${table.name}`} className="rounded border border-line p-3">
+                          <summary className="cursor-pointer font-mono text-sm">
+                            {schemaName}.{table.name}
+                            {table.relation_type && (
+                              <span className="ml-2 font-sans text-xs text-muted">
+                                {table.relation_type}{table.row_security ? " · RLS" : ""}
+                              </span>
+                            )}
+                          </summary>
+                          <div className="mt-3 space-y-3">
+                            {policy.available_roles.map((role) => {
+                              const grant = grantDraft.find((entry) =>
+                                entry.role_id === role.id &&
+                                entry.schema_name === schemaName &&
+                                entry.table_name === table.name
+                              );
+                              return (
+                                <div key={role.id} className="rounded bg-background p-2">
+                                  <label className="flex items-center gap-2 text-sm">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(grant)}
+                                      onChange={(event) => updateGrant(
+                                        role.id,
+                                        table,
+                                        (current) => event.target.checked ? current : null
+                                      )}
+                                    />
+                                    {role.name}{role.scope === "department" ? " · department role" : ""}
+                                  </label>
+                                  {grant && (
+                                    <div className="ml-6 mt-2 space-y-1">
+                                      <label className="flex items-center gap-2 text-xs">
+                                        <input
+                                          type="checkbox"
+                                          checked={grant.columns === null}
+                                          onChange={(event) => updateGrant(role.id, table, (current) => ({
+                                            ...current,
+                                            columns: event.target.checked ? null : [],
+                                          }))}
+                                        />
+                                        Allow all columns
+                                      </label>
+                                      {grant.columns !== null && table.columns.map((column) => (
+                                        <label key={column.name} className="flex items-center gap-2 text-xs">
+                                          <input
+                                            type="checkbox"
+                                            checked={grant.columns.includes(column.name)}
+                                            onChange={(event) => updateGrant(role.id, table, (current) => ({
+                                              ...current,
+                                              columns: event.target.checked
+                                                ? [...current.columns, column.name]
+                                                : current.columns.filter((name) => name !== column.name),
+                                            }))}
+                                          />
+                                          <span className="font-mono">{column.name}</span>
+                                          <span className="text-muted">{column.data_type}</span>
+                                        </label>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </details>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {policyMode === "MAPPED_ROW_POLICY" && (
+                  <div>
+                    <h3 className="font-medium">Mapped row policies</h3>
+                    <p className="mb-3 text-xs text-muted">
+                      Map existing company columns to EKIP organization, workspace, department, or role identifiers.
+                      Values are parameterized and are never placed in generated SQL.
+                    </p>
+                    {rowPolicyEntry && (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <select
+                          className="form-control"
+                          aria-label="Row policy table"
+                          value={`${rowPolicyEntry.schema_name}\u0000${rowPolicyEntry.table_name}`}
+                          onChange={(event) => {
+                            const [schema_name, table_name] = event.target.value.split("\u0000");
+                            setRowPolicyEntry({ ...rowPolicyEntry, schema_name, table_name, column_name: "" });
+                          }}
+                        >
+                          {policy.schema.tables.map((table) => (
+                            <option
+                              key={`${table.schema || "public"}.${table.name}`}
+                              value={`${table.schema || "public"}\u0000${table.name}`}
+                            >
+                              {table.schema || "public"}.{table.name}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          className="form-control"
+                          aria-label="Company row policy column"
+                          value={rowPolicyEntry.column_name}
+                          onChange={(event) => setRowPolicyEntry({ ...rowPolicyEntry, column_name: event.target.value })}
+                        >
+                          <option value="">Select company column</option>
+                          {(policy.schema.tables.find((table) =>
+                            (table.schema || "public") === rowPolicyEntry.schema_name &&
+                            table.name === rowPolicyEntry.table_name
+                          )?.columns || []).map((column) => (
+                            <option key={column.name} value={column.name}>{column.name}</option>
+                          ))}
+                        </select>
+                        <select
+                          className="form-control"
+                          aria-label="EKIP authorization scope"
+                          value={rowPolicyEntry.scope_type}
+                          onChange={(event) => {
+                            const scope_type = event.target.value;
+                            const scope_id = scope_type === "organization"
+                              ? policy.scope_context.organization_id
+                              : scope_type === "workspace"
+                                ? policy.scope_context.workspace_id
+                                : "";
+                            setRowPolicyEntry({ ...rowPolicyEntry, scope_type, scope_id });
+                          }}
+                        >
+                          <option value="organization">Organization</option>
+                          <option value="workspace">Workspace</option>
+                          <option value="department">Department</option>
+                          <option value="role">Role</option>
+                        </select>
+                        <select
+                          className="form-control"
+                          aria-label="EKIP scope member"
+                          value={rowPolicyEntry.scope_id}
+                          onChange={(event) => setRowPolicyEntry({ ...rowPolicyEntry, scope_id: event.target.value })}
+                        >
+                          {rowPolicyEntry.scope_type === "organization" && (
+                            <option value={policy.scope_context.organization_id}>Current organization</option>
+                          )}
+                          {rowPolicyEntry.scope_type === "workspace" && (
+                            <option value={policy.scope_context.workspace_id}>Current workspace</option>
+                          )}
+                          {rowPolicyEntry.scope_type === "department" && policy.departments.map((department) => (
+                            <option key={department.id} value={department.id}>{department.name}</option>
+                          ))}
+                          {rowPolicyEntry.scope_type === "role" && policy.available_roles.map((role) => (
+                            <option key={role.id} value={role.id}>{role.name}</option>
+                          ))}
+                        </select>
+                        <input
+                          className="form-control"
+                          aria-label="Company identifier value"
+                          placeholder="Exact external identifier"
+                          value={rowPolicyEntry.external_value}
+                          onChange={(event) => setRowPolicyEntry({ ...rowPolicyEntry, external_value: event.target.value })}
+                        />
+                        <Button type="button" variant="secondary" onClick={addRowPolicy}>
+                          Add row mapping
+                        </Button>
+                      </div>
+                    )}
+                    <ul className="mt-3 space-y-1 text-xs">
+                      {rowPolicyDraft.map((mapping, index) => (
+                        <li key={`${mapping.schema_name}.${mapping.table_name}.${mapping.column_name}.${mapping.scope_type}.${mapping.scope_id}.${index}`} className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono">
+                            {mapping.schema_name}.{mapping.table_name}.{mapping.column_name}
+                          </span>
+                          <span>{mapping.scope_type} → {mapping.external_value}</span>
+                          <button
+                            type="button"
+                            className="text-danger underline"
+                            aria-label="Remove row mapping"
+                            onClick={() => setRowPolicyDraft((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                          >
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {policyError && <p role="alert" className="text-sm text-danger">{policyError}</p>}
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" disabled={policyBusy} onClick={savePolicy}>
+                    {policyBusy ? "Saving…" : "Save policy"}
+                  </Button>
+                  {policy.is_active ? (
+                    <Button type="button" variant="secondary" disabled={policyBusy} onClick={() => setSourceActive(false)}>
+                      Disable source
+                    </Button>
+                  ) : (
+                    <Button type="button" variant="secondary" disabled={policyBusy} onClick={() => setSourceActive(true)}>
+                      Activate source
+                    </Button>
+                  )}
+                  <span className="self-center text-xs text-muted">
+                    Policy updates disable the source until it is explicitly activated again.
+                  </span>
+                </div>
+              </section>
+            )}
           </Card>
         ))}
       </section>

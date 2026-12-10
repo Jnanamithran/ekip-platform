@@ -39,7 +39,7 @@ git clone https://github.com/Jnanamithran/ekip-platform.git
 cd ekip-platform
 ```
 
-From the repository root, generate three private values for the root `.env` file. You can also use `.env.example` as a template.
+From the repository root, generate five private values for the root `.env` file. You can also use `.env.example` as a template.
 
 <details open>
 <summary>PowerShell</summary>
@@ -54,11 +54,17 @@ if (-not (Test-Path .env)) {
     $aiServiceKey = [Convert]::ToBase64String($bytes)
     $rng.GetBytes($bytes)
     $postgresPassword = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+    $rng.GetBytes($bytes)
+    $tokenEncryptionKey = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+    $rng.GetBytes($bytes)
+    $oauthStateSecret = -join ($bytes | ForEach-Object { $_.ToString('x2') })
     $rng.Dispose()
     Set-Content -Path .env -Encoding ASCII -Value @(
         "JWT_SECRET=$jwtSecret"
         "AI_SERVICE_API_KEY=$aiServiceKey"
         "POSTGRES_PASSWORD=$postgresPassword"
+        "TOKEN_ENCRYPTION_KEY=$tokenEncryptionKey"
+        "OAUTH_STATE_SECRET=$oauthStateSecret"
     )
 }
 ```
@@ -73,14 +79,16 @@ if [ ! -e .env ]; then
     jwt_secret=$(openssl rand -hex 32) &&
     ai_service_key=$(openssl rand -hex 32) &&
     postgres_password=$(openssl rand -hex 32) &&
-    (umask 077; printf 'JWT_SECRET=%s\nAI_SERVICE_API_KEY=%s\nPOSTGRES_PASSWORD=%s\n' \
-        "$jwt_secret" "$ai_service_key" "$postgres_password" > .env)
+    token_encryption_key=$(openssl rand -hex 32) &&
+    oauth_state_secret=$(openssl rand -hex 32) &&
+    (umask 077; printf 'JWT_SECRET=%s\nAI_SERVICE_API_KEY=%s\nPOSTGRES_PASSWORD=%s\nTOKEN_ENCRYPTION_KEY=%s\nOAUTH_STATE_SECRET=%s\n' \
+        "$jwt_secret" "$ai_service_key" "$postgres_password" "$token_encryption_key" "$oauth_state_secret" > .env)
 fi
 ```
 
 </details>
 
-Keep `.env` local. An existing `.env` needs separate values for `JWT_SECRET`, `AI_SERVICE_API_KEY`, and `POSTGRES_PASSWORD`. For a new PostgreSQL password, the commands above generate a value safe for use in the database URL. If you already have a Compose database volume, use the password configured for that database. To change it, update the PostgreSQL role password before restarting with the new value.
+Keep `.env` local. For an existing setup, add any missing values from `.env.example`. Keep your existing `TOKEN_ENCRYPTION_KEY` to preserve access to saved credentials. If you already have a Compose database volume, use the password configured for that database. To change it, update the PostgreSQL role password before restarting with the new value.
 
 Start the frontend and text AI service along with their dependencies. The backend applies the database migrations at startup.
 

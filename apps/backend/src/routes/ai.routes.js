@@ -23,6 +23,11 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+router.post(
+  '/authorize-context',
+  requirePermission('documents:search'),
+  aiController.authorizeDocumentContext
+);
 router.get('/sql/sources', requirePermission('data:query'), listQueryableDataSources);
 router.post('/sql/ask', requirePermission('data:query'), queryLimiter, aiController.askSql);
 router.post('/ask/progress', requirePermission('documents:search'), aiController.updateAskProgress);
@@ -58,6 +63,16 @@ router.patch(
   '/documents/:id/access',
   requirePermission('documents:manage_access'),
   aiController.updateDocumentAccess
+);
+router.get(
+  '/folders',
+  requirePermission('documents:manage_access'),
+  aiController.listDocumentFolders
+);
+router.patch(
+  '/folders/:id/access',
+  requirePermission('documents:manage_access'),
+  aiController.updateDocumentFolderAccess
 );
 
 // Rendered page image for a visual citation preview (scanned PDFs, page is 1-based)

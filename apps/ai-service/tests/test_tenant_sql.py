@@ -5,7 +5,12 @@ import pytest
 
 from data_sources.postgres import execute_read_only_query
 from generation.sql_validation import SqlValidationError
-from generation.tenant_sql import SqlTenantScope, validate_tenant_sql
+from generation.tenant_sql import (
+    SqlRowPolicyRule,
+    SqlTableRowPolicy,
+    SqlTenantScope,
+    validate_tenant_sql,
+)
 
 
 TENANT = SqlTenantScope(org_id="org'1", workspace_id='workspace-1')
@@ -42,6 +47,166 @@ def test_table_free_query_has_no_bind_parameters():
 
     assert sql == 'SELECT 1 AS "value"'
     assert params == ()
+
+
+def test_dedicated_source_does_not_require_external_tenant_columns():
+    company_schema = {
+        'tables': [{
+            'schema': 'public',
+            'name': 'customers',
+            'columns': [{'name': 'id', 'data_type': 'integer'}],
+        }],
+    }
+
+    sql, params = validate_tenant_sql(
+        'SELECT id FROM customers',
+        company_schema,
+        TENANT,
+        default_schema='public',
+        policy_mode='DEDICATED_SOURCE',
+    )
+
+    assert '"public"."customers"' in sql
+    assert params == ()
+
+
+def test_mapped_row_policy_binds_external_values_for_each_configured_scope():
+    company_schema = {
+        'tables': [{
+            'schema': 'public',
+            'name': 'orders',
+            'columns': [
+                {'name': 'id', 'data_type': 'integer'},
+                {'name': 'org_code', 'data_type': 'text'},
+                {'name': 'division_code', 'data_type': 'text'},
+            ],
+        }],
+    }
+    policies = [SqlTableRowPolicy(
+        schema_name='public',
+        table_name='orders',
+        rules=[
+            SqlRowPolicyRule(
+                column_name='org_code',
+                scope_type='organization',
+                values=['company-7'],
+            ),
+            SqlRowPolicyRule(
+                column_name='division_code',
+                scope_type='department',
+                values=['division-a', 'division-b'],
+            ),
+        ],
+    )]
+
+    sql, params = validate_tenant_sql(
+        'SELECT id FROM orders',
+        company_schema,
+        TENANT,
+        default_schema='public',
+        policy_mode='MAPPED_ROW_POLICY',
+        row_policies=policies,
+    )
+
+    assert '"org_code" = $1' in sql
+    assert '"division_code" IN ($2, $3)' in sql
+    assert 'company-7' not in sql
+    assert params == ('company-7', 'division-a', 'division-b')
+
+
+def test_mapped_row_policy_fails_closed_for_missing_or_empty_mappings():
+    company_schema = {
+        'tables': [{
+            'schema': 'public',
+            'name': 'orders',
+            'columns': [
+                {'name': 'id', 'data_type': 'integer'},
+                {'name': 'org_code', 'data_type': 'text'},
+            ],
+        }],
+    }
+
+    with pytest.raises(SqlValidationError, match='no configured row policy'):
+        validate_tenant_sql(
+            'SELECT id FROM orders',
+            company_schema,
+            TENANT,
+            default_schema='public',
+            policy_mode='MAPPED_ROW_POLICY',
+        )
+
+    with pytest.raises(SqlValidationError, match='incomplete row policy'):
+        validate_tenant_sql(
+            'SELECT id FROM orders',
+            company_schema,
+            TENANT,
+            default_schema='public',
+            policy_mode='MAPPED_ROW_POLICY',
+            row_policies=[SqlTableRowPolicy(
+                schema_name='public',
+                table_name='orders',
+                rules=[SqlRowPolicyRule(
+                    column_name='org_code',
+                    scope_type='organization',
+                    values=[],
+                )],
+            )],
+        )
+
+
+def test_native_restricted_source_requires_a_non_bypassing_role_and_restricted_resource():
+    restricted_schema = {
+        'connection': {'is_superuser': False, 'bypass_rls': False},
+        'tables': [{
+            'schema': 'public',
+            'name': 'approved_orders',
+            'relation_type': 'view',
+            'row_security': False,
+            'columns': [{'name': 'id', 'data_type': 'integer'}],
+        }],
+    }
+
+    sql, params = validate_tenant_sql(
+        'SELECT id FROM approved_orders',
+        restricted_schema,
+        TENANT,
+        default_schema='public',
+        policy_mode='NATIVE_RESTRICTED_SOURCE',
+    )
+    assert 'WITH ' not in sql
+    assert params == ()
+
+    bypass_role_schema = {
+        **restricted_schema,
+        'connection': {'is_superuser': False, 'bypass_rls': True},
+    }
+    with pytest.raises(SqlValidationError, match='bypass native'):
+        validate_tenant_sql(
+            'SELECT id FROM approved_orders',
+            bypass_role_schema,
+            TENANT,
+            default_schema='public',
+            policy_mode='NATIVE_RESTRICTED_SOURCE',
+        )
+
+    unprotected_schema = {
+        'connection': {'is_superuser': False, 'bypass_rls': False},
+        'tables': [{
+            'schema': 'public',
+            'name': 'orders',
+            'relation_type': 'table',
+            'row_security': False,
+            'columns': [{'name': 'id', 'data_type': 'integer'}],
+        }],
+    }
+    with pytest.raises(SqlValidationError, match='without verified native restrictions'):
+        validate_tenant_sql(
+            'SELECT id FROM orders',
+            unprotected_schema,
+            TENANT,
+            default_schema='public',
+            policy_mode='NATIVE_RESTRICTED_SOURCE',
+        )
 
 
 @pytest.fixture(scope='module')

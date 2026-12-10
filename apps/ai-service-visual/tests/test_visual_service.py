@@ -23,6 +23,7 @@ SEARCH_REQUEST = {
     "workspace_id": "workspace-1",
     "department_id": "department-1",
     "role_id": "role-1",
+    "token": "test-user-token",
 }
 RBAC_INFO = {
     "org_id": "org-1",
@@ -36,6 +37,11 @@ RBAC_INFO = {
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr(visual_service, "AI_SERVICE_API_KEY", SERVICE_KEY)
+
+    async def authorize_document_context(_token, document_ids):
+        return {document_id: 1 for document_id in document_ids}
+
+    monkeypatch.setattr(visual_service, "authorize_document_context", authorize_document_context)
     return TestClient(visual_service.app)
 
 
@@ -80,6 +86,34 @@ def test_health_is_public(client):
 
     assert response.status_code == 200
     assert response.json()["service"] == "ekip-visual-ai"
+
+
+def test_visual_ask_drops_documents_removed_by_internal_authorization(client, monkeypatch):
+    search = Mock(return_value=[{
+        "document_id": "revoked-doc",
+        "filename": "private.pdf",
+        "page_num": 1,
+        "image_path": "private-page.jpg",
+        "score": 1.0,
+    }])
+    monkeypatch.setattr(visual_service, "search_visual", search)
+    monkeypatch.setattr(visual_service, "authorize_document_context", lambda *_: _empty_authorization())
+    generate = Mock(side_effect=AssertionError("unauthorized page must not reach the model"))
+    monkeypatch.setattr(visual_service, "answer_from_images", generate)
+
+    response = client.post(
+        "/visual/ask",
+        json={**SEARCH_REQUEST, "question": "What is shown?"},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["citations"] == []
+    generate.assert_not_called()
+
+
+async def _empty_authorization():
+    return {}
 
 
 def test_search_returns_results_and_forwards_rbac(client, monkeypatch):

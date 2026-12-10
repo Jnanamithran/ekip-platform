@@ -27,6 +27,12 @@ const {
 } = require('../controllers/admin.controller');
 const { createDataSource, listDataSources } = require('../controllers/dataSource.controller');
 const { getDataSourceSchema, refreshDataSourceSchema } = require('../controllers/dataSourceSchema.controller');
+const {
+  getDataSourcePolicy,
+  updateDataSourcePolicy,
+  activateDataSource,
+  deactivateDataSource,
+} = require('../controllers/dataSourcePolicy.controller');
 
 const router = express.Router();
 
@@ -81,5 +87,9 @@ router.post(
 
 router.get('/data-sources/:id/schema', requirePermission('workspace:manage'), getDataSourceSchema);
 router.post('/data-sources/:id/schema/refresh', requirePermission('workspace:manage'), refreshDataSourceSchema);
+router.get('/data-sources/:id/policy', requirePermission('workspace:manage'), getDataSourcePolicy);
+router.put('/data-sources/:id/policy', requirePermission('workspace:manage'), updateDataSourcePolicy);
+router.post('/data-sources/:id/activate', requirePermission('workspace:manage'), activateDataSource);
+router.post('/data-sources/:id/deactivate', requirePermission('workspace:manage'), deactivateDataSource);
 
 module.exports = router;

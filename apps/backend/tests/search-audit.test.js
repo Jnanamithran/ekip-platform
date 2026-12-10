@@ -27,12 +27,16 @@ function response() {
 beforeEach(() => {
   jest.resetAllMocks();
   prisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history' });
-  prisma.document.findMany.mockResolvedValue([{ id: 'doc-a' }, { id: 'doc-b' }]);
+  prisma.document.findMany.mockResolvedValue([
+    { id: 'doc-a', access_version: 1 },
+    { id: 'doc-b', access_version: 1 },
+  ]);
   axios.post.mockResolvedValue({
     data: {
       sources: ['doc-a', 'doc-a', 'doc-b'].map((document_id) => ({ document_id })),
       answer: 'Answer text',
       has_answer: true,
+      context_document_versions: { 'doc-a': 1, 'doc-b': 1 },
     },
   });
 });
@@ -61,9 +65,13 @@ test('an answered search writes one audit row with distinct cited document IDs',
 
 test('an unanswered search can still have cited documents', async () => {
   axios.post.mockResolvedValue({
-    data: { sources: [{ document_id: 'doc-a' }], has_answer: false },
+    data: {
+      sources: [{ document_id: 'doc-a' }],
+      has_answer: false,
+      context_document_versions: { 'doc-a': 1 },
+    },
   });
-  prisma.document.findMany.mockResolvedValue([{ id: 'doc-a' }]);
+  prisma.document.findMany.mockResolvedValue([{ id: 'doc-a', access_version: 1 }]);
 
   await ask(req, response());
 
@@ -72,7 +80,7 @@ test('an unanswered search can still have cited documents', async () => {
 });
 
 test('a search rejected after access changes is audited without restricted document IDs', async () => {
-  prisma.document.findMany.mockResolvedValue([{ id: 'doc-a' }]);
+  prisma.document.findMany.mockResolvedValue([{ id: 'doc-a', access_version: 2 }]);
   const res = response();
   await ask(req, res);
 

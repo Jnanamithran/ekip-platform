@@ -10,7 +10,7 @@ from data_sources.postgres import SqlExecutionError, SqlQueryResult, execute_rea
 from generation.generator import DEFAULT_MODEL, OLLAMA_CLIENT
 from generation.schema_prompt import DatabaseSchema, SchemaGrants, filter_schema_by_grants
 from generation.sql_prompt import build_sql_prompt
-from generation.tenant_sql import SqlTenantScope, validate_tenant_sql
+from generation.tenant_sql import SqlTableRowPolicy, SqlTenantScope, validate_tenant_sql
 
 
 SYSTEM_PROMPT = """Answer the question with one PostgreSQL SELECT using the supplied schema.
@@ -39,11 +39,15 @@ class SqlDataSource:
     execute: Callable[[str, tuple[str, ...]], SqlQueryResult]
     default_schema: str = 'public'
     grants: SchemaGrants | None = None
+    authorization_mode: str = 'LEGACY_TENANT_COLUMNS'
+    row_policies: list[SqlTableRowPolicy] | None = None
 
     @classmethod
     def postgres(
         cls, schema: DatabaseSchema | str, dsn: str, *, statement_timeout_ms: int = 5_000,
         default_schema: str = 'public', grants: SchemaGrants | None = None,
+        authorization_mode: str = 'LEGACY_TENANT_COLUMNS',
+        row_policies: list[SqlTableRowPolicy] | None = None,
     ) -> "SqlDataSource":
         """Build an executor for a PostgreSQL source the caller has authorized."""
         return cls(
@@ -51,6 +55,8 @@ class SqlDataSource:
             execute=partial(execute_read_only_result, dsn, statement_timeout_ms=statement_timeout_ms),
             default_schema=default_schema,
             grants=grants,
+            authorization_mode=authorization_mode,
+            row_policies=row_policies,
         )
 
 
@@ -90,6 +96,7 @@ def query_with_retry(
     sql, params = validate_tenant_sql(
         generated_sql, schema, tenant, default_schema=source.default_schema,
         max_rows=max_rows, scope_schema=source_schema,
+        policy_mode=source.authorization_mode, row_policies=source.row_policies,
     )
     try:
         return sql, source.execute(sql, params)
@@ -107,5 +114,7 @@ def query_with_retry(
         default_schema=source.default_schema,
         max_rows=max_rows,
         scope_schema=source_schema,
+        policy_mode=source.authorization_mode,
+        row_policies=source.row_policies,
     )
     return corrected_sql, source.execute(corrected_sql, params)
