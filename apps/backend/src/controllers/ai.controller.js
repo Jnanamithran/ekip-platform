@@ -6,12 +6,14 @@ const { randomUUID } = require('crypto');
 const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
+const { resolveDocumentFolder } = require('../services/documentFolders');
 const {
   documentAccessWhere,
   qdrantAccessFilter,
   validateDocumentDepartment,
   validateAllowedRoleIds,
   getAuthorizedDocumentIds,
+  getAuthorizedDocumentAccess,
 } = require('../services/documentAuthorization');
 
 // AI service base URL (set via env in Docker; default to localhost for dev)
@@ -138,13 +140,24 @@ async function askSql(req, res) {
   }
   if (source.status === 404) return res.status(404).json({ error: 'Data source not found' });
   if (source.status === 403) return res.status(403).json({ error: 'You do not have access to this data source' });
+  if (source.status === 409) {
+    return res.status(409).json({
+      code: source.code,
+      error: 'This data source is disabled or needs an authorization policy.',
+    });
+  }
 
   let result;
   try {
     const response = await axios.post(`${AI_SERVICE_URL}/sql/ask`, {
       question: question.trim(),
       data_source_id: sourceId,
-      tenant: { org_id, workspace_id },
+      tenant: {
+        org_id,
+        workspace_id,
+        department_ids: req.user.department_ids || [req.user.department_id],
+        role_id: req.user.role_id,
+      },
       source,
     }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
     result = response.data;
@@ -261,8 +274,29 @@ async function ask(req, res) {
       type: s.type || 'text',
     }));
     const citedDocumentIds = [...new Set(sources.map((source) => source.document_id))];
-    const authorizedDocumentIds = await getAuthorizedDocumentIds(prisma, req.user, citedDocumentIds);
-    if (sources.some((source) => !authorizedDocumentIds.has(source.document_id))) {
+    const contextVersions = resp.data.context_document_versions;
+    if (
+      !isJsonObject(contextVersions) ||
+      Object.keys(contextVersions).length > 100 ||
+      Object.entries(contextVersions).some(
+        ([id, version]) => !id || !Number.isInteger(version) || version < 1
+      )
+    ) {
+      return res.status(502).json({ error: 'AI service returned invalid document authorization metadata' });
+    }
+    const contextDocumentIds = Object.keys(contextVersions);
+    if (citedDocumentIds.some((id) => !contextDocumentIds.includes(id))) {
+      return res.status(502).json({ error: 'AI service cited a document outside the authorized context' });
+    }
+    const authorizedDocuments = await getAuthorizedDocumentAccess(
+      prisma,
+      req.user,
+      contextDocumentIds
+    );
+    const authorizedVersions = new Map(
+      authorizedDocuments.map((document) => [document.id, document.access_version])
+    );
+    if (contextDocumentIds.some((id) => authorizedVersions.get(id) !== contextVersions[id])) {
       return res.status(409).json({
         error: 'Document access changed while the search was running. Please try again.',
       });
@@ -313,6 +347,27 @@ async function ask(req, res) {
     if (auditEntry) {
       await audit.log(req, 'search', { type: 'search', id: req.body.request_id }, auditEntry);
     }
+  }
+}
+
+async function authorizeDocumentContext(req, res) {
+  const documentIds = req.body?.document_ids;
+  if (
+    !Array.isArray(documentIds) ||
+    documentIds.length > 100 ||
+    documentIds.some((id) => typeof id !== 'string' || !id) ||
+    new Set(documentIds).size !== documentIds.length
+  ) {
+    return res.status(400).json({ error: 'document_ids must be a unique list of up to 100 document IDs' });
+  }
+  try {
+    const documents = await getAuthorizedDocumentAccess(prisma, req.user, documentIds);
+    return res.json({
+      documents: Object.fromEntries(documents.map(({ id, access_version }) => [id, access_version])),
+    });
+  } catch (err) {
+    console.error('[ai] document context authorization failed:', err.message);
+    return res.status(500).json({ error: 'Could not authorize document context' });
   }
 }
 
@@ -459,6 +514,7 @@ async function ingestDocument({
   mimetype,
   allowedRoleIds,
   departmentId,
+  folderPath,
 }) {
   const department = await validateDocumentDepartment(prisma, user, departmentId);
   if (department.error) {
@@ -472,6 +528,15 @@ async function ingestDocument({
     targetDepartmentId
   );
   if (access.error) return { status: 400, body: { error: access.error } };
+  const folder = await resolveDocumentFolder(prisma, {
+    workspaceId: user.workspace_id,
+    departmentId: targetDepartmentId,
+    folderPath,
+    roleIds: access.roleIds,
+    user,
+  });
+  if (folder.error) return { status: folder.status, body: { error: folder.error } };
+  const effectiveRoleIds = folder.roleIds;
 
   const documentId = randomUUID();
   let documentCreated = false;
@@ -488,13 +553,15 @@ async function ingestDocument({
       data: {
         id: documentId,
         department_id: targetDepartmentId,
+        folder_id: folder.folderId,
+        inherits_folder_permissions: Boolean(folder.folderId),
         filename,
         file_type: fileType,
         status: 'Processing',
         stage: 'File received',
         progress: 5,
         uploaded_by: user.user_id,
-        allowed_roles: { create: access.roleIds.map((role_id) => ({ role_id })) },
+        allowed_roles: { create: effectiveRoleIds.map((role_id) => ({ role_id })) },
       },
     });
     documentCreated = true;
@@ -513,7 +580,7 @@ async function ingestDocument({
       ...rbacFromReq({ user }),
       department_id: targetDepartmentId,
       user_id: user.user_id,
-      allowed_role_ids: access.roleIds,
+      allowed_role_ids: effectiveRoleIds,
     }));
     form.append('token', token || '');
     form.append('document_id', documentId);
@@ -601,6 +668,7 @@ async function ingest(req, res) {
     mimetype: req.file.mimetype,
     allowedRoleIds,
     departmentId,
+    folderPath: req.body.folder_path,
   });
   res.status(status).json(body);
 }
@@ -701,17 +769,223 @@ async function writeDocumentAccess(document, orgId, roleIds, departmentId) {
     prisma.documentRoleAccess.createMany({
       data: roleIds.map((role_id) => ({ document_id: id, role_id })),
     }),
-  ];
-  if (departmentId !== document.department_id) {
-    updates.push(prisma.document.update({
+    prisma.document.update({
       where: { id },
-      data: { department_id: departmentId },
-    }));
-  }
+      data: {
+        access_version: { increment: 1 },
+        inherits_folder_permissions: false,
+        ...(departmentId !== document.department_id ? { department_id: departmentId } : {}),
+      },
+    }),
+  ];
   await prisma.$transaction(updates);
 
   for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
     await setDocumentVectorAccess(collection, id, orgId, roleIds, departmentId);
+  }
+}
+
+function managedFolderDepartments(user) {
+  if (user.is_owner || user.role_scope !== 'department') return null;
+  return [...new Set([
+    user.role_department_id,
+    ...(user.authorized_department_ids || []),
+  ].filter(Boolean))];
+}
+
+async function listDocumentFolders(req, res) {
+  try {
+    const departmentIds = managedFolderDepartments(req.user);
+    const folders = await prisma.documentFolder.findMany({
+      where: {
+        workspace_id: req.user.workspace_id,
+        workspace: { org_id: req.user.org_id },
+        ...(departmentIds && { department_id: { in: departmentIds } }),
+      },
+      select: {
+        id: true,
+        department_id: true,
+        parent_folder_id: true,
+        name: true,
+        relative_path: true,
+        permissions_inherited: true,
+        allowed_roles: { select: { role_id: true } },
+        _count: { select: { documents: true, children: true } },
+      },
+      orderBy: [{ department_id: 'asc' }, { relative_path: 'asc' }],
+    });
+    return res.json({
+      folders: folders.map(({ allowed_roles: allowedRoles, ...folder }) => ({
+        ...folder,
+        allowed_role_ids: allowedRoles.map(({ role_id }) => role_id),
+      })),
+    });
+  } catch (err) {
+    console.error('[ai] document folder lookup failed:', err.message);
+    return res.status(500).json({ error: 'Failed to load document folders' });
+  }
+}
+
+async function updateDocumentFolderAccess(req, res) {
+  const { id } = req.params;
+  const { allowed_role_ids: allowedRoleIds } = req.body || {};
+  try {
+    const departmentIds = managedFolderDepartments(req.user);
+    const folder = await prisma.documentFolder.findFirst({
+      where: {
+        id,
+        workspace_id: req.user.workspace_id,
+        workspace: { org_id: req.user.org_id },
+        ...(departmentIds && { department_id: { in: departmentIds } }),
+      },
+      select: {
+        id: true,
+        workspace_id: true,
+        department_id: true,
+      },
+    });
+    if (!folder) return res.status(404).json({ error: 'Folder not found' });
+
+    const access = await validateAllowedRoleIds(
+      prisma,
+      allowedRoleIds,
+      req.user,
+      folder.department_id
+    );
+    if (access.error) return res.status(400).json({ error: access.error });
+
+    const allFolders = await prisma.documentFolder.findMany({
+      where: {
+        workspace_id: folder.workspace_id,
+        department_id: folder.department_id,
+      },
+      select: {
+        id: true,
+        parent_folder_id: true,
+        permissions_inherited: true,
+        allowed_roles: { select: { role_id: true } },
+      },
+    });
+    const folderById = new Map(allFolders.map((item) => [item.id, item]));
+    const childIds = new Set([folder.id]);
+    let parents = [folder.id];
+    while (parents.length) {
+      const children = allFolders
+        .filter((item) => parents.includes(item.parent_folder_id) && !childIds.has(item.id))
+        .map((item) => item.id);
+      children.forEach((childId) => childIds.add(childId));
+      parents = children;
+    }
+
+    const rolesByFolder = new Map([[folder.id, access.roleIds]]);
+    for (const folderId of childIds) {
+      if (folderId === folder.id) continue;
+      const child = folderById.get(folderId);
+      const inheritedRoles = child.permissions_inherited
+        ? rolesByFolder.get(child.parent_folder_id) || []
+        : child.allowed_roles.map(({ role_id }) => role_id);
+      rolesByFolder.set(folderId, inheritedRoles);
+    }
+
+    const docs = await prisma.document.findMany({
+      where: {
+        folder_id: { in: [...childIds] },
+        inherits_folder_permissions: true,
+      },
+      select: { id: true, department_id: true, status: true, folder_id: true },
+    });
+    if (docs.some((document) => document.status === 'Processing')) {
+      return res.status(409).json({
+        error: 'Wait for documents in this folder tree to finish processing before changing folder access',
+      });
+    }
+
+    const roleIdsInTree = new Set(access.roleIds);
+    for (const folderId of childIds) {
+      const item = folderById.get(folderId);
+      if (folderId !== folder.id && !item.permissions_inherited) {
+        item.allowed_roles.forEach(({ role_id }) => roleIdsInTree.add(role_id));
+      }
+    }
+    const validRoles = roleIdsInTree.size
+      ? await prisma.organizationRole.findMany({
+          where: {
+            id: { in: [...roleIdsInTree] },
+            org_id: req.user.org_id,
+            scope_review_required: false,
+            OR: [
+              { scope: 'organization' },
+              { scope: 'department', department_id: folder.department_id },
+            ],
+          },
+          select: { id: true },
+        })
+      : [];
+    if (validRoles.length !== roleIdsInTree.size) {
+      return res.status(409).json({ error: 'The folder tree contains an invalid role grant' });
+    }
+
+    for (const document of docs) {
+      for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
+        await setDocumentVectorAccess(collection, document.id, req.user.org_id, []);
+      }
+    }
+
+    const updates = [
+      prisma.documentFolderRoleAccess.deleteMany({ where: { folder_id: folder.id } }),
+      ...(access.roleIds.length ? [prisma.documentFolderRoleAccess.createMany({
+        data: access.roleIds.map((role_id) => ({ folder_id: folder.id, role_id })),
+      })] : []),
+      prisma.documentFolder.update({
+        where: { id: folder.id },
+        data: { permissions_inherited: false },
+      }),
+    ];
+    for (const folderId of childIds) {
+      if (folderId === folder.id || !folderById.get(folderId).permissions_inherited) continue;
+      const inheritedRoles = rolesByFolder.get(folderId) || [];
+      updates.push(prisma.documentFolderRoleAccess.deleteMany({ where: { folder_id: folderId } }));
+      if (inheritedRoles.length) {
+        updates.push(prisma.documentFolderRoleAccess.createMany({
+          data: inheritedRoles.map((role_id) => ({ folder_id: folderId, role_id })),
+        }));
+      }
+    }
+    for (const document of docs) {
+      const roleIds = rolesByFolder.get(document.folder_id) || [];
+      updates.push(
+        prisma.documentRoleAccess.deleteMany({ where: { document_id: document.id } }),
+        ...(roleIds.length ? [prisma.documentRoleAccess.createMany({
+          data: roleIds.map((role_id) => ({ document_id: document.id, role_id })),
+        })] : []),
+        prisma.document.update({
+          where: { id: document.id },
+          data: { access_version: { increment: 1 } },
+        })
+      );
+    }
+    await prisma.$transaction(updates);
+
+    for (const document of docs) {
+      const roleIds = rolesByFolder.get(document.folder_id) || [];
+      for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
+        await setDocumentVectorAccess(
+          collection,
+          document.id,
+          req.user.org_id,
+          roleIds,
+          document.department_id
+        );
+      }
+    }
+    await audit.log(req, 'document.folder_access.update', { type: 'document_folder', id });
+    return res.json({ updated: true, allowed_role_ids: access.roleIds });
+  } catch (err) {
+    console.error('[ai] document folder access update failed:', err.message);
+    return res.status(500).json({
+      code: 'DOCUMENT_FOLDER_ACCESS_SYNC_FAILED',
+      error: 'Folder access may be out of sync. Save the settings again. If the problem persists, contact an administrator.',
+    });
   }
 }
 
@@ -1029,13 +1303,29 @@ async function listDocuments(req, res) {
           storage_key: true,
           created_at: true,
           allowed_roles: { select: { role_id: true } },
+          inherits_folder_permissions: true,
+          folder: {
+            select: {
+              name: true,
+              relative_path: true,
+              parent_folder_id: true,
+              permissions_inherited: true,
+            },
+          },
         },
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
         take: limit + 1,
       });
-      documents = savedDocuments.map(({ storage_key: storageKey, allowed_roles: allowedRoles, department, ...document }) => ({
+      documents = savedDocuments.map(({
+        storage_key: storageKey,
+        allowed_roles: allowedRoles,
+        department,
+        folder,
+        ...document
+      }) => ({
         ...document,
         department_name: department?.name || '',
+        folder_path: folder?.relative_path || '',
         allowed_role_ids: allowedRoles.map((role) => role.role_id),
         preview_available: Boolean(storageKey && DOCUMENT_MIME_TYPES[document.file_type]),
       }));
@@ -1327,6 +1617,7 @@ async function updateDocumentProgress(req, res) {
 module.exports = {
   health,
   ask,
+  authorizeDocumentContext,
   askSql,
   updateAskProgress,
   getAskProgress,
@@ -1342,4 +1633,6 @@ module.exports = {
   updateDocumentProgress,
   deleteDocument,
   updateDocumentAccess,
+  listDocumentFolders,
+  updateDocumentFolderAccess,
 };

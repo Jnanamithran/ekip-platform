@@ -24,10 +24,13 @@ class Table(TypedDict):
     name: str
     columns: list[Column]
     foreign_keys: NotRequired[list[ForeignKey]]
+    relation_type: NotRequired[str]
+    row_security: NotRequired[bool]
 
 
 class DatabaseSchema(TypedDict):
     tables: list[Table]
+    connection: NotRequired[dict[str, bool]]
 
 
 SchemaGrants = Mapping[tuple[str, str], Set[str] | None]

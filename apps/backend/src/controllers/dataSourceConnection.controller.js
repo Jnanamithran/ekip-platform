@@ -1,7 +1,10 @@
 const { PrismaClient } = require('@prisma/client');
 const { Client } = require('pg');
 const { decryptToken } = require('../utils/integrationSecurity');
-const { hasPostgresWritePrivileges } = require('../utils/postgresReadOnly');
+const {
+  hasPostgresWritePrivileges,
+  hasPostgresRlsBypassPrivileges,
+} = require('../utils/postgresReadOnly');
 
 const prisma = new PrismaClient();
 const TIMEOUT_MS = 5000;
@@ -26,7 +29,7 @@ function describeFailure(err, connected) {
     : 'Could not connect to the database');
 }
 
-async function testDataSourceConnection(req, res) {
+async function testDataSourceConnection(req, res, next) {
   const workspaceId = req.user.workspace_id;
   if (!workspaceId) {
     return res.status(403).json({ error: 'You do not have permission to do this' });
@@ -49,6 +52,7 @@ async function testDataSourceConnection(req, res) {
   let connected = false;
   let error;
   let writable;
+  let bypassesRls;
   try {
     client = new Client({
       host: source.host,
@@ -62,6 +66,9 @@ async function testDataSourceConnection(req, res) {
     await client.connect();
     connected = true;
     writable = await hasPostgresWritePrivileges(client);
+    if (!writable) {
+      bypassesRls = await hasPostgresRlsBypassPrivileges(client);
+    }
   } catch (err) {
     error = describeFailure(err, connected);
   } finally {
@@ -75,6 +82,22 @@ async function testDataSourceConnection(req, res) {
       code: 'DATA_SOURCE_ROLE_NOT_READ_ONLY',
       error: 'The database role has write privileges. Use a PostgreSQL role with read-only access.',
     });
+  }
+  if (bypassesRls) {
+    return res.status(422).json({
+      success: false,
+      code: 'DATA_SOURCE_ROLE_BYPASSES_RLS',
+      error: 'The database role can bypass row-level security. Use a restricted PostgreSQL role.',
+    });
+  }
+  try {
+    const { count } = await prisma.dataSource.updateMany({
+      where: { id: req.params.id, workspace_id: workspaceId },
+      data: { connection_verified_at: new Date() },
+    });
+    if (!count) return res.status(404).json({ error: 'Data source not found' });
+  } catch (updateError) {
+    return next(updateError);
   }
   return res.json({ success: true });
 }

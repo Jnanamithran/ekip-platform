@@ -23,11 +23,10 @@ backups, scaling, and observability require additional design and validation.
 
 ## Docker Compose startup
 
-Follow the [Quickstart](../README.md#quickstart) to configure
-`JWT_SECRET`, `AI_SERVICE_API_KEY`, and `POSTGRES_PASSWORD` in the root
-`.env` file. The same private AI service key must be available to the backend
-and both AI services. Protected AI endpoints fail closed if it is missing or
-incorrect.
+Configure `JWT_SECRET`, `AI_SERVICE_API_KEY`, `POSTGRES_PASSWORD`,
+`TOKEN_ENCRYPTION_KEY`, and `OAUTH_STATE_SECRET` in the root `.env` file.
+The backend and both AI services must share the same private AI service key.
+Protected AI endpoints require that key. [Quickstart](../README.md#quickstart)
 
 Then build and start:
 
@@ -128,9 +127,8 @@ Check that host ports `5173`, `5000`, `5432`, `6333`, `8000`, and `11434` are
 available. Confirm PostgreSQL is accepting connections, Qdrant responds at
 port 6333, and Ollama has the model installed with `ollama list`.
 
-If backend startup fails, confirm the root Compose `.env` has `JWT_SECRET` and
-`AI_SERVICE_API_KEY`,
-the database is healthy, and Prisma migrations complete. If the AI service
+If backend startup fails, confirm the root Compose `.env` has all five required
+values, the database is healthy, and Prisma migrations complete. If the AI service
 cannot connect, check that its URLs use `localhost` for local processes and
 Compose service names for containers. For a GPU-related error, use a
 GPU-enabled Docker setup or run without the visual service.

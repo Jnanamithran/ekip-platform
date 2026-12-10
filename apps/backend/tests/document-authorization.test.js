@@ -25,7 +25,20 @@ describe('document authorization with scoped roles', () => {
         workspace: { id: 'workspace-1', org_id: 'org-1' },
       },
       department_id: { in: ['dept-1', 'dept-2'] },
-      allowed_roles: { some: { role_id: 'department-role' } },
+      OR: [
+        {
+          folder_id: null,
+          allowed_roles: { some: { role_id: 'department-role' } },
+        },
+        {
+          inherits_folder_permissions: true,
+          folder: { allowed_roles: { some: { role_id: 'department-role' } } },
+        },
+        {
+          inherits_folder_permissions: false,
+          allowed_roles: { some: { role_id: 'department-role' } },
+        },
+      ],
     });
   });
 
@@ -88,8 +101,9 @@ describe('document authorization with scoped roles', () => {
       role_id: 'org-wide-role',
     };
 
-    expect(documentAccessWhere(organizationRoleUser).allowed_roles).toEqual({
-      some: { role_id: 'org-wide-role' },
+    expect(documentAccessWhere(organizationRoleUser).OR).toContainEqual({
+      inherits_folder_permissions: true,
+      folder: { allowed_roles: { some: { role_id: 'org-wide-role' } } },
     });
     expect(qdrantAccessFilter(organizationRoleUser).must).toContainEqual({
       key: 'allowed_role_ids',
@@ -100,7 +114,7 @@ describe('document authorization with scoped roles', () => {
   it('only returns document IDs authorized by the database access filter', async () => {
     const prisma = {
       document: {
-        findMany: jest.fn().mockResolvedValue([{ id: 'authorized-doc' }]),
+        findMany: jest.fn().mockResolvedValue([{ id: 'authorized-doc', access_version: 1 }]),
       },
     };
 
@@ -116,7 +130,7 @@ describe('document authorization with scoped roles', () => {
         id: { in: ['authorized-doc', 'forbidden-doc'] },
         ...documentAccessWhere(user),
       },
-      select: { id: true },
+      select: { id: true, access_version: true },
     });
   });
 

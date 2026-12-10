@@ -24,6 +24,7 @@ model Workspace {
   organization Organization @relation(fields: [org_id], references: [id])
   departments  Department[]
   data_sources DataSource[]
+  folders      DocumentFolder[]
 }
 
 model DataSource {
@@ -37,8 +38,13 @@ model DataSource {
   encrypted_password String
   schema_cache       Json?
   schema_refreshed_at DateTime?
+  authorization_mode String    @default("UNCONFIGURED")
+  is_active          Boolean   @default(false)
+  policy_version     Int       @default(1)
+  connection_verified_at DateTime?
   workspace          Workspace @relation(fields: [workspace_id], references: [id])
   table_grants       DataSourceTableGrant[]
+  row_policies       DataSourceRowPolicy[]
 
   @@index([workspace_id])
 }
@@ -53,6 +59,7 @@ model Department {
   authorized_users UserAuthorizedDepartment[]
   users            User[]
   documents        Document[]
+  folders          DocumentFolder[]
   roles            OrganizationRole[]         @relation("OrganizationRoleDepartment")
 
   @@index([workspace_id])
@@ -83,6 +90,9 @@ model Document {
   department_id String
   filename      String
   file_type     String
+  access_version Int                  @default(1)
+  folder_id     String?
+  inherits_folder_permissions Boolean @default(true)
   status        String               @default("Indexed")
   stage         String               @default("Complete")
   progress      Int                  @default(100)
@@ -93,9 +103,42 @@ model Document {
   created_at    DateTime             @default(now())
   department    Department           @relation(fields: [department_id], references: [id])
   uploader      User                 @relation(fields: [uploaded_by], references: [id])
+  folder        DocumentFolder?      @relation(fields: [folder_id], references: [id], onDelete: SetNull)
   allowed_roles DocumentRoleAccess[]
 
   @@index([department_id])
+  @@index([folder_id])
+}
+
+model DocumentFolder {
+  id                    String                    @id @default(uuid())
+  workspace_id          String
+  department_id         String
+  parent_folder_id      String?
+  name                  String
+  relative_path         String
+  permissions_inherited Boolean                   @default(true)
+  created_at            DateTime                  @default(now())
+  workspace             Workspace                 @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  department            Department                @relation(fields: [department_id], references: [id], onDelete: Cascade)
+  parent                DocumentFolder?           @relation("DocumentFolderTree", fields: [parent_folder_id], references: [id], onDelete: Cascade)
+  children              DocumentFolder[]          @relation("DocumentFolderTree")
+  documents             Document[]
+  allowed_roles         DocumentFolderRoleAccess[]
+
+  @@unique([department_id, relative_path])
+  @@index([workspace_id])
+  @@index([parent_folder_id])
+}
+
+model DocumentFolderRoleAccess {
+  folder_id String
+  role_id   String
+  folder    DocumentFolder  @relation(fields: [folder_id], references: [id], onDelete: Cascade)
+  role      OrganizationRole @relation(fields: [role_id], references: [id], onDelete: Cascade)
+
+  @@id([folder_id, role_id])
+  @@index([role_id])
 }
 
 model UserAuthorizedDepartment {
@@ -121,6 +164,7 @@ model OrganizationRole {
   organization    Organization         @relation(fields: [org_id], references: [id], onDelete: Cascade)
   users           User[]
   document_access DocumentRoleAccess[]
+  document_folder_access DocumentFolderRoleAccess[]
   data_source_grants DataSourceTableGrant[]
   department      Department?          @relation("OrganizationRoleDepartment", fields: [department_id], references: [id], onDelete: Restrict)
 
@@ -152,6 +196,20 @@ model DataSourceColumnGrant {
   table_grant    DataSourceTableGrant @relation(fields: [data_source_id, role_id, schema_name, table_name], references: [data_source_id, role_id, schema_name, table_name], onDelete: Cascade)
 
   @@id([data_source_id, role_id, schema_name, table_name, column_name])
+}
+
+model DataSourceRowPolicy {
+  data_source_id String
+  schema_name    String
+  table_name     String
+  column_name    String
+  scope_type     String
+  scope_id       String
+  external_value String
+  data_source    DataSource @relation(fields: [data_source_id], references: [id], onDelete: Cascade)
+
+  @@id([data_source_id, schema_name, table_name, column_name, scope_type, scope_id])
+  @@index([data_source_id, schema_name, table_name])
 }
 
 model DocumentRoleAccess {

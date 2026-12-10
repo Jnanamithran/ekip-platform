@@ -11,6 +11,7 @@ qwen-vl-utils
 # --- API ---
 fastapi==0.146.0
 uvicorn==0.54.0
+httpx==0.27.0
 # Needed by Starlette/FastAPI for routes using Form(...) / File(...).
 # Without it, importing the app raises:
 #   RuntimeError: Form data requires "python-multipart" to be installed

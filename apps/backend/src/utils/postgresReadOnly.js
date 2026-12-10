@@ -52,4 +52,28 @@ async function hasPostgresWritePrivileges(client) {
   return canWrite;
 }
 
-module.exports = { hasPostgresWritePrivileges };
+async function hasPostgresRlsBypassPrivileges(client) {
+  const { rows } = await client.query(`
+    SELECT EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_roles AS role
+      WHERE (role.rolsuper OR role.rolbypassrls)
+        AND (
+          role.rolname = current_user
+          OR pg_catalog.pg_has_role(role.oid, 'USAGE')
+          OR pg_catalog.pg_has_role(role.oid, CASE
+            WHEN pg_catalog.current_setting('server_version_num')::integer >= 160000
+              THEN 'SET'
+            ELSE 'MEMBER'
+          END)
+        )
+    ) AS can_bypass_rls
+  `);
+  const canBypass = rows[0]?.can_bypass_rls;
+  if (typeof canBypass !== 'boolean') {
+    throw new Error('Could not verify PostgreSQL row-level security privileges');
+  }
+  return canBypass;
+}
+
+module.exports = { hasPostgresWritePrivileges, hasPostgresRlsBypassPrivileges };

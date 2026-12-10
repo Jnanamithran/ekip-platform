@@ -1,10 +1,11 @@
 WITH source_tables AS (
-    SELECT relation.oid AS table_id, info.table_schema, info.table_name
+    SELECT relation.oid AS table_id, info.table_schema, info.table_name,
+        relation.relkind, relation.relrowsecurity
     FROM information_schema.tables AS info
     JOIN pg_catalog.pg_namespace AS ns ON ns.nspname = info.table_schema
     JOIN pg_catalog.pg_class AS relation
         ON relation.relnamespace = ns.oid AND relation.relname = info.table_name
-    WHERE info.table_type IN ('BASE TABLE', 'FOREIGN')
+    WHERE info.table_type IN ('BASE TABLE', 'FOREIGN', 'VIEW')
         AND info.table_schema <> 'information_schema'
         AND pg_catalog.left(info.table_schema, 3) <> 'pg_'
         AND pg_catalog.has_schema_privilege(ns.oid, 'USAGE')
@@ -61,9 +62,24 @@ SELECT pg_catalog.jsonb_build_object(
     'tables', coalesce(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
         'schema', source.table_schema,
         'name', source.table_name,
+        'relation_type', CASE source.relkind
+            WHEN 'v' THEN 'view'
+            WHEN 'm' THEN 'materialized_view'
+            WHEN 'f' THEN 'foreign_table'
+            ELSE 'table'
+        END,
+        'row_security', source.relrowsecurity,
         'columns', coalesce(columns_by_table.columns, '[]'::jsonb),
         'foreign_keys', coalesce(foreign_keys_by_table.foreign_keys, '[]'::jsonb)
-    ) ORDER BY source.table_schema, source.table_name), '[]'::jsonb)
+    ) ORDER BY source.table_schema, source.table_name), '[]'::jsonb),
+    'connection', (
+        SELECT pg_catalog.jsonb_build_object(
+            'is_superuser', role.rolsuper,
+            'bypass_rls', role.rolbypassrls
+        )
+        FROM pg_catalog.pg_roles AS role
+        WHERE role.rolname = CURRENT_USER
+    )
 )::text
 FROM source_tables AS source
 LEFT JOIN columns_by_table USING (table_id)

@@ -11,6 +11,10 @@ const publicFields = {
   port: true,
   database: true,
   user: true,
+  authorization_mode: true,
+  is_active: true,
+  policy_version: true,
+  connection_verified_at: true,
 };
 
 async function createDataSource(req, res) {
@@ -70,6 +74,8 @@ async function listQueryableDataSources(req, res, next) {
       where: {
         workspace_id,
         workspace: { org_id },
+        is_active: true,
+        authorization_mode: { not: 'UNCONFIGURED' },
         ...(!is_owner && {
           table_grants: {
             some: {

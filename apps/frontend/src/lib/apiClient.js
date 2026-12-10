@@ -316,7 +316,7 @@ function sendDocumentUpload(formData, token, onProgress) {
     });
 }
 
-export async function uploadDocument(file, onProgress = () => { }, allowedRoleIds, departmentId) {
+export async function uploadDocument(file, onProgress = () => { }, allowedRoleIds, departmentId, folderPath) {
     let formData;
     if (file instanceof FormData) {
         formData = file;
@@ -329,6 +329,9 @@ export async function uploadDocument(file, onProgress = () => { }, allowedRoleId
     }
     if (departmentId && !formData.has('department_id')) {
         formData.append('department_id', departmentId);
+    }
+    if (folderPath && !formData.has('folder_path')) {
+        formData.append('folder_path', folderPath);
     }
 
     try {
@@ -361,6 +364,17 @@ export async function updateDocumentAccess(id, access) {
     return apiFetch('/ai/documents/' + encodeURIComponent(id) + '/access', {
         method: 'PATCH',
         body: JSON.stringify(access),
+    });
+}
+
+export function getDocumentFolders() {
+    return apiFetch('/ai/folders');
+}
+
+export function updateDocumentFolderAccess(id, allowedRoleIds) {
+    return apiFetch('/ai/folders/' + encodeURIComponent(id) + '/access', {
+        method: 'PATCH',
+        body: JSON.stringify({ allowed_role_ids: allowedRoleIds }),
     });
 }
 // ---------------------------------------------------------------------------

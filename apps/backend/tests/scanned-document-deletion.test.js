@@ -64,7 +64,10 @@ function imageOnlyPdf() {
 
 test('deleting an indexed scan leaves search working with the remaining evidence', async () => {
   const remainingId = 'remaining-text-document';
-  const documents = new Map([[remainingId, { id: remainingId, filename: 'guide.pdf' }]]);
+  const documents = new Map([[
+    remainingId,
+    { id: remainingId, filename: 'guide.pdf', access_version: 1 },
+  ]]);
   const collections = new Map([
     ['ekip_documents', new Set()],
     ['ekip_visual_documents', new Set()],
@@ -93,7 +96,10 @@ test('deleting an indexed scan leaves search working with the remaining evidence
   });
   mockDb.document.findFirst.mockImplementation(async ({ where }) => documents.get(where.id));
   mockDb.document.findMany.mockImplementation(async ({ where }) =>
-    where.id.in.filter((id) => documents.has(id)).map((id) => ({ id }))
+    where.id.in.filter((id) => documents.has(id)).map((id) => ({
+      id,
+      access_version: documents.get(id).access_version || 1,
+    }))
   );
   mockDb.document.delete.mockImplementation(async ({ where }) => documents.delete(where.id));
   mockDb.aiAnswerHistory.create.mockResolvedValue({ id: 'answer-1' });
@@ -113,6 +119,7 @@ test('deleting an indexed scan leaves search working with the remaining evidence
         answer: 'The guide contains the approved process.',
         sources: [{ id, document_id: id, filename: id === scanId ? 'scan.pdf' : 'guide.pdf', page: 1 }],
         has_answer: true,
+        context_document_versions: { [id]: 1 },
       } };
     }
     const [, collection, operation] = url.match(/collections\/([^/]+)\/points\/(scroll|delete)/);

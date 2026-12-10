@@ -8,7 +8,7 @@ const { encryptToken } = require('../src/utils/integrationSecurity');
 
 const mockPrisma = {
   user: { findUnique: jest.fn() },
-  dataSource: { findFirst: jest.fn() },
+  dataSource: { findFirst: jest.fn(), updateMany: jest.fn() },
 };
 jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockPrisma) }));
 jest.mock('pg', () => ({ Client: jest.fn() }));
@@ -38,9 +38,14 @@ beforeEach(() => {
   jest.resetAllMocks();
   mockPrisma.user.findUnique.mockResolvedValue(user);
   mockPrisma.dataSource.findFirst.mockResolvedValue(source);
+  mockPrisma.dataSource.updateMany.mockResolvedValue({ count: 1 });
   Client.mockImplementation(() => client);
   client.connect.mockResolvedValue();
-  client.query.mockResolvedValue({ rows: [{ can_write: false }] });
+  client.query.mockImplementation(async (query) => ({
+    rows: [query.includes('AS can_write')
+      ? { can_write: false }
+      : { can_bypass_rls: false }],
+  }));
   client.end.mockResolvedValue();
 });
 
@@ -56,6 +61,7 @@ test('opens the saved connection, verifies the role is read-only and closes the 
     ...config, password, connectionTimeoutMillis: 5000, query_timeout: 5000,
   }));
   expect(client.query).toHaveBeenCalledWith(expect.stringContaining('AS can_write'));
+  expect(client.query).toHaveBeenCalledWith(expect.stringContaining('AS can_bypass_rls'));
   expect(client.end).toHaveBeenCalledTimes(1);
 });
 

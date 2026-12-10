@@ -5,9 +5,11 @@ import {
   deleteDocument,
   getDepartments,
   getDocumentsPage,
+  getDocumentFolders,
   getOrganizationRoles,
   reindexDocument,
   updateDocumentAccess,
+  updateDocumentFolderAccess,
   uploadDocument,
 } from "../lib/apiClient";
 import { useAuth } from "../lib/AuthContext";
@@ -24,6 +26,7 @@ export default function Upload() {
     user?.is_owner || user?.permissions?.includes("documents:manage_access")
   );
   const fileInput = useRef(null);
+  const folderInput = useRef(null);
   const [dragging, setDragging] = useState(false);
   const [pendingFiles, setPendingFiles] = useState([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
@@ -49,6 +52,12 @@ export default function Upload() {
   const [accessDepartmentId, setAccessDepartmentId] = useState("");
   const [accessSaving, setAccessSaving] = useState(false);
   const [accessError, setAccessError] = useState("");
+  const [folders, setFolders] = useState([]);
+  const [foldersError, setFoldersError] = useState("");
+  const [folderAccessEdit, setFolderAccessEdit] = useState(null);
+  const [folderAccessRoleIds, setFolderAccessRoleIds] = useState([]);
+  const [folderAccessSaving, setFolderAccessSaving] = useState(false);
+  const [folderAccessError, setFolderAccessError] = useState("");
 
   // Department selection state
   const [departments, setDepartments] = useState([]);
@@ -167,6 +176,21 @@ export default function Upload() {
     };
   }, [canManageAccess, user?.role_id]);
 
+  useEffect(() => {
+    if (!canManageAccess) return;
+    let active = true;
+    getDocumentFolders()
+      .then((result) => {
+        if (active) setFolders(result.folders || []);
+      })
+      .catch((error) => {
+        if (active) setFoldersError(error.message || "Could not load folder permissions.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManageAccess]);
+
   const rolesForSelectedDepartment = roles.filter(
     (role) => role.scope !== "department" || role.department_id === selectedDeptId
   );
@@ -231,6 +255,9 @@ export default function Upload() {
       key: `${file.name}-${Date.now()}-${idx}`,
       file,
       filename: file.name,
+      folderPath: file.webkitRelativePath
+        ? file.webkitRelativePath.split("/").slice(0, -1).join("/")
+        : "",
       status: "Uploading...",
       progress: 0,
       error: null,
@@ -248,7 +275,8 @@ export default function Upload() {
             );
           },
           roleIds,
-          selectedDeptId || undefined
+          selectedDeptId || undefined,
+          item.folderPath
         );
         setUploadQueue((q) =>
           q.map((x) =>
@@ -269,9 +297,58 @@ export default function Upload() {
     }
 
     if (fileInput.current) fileInput.current.value = "";
+    if (folderInput.current) folderInput.current.value = "";
     setPendingFiles([]);
     await refreshDocuments();
+    if (canManageAccess) {
+      try {
+        const result = await getDocumentFolders();
+        setFolders(result.folders || []);
+        setFoldersError("");
+      } catch (error) {
+        setFoldersError(error.message || "Could not refresh folder permissions.");
+      }
+    }
     setUploadingFiles(false);
+  }
+
+  function openFolderAccessEditor(folder) {
+    setFolderAccessEdit(folder);
+    const departmentRoles = roles.filter((role) =>
+      role.scope !== "department" || role.department_id === folder.department_id
+    );
+    setFolderAccessRoleIds([...new Set([
+      ...(folder.allowed_role_ids || []),
+      ...(departmentRoles.some((role) => role.id === user?.role_id) ? [user.role_id] : []),
+    ])]);
+    setFolderAccessError("");
+  }
+
+  async function saveFolderAccess(event) {
+    event.preventDefault();
+    if (!folderAccessEdit || !folderAccessRoleIds.length) {
+      setFolderAccessError("Choose at least one allowed role.");
+      return;
+    }
+    setFolderAccessSaving(true);
+    setFolderAccessError("");
+    try {
+      await updateDocumentFolderAccess(folderAccessEdit.id, folderAccessRoleIds);
+      setFolders((current) => current.map((folder) => folder.id === folderAccessEdit.id
+        ? {
+          ...folder,
+          permissions_inherited: false,
+          allowed_role_ids: folderAccessRoleIds,
+        }
+        : folder));
+      setNotice(`Folder access updated for "${folderAccessEdit.relative_path}".`);
+      setFolderAccessEdit(null);
+      await refreshDocuments();
+    } catch (error) {
+      setFolderAccessError(error.message || "Failed to update folder access.");
+    } finally {
+      setFolderAccessSaving(false);
+    }
   }
 
   function handleFiles(filesList) {
@@ -481,6 +558,30 @@ export default function Upload() {
             </p>
           </div>
         </label>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <input
+            ref={folderInput}
+            type="file"
+            multiple
+            webkitdirectory=""
+            directory=""
+            accept=".pdf,.docx,.xlsx,.txt"
+            className="sr-only"
+            disabled={!canUpload}
+            onChange={handleFileInputChange}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!canUpload}
+            onClick={() => folderInput.current?.click()}
+          >
+            Select a folder
+          </Button>
+          <p className="text-xs text-muted">
+            Folder structure is stored in EKIP; original files are uploaded unchanged. Selected roles apply to a new folder.
+          </p>
+        </div>
         {pendingFiles.length > 0 && (
           <div className="mt-4 border-t border-line pt-4">
             <p className="mb-2 text-xs font-medium text-content">
@@ -497,7 +598,8 @@ export default function Upload() {
           <div className="mb-2">
             <h3 className="text-sm font-medium text-content">Allowed Roles</h3>
             <p className="text-xs text-muted">
-              Department authorization and allowed roles are separate checks. A user needs both.
+              Department authorization and allowed roles are separate checks. A user needs both. For folder uploads,
+              these roles become the folder policy and are inherited by its subfolders and files.
             </p>
           </div>
           {canManageAccess ? (
@@ -614,6 +716,42 @@ export default function Upload() {
         </Card>
       )}
 
+      {canManageAccess && (
+        <section aria-label="Document folder permissions">
+          <h2 className="mb-3 text-base font-semibold text-content">Folder permissions</h2>
+          {foldersError && <p role="alert" className="mb-3 text-sm text-danger">{foldersError}</p>}
+          {folders.length === 0 ? (
+            <Card className="p-4 text-sm text-muted">
+              No persistent folders yet. Select a folder above to create a folder tree with inherited access.
+            </Card>
+          ) : (
+            <Card className="divide-y divide-line overflow-hidden">
+              {folders.map((folder) => (
+                <div key={folder.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="break-all font-mono text-sm font-medium text-content">
+                      {folder.relative_path}
+                    </p>
+                    <p className="text-xs text-muted">
+                      {departments.find((department) => department.id === folder.department_id)?.name || "Department"}
+                      {" · "}{folder._count.documents} direct documents
+                      {" · "}{folder.permissions_inherited ? "Inherits parent access" : "Explicit folder policy"}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => openFolderAccessEditor(folder)}
+                  >
+                    Edit folder access
+                  </Button>
+                </div>
+              ))}
+            </Card>
+          )}
+        </section>
+      )}
+
       {/* Documents List */}
       <div>
         <div className="mb-3 flex items-center justify-between">
@@ -638,6 +776,11 @@ export default function Upload() {
                   {upload.departmentName && (
                     <span className="rounded-md border border-line bg-subtle px-2 py-1 text-xs font-medium text-muted">
                       {upload.departmentName}
+                    </span>
+                  )}
+                  {upload.folder_path && (
+                    <span className="max-w-full break-all rounded-md border border-line bg-subtle px-2 py-1 font-mono text-xs text-muted">
+                      {upload.folder_path}
                     </span>
                   )}
                   <span className="rounded-md border border-line bg-subtle px-2 py-1 font-mono text-xs font-medium text-muted uppercase">
@@ -734,6 +877,57 @@ export default function Upload() {
           fileType={preview.fileType}
           onClose={() => setPreview(null)}
         />
+      )}
+
+      {folderAccessEdit && (
+        <ModalBackdrop>
+          <Card className="flex max-h-[calc(100dvh-3rem)] w-full max-w-lg flex-col gap-4 overflow-auto p-6">
+            <div>
+              <h2 className="text-lg text-content">Edit folder access</h2>
+              <p className="break-all font-mono text-xs text-muted">{folderAccessEdit.relative_path}</p>
+              <p className="mt-2 text-xs text-muted">
+                Changes propagate to indexed files and subfolders that inherit this policy. Explicit subfolder policies
+                and per-file access overrides remain unchanged.
+              </p>
+            </div>
+            <form onSubmit={saveFolderAccess} className="flex flex-col gap-4">
+              <fieldset className="flex flex-col gap-2">
+                <legend className="text-xs font-medium text-content">Allowed roles</legend>
+                {roles.filter((role) =>
+                  role.scope !== "department" || role.department_id === folderAccessEdit.department_id
+                ).map((role) => (
+                  <label key={role.id} className="flex items-center gap-2 text-xs text-content">
+                    <input
+                      type="checkbox"
+                      checked={role.is_owner || folderAccessRoleIds.includes(role.id)}
+                      disabled={role.is_owner || role.id === user?.role_id}
+                      onChange={() => setFolderAccessRoleIds((current) =>
+                        current.includes(role.id)
+                          ? current.filter((id) => id !== role.id)
+                          : [...current, role.id]
+                      )}
+                    />
+                    {role.name}{role.scope === "department" ? " · department role" : ""}
+                  </label>
+                ))}
+              </fieldset>
+              {folderAccessError && <p role="alert" className="text-sm text-danger">{folderAccessError}</p>}
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={folderAccessSaving}
+                  onClick={() => setFolderAccessEdit(null)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={folderAccessSaving}>
+                  {folderAccessSaving ? "Saving…" : "Save folder access"}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </ModalBackdrop>
       )}
 
       {accessEdit && (

@@ -34,7 +34,7 @@ from reranking.reranker import rerank
 from generation.generator import generate_answer
 from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
 from generation.sql_validation import SqlValidationError
-from generation.tenant_sql import SqlTenantScope
+from generation.tenant_sql import SqlTableRowPolicy, SqlTenantScope
 from citations.extractor import extract_citations
 from ingestion.service import ingest_document
 from ingestion.schema import FileType
@@ -144,6 +144,7 @@ class AskResponse(BaseModel):
     model: str
     has_answer: bool
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
+    context_document_versions: dict[str, int] = Field(default_factory=dict)
 
 
 class SqlTableGrant(BaseModel):
@@ -155,6 +156,8 @@ class SqlTableGrant(BaseModel):
 class SqlSourceConfiguration(BaseModel):
     connection: DataSourceConnection
     grants: list[SqlTableGrant] | None
+    authorization_mode: str
+    row_policies: list[SqlTableRowPolicy] = Field(default_factory=list)
 
 
 class SqlAskRequest(BaseModel):
@@ -216,6 +219,29 @@ async def report_progress(token: str, endpoint: str, **details):
             )
             return
         response.raise_for_status()
+
+
+async def authorize_document_context(token: str, document_ids: list[str]) -> dict[str, int]:
+    if not document_ids:
+        return {}
+    backend_url = os.getenv('BACKEND_URL', 'http://localhost:5000').rstrip('/')
+    async with httpx.AsyncClient(timeout=10) as client:
+        response = await client.post(
+            f'{backend_url}/ai/authorize-context',
+            json={'document_ids': document_ids},
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        response.raise_for_status()
+    documents = response.json().get('documents')
+    if not isinstance(documents, dict) or any(
+        not isinstance(document_id, str)
+        or not isinstance(version, int)
+        or isinstance(version, bool)
+        or version < 1
+        for document_id, version in documents.items()
+    ):
+        raise ValueError('Backend returned invalid document authorization metadata')
+    return documents
 
 
 def report_progress_sync(token: str, endpoint: str, **details):
@@ -298,11 +324,30 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
     chunks = await asyncio.to_thread(
         hybrid_retrieve, query=query, rbac=rbac, top_k=12
     )
+    initial_versions = await authorize_document_context(
+        token,
+        sorted({chunk.document_id for chunk in chunks if chunk.document_id}),
+    )
+    chunks = [chunk for chunk in chunks if chunk.document_id in initial_versions]
 
     # --- Step 7: cross-encoder rerank ---
     # CPU-bound model inference — offload so the event loop stays free.
     await update_search(f'Ranking {len(chunks)} relevant passages')
     reranked = await asyncio.to_thread(rerank, query=query, chunks=chunks, top_n=4)
+    latest_versions = await authorize_document_context(
+        token,
+        sorted({chunk.document_id for chunk in reranked if chunk.document_id}),
+    )
+    context_versions = {
+        document_id: latest_versions[document_id]
+        for document_id in {chunk.document_id for chunk in reranked}
+        if document_id in latest_versions
+        and initial_versions.get(document_id) == latest_versions[document_id]
+    }
+    reranked = [
+        chunk for chunk in reranked
+        if chunk.document_id in context_versions
+    ]
 
     # --- Step 8: Ollama LLM generation ---
     # Ollama chat is a blocking HTTP call — run off the event loop.
@@ -338,10 +383,11 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         'model': cited.model,
         'has_answer': cited.has_answer,
         'pipeline': 'text',
+        'context_document_versions': context_versions,
     }
 
 
-async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
+async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dict:
     """Ask the visual service and normalize its citations to CitationOut shape."""
 
     async with httpx.AsyncClient(timeout=VISUAL_ASK_TIMEOUT) as client:
@@ -357,6 +403,7 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
                 'role_id': rbac_dict['role_id'],
                 'is_owner': rbac_dict['is_owner'],
                 'allowed_role_ids': rbac_dict.get('allowed_role_ids') or [rbac_dict['role_id']],
+                'token': token,
             },
         )
         response.raise_for_status()
@@ -386,6 +433,7 @@ async def run_visual_pipeline(question: str, rbac_dict: dict) -> dict:
         'model': payload.get('model', ''),
         'has_answer': has_answer,
         'pipeline': 'visual',
+        'context_document_versions': payload.get('context_document_versions', {}),
     }
 
 
@@ -402,6 +450,8 @@ def get_sql_data_source(
         return None
     if request.tenant is None:
         raise HTTPException(status_code=403, detail="SQL queries require an organization and workspace")
+    if request.source.authorization_mode == 'UNCONFIGURED':
+        raise HTTPException(status_code=403, detail='The data source has no active authorization policy')
 
     connection = request.source.connection
     dsn = psycopg.conninfo.make_conninfo(
@@ -425,6 +475,8 @@ def get_sql_data_source(
             (grant.schema_name, grant.table_name): None if grant.columns is None else set(grant.columns)
             for grant in grants
         },
+        authorization_mode=request.source.authorization_mode,
+        row_policies=request.source.row_policies,
     )
 
 
@@ -515,7 +567,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
     if visual_available:
         text_result, visual_result = await asyncio.gather(
             run_text_pipeline(req.query, rbac, req.token, req.request_id),
-            run_visual_pipeline(req.query, rbac_dict),
+            run_visual_pipeline(req.query, rbac_dict, req.token),
             return_exceptions=True,
         )
 
@@ -536,6 +588,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
                 model=visual_result['model'],
                 has_answer=visual_result['has_answer'],
                 pipeline='visual',
+                context_document_versions=visual_result.get('context_document_versions', {}),
             )
 
         if isinstance(visual_result, Exception):
@@ -547,6 +600,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
                     model=text_result['model'],
                     has_answer=text_result['has_answer'],
                     pipeline='text',
+                    context_document_versions=text_result.get('context_document_versions', {}),
                 )
 
             if isinstance(visual_result, httpx.TimeoutException):
@@ -578,6 +632,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
             model=primary['model'],
             has_answer=primary['has_answer'],
             pipeline='hybrid',
+            context_document_versions=primary.get('context_document_versions', {}),
         )
 
     # Text only (existing behavior)
@@ -588,6 +643,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         model=text_result['model'],
         has_answer=text_result['has_answer'],
         pipeline=text_result['pipeline'],
+        context_document_versions=text_result.get('context_document_versions', {}),
     )
 
 

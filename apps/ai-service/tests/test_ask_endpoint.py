@@ -15,7 +15,12 @@ from data_sources.postgres import SqlQueryResult
 from generation import sql_query
 
 
-SQL_TENANT = {'org_id': 'org-1', 'workspace_id': 'workspace-1'}
+SQL_TENANT = {
+    'org_id': 'org-1',
+    'workspace_id': 'workspace-1',
+    'department_ids': [],
+    'role_id': '',
+}
 
 
 @pytest.fixture
@@ -539,10 +544,15 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
     async def fake_report_progress(token, endpoint, **details):
         reported_stages.append(details['stage'])
 
+    async def authorize_documents(_token, document_ids):
+        return {document_id: 1 for document_id in document_ids}
+
     monkeypatch.setattr(main, 'report_progress', fake_report_progress)
+    monkeypatch.setattr(main, 'authorize_document_context', authorize_documents)
     monkeypatch.setattr(main, 'has_visual_docs', lambda rbac_dict: False)
-    monkeypatch.setattr(main, 'hybrid_retrieve', lambda query, rbac, top_k: ['candidate'])
-    monkeypatch.setattr(main, 'rerank', lambda query, chunks, top_n: ['selected'])
+    candidate = SimpleNamespace(document_id='doc-1')
+    monkeypatch.setattr(main, 'hybrid_retrieve', lambda query, rbac, top_k: [candidate])
+    monkeypatch.setattr(main, 'rerank', lambda query, chunks, top_n: chunks)
     monkeypatch.setattr(
         main,
         'generate_answer',
@@ -715,6 +725,7 @@ def test_hybrid_ask_returns_only_the_selected_answers_citations(
             'model': f'{pipeline}-model',
             'has_answer': True,
             'pipeline': pipeline,
+            'context_document_versions': {'doc-1': 1},
         }
         for pipeline, count in [('text', text_count), ('visual', visual_count)]
     }
@@ -867,6 +878,10 @@ def test_ask_preserves_gapped_and_ranged_source_numbers(monkeypatch, answer, sou
         pass
 
     monkeypatch.setattr(main, "report_progress", report_progress)
+    async def authorize_documents(_token, document_ids):
+        return {document_id: 1 for document_id in document_ids}
+
+    monkeypatch.setattr(main, "authorize_document_context", authorize_documents)
     token = "test-service-key-12345678901234567890"
     monkeypatch.setattr(main, "AI_SERVICE_API_KEY", token)
     monkeypatch.setattr(main, "has_visual_docs", lambda rbac_dict: False)
@@ -927,6 +942,8 @@ def test_configured_sql_source_applies_wire_grants(sql_ask_client, monkeypatch):
                 "user": "reader", "password": "example-only",
             },
             "grants": [{"schema_name": "public", "table_name": "orders", "columns": ["id"]}],
+            "authorization_mode": "LEGACY_TENANT_COLUMNS",
+            "row_policies": [],
         },
     })
 

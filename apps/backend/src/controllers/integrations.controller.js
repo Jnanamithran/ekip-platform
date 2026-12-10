@@ -260,7 +260,7 @@ async function listFiles(req, res) {
   }
 }
 
-async function listFolderFiles(drive, folderId, foundFiles, visitedFolders) {
+async function listFolderFiles(drive, folderId, foundFiles, visitedFolders, folderPath = '') {
   if (visitedFolders.has(folderId)) return;
   visitedFolders.add(folderId);
   let pageToken;
@@ -273,9 +273,15 @@ async function listFolderFiles(drive, folderId, foundFiles, visitedFolders) {
     });
     for (const item of response.data.files || []) {
       if (item.mimeType === FOLDER_MIME_TYPE) {
-        await listFolderFiles(drive, item.id, foundFiles, visitedFolders);
+        await listFolderFiles(
+          drive,
+          item.id,
+          foundFiles,
+          visitedFolders,
+          [folderPath, item.name].filter(Boolean).join('/')
+        );
       } else if (MIME_TO_EXT[item.mimeType]) {
-        foundFiles.push(item);
+        foundFiles.push({ ...item, folder_path: folderPath });
       }
       if (foundFiles.length > MAX_FILES_PER_IMPORT) return;
     }
@@ -348,7 +354,7 @@ async function importFiles(req, res) {
           return res.status(400).json({ error: `${metadata.name} is not a Google Drive folder` });
         }
         const folderFiles = [];
-        await listFolderFiles(drive, metadata.id, folderFiles, new Set());
+        await listFolderFiles(drive, metadata.id, folderFiles, new Set(), metadata.name);
         if (folderFiles.length > MAX_FILES_PER_IMPORT) {
           return res.status(400).json({
             error: `Folder "${metadata.name}" contains more than ${MAX_FILES_PER_IMPORT} supported files; select a smaller folder`,
@@ -359,6 +365,7 @@ async function importFiles(req, res) {
             file,
             allowed_role_ids: selection.allowed_role_ids,
             department_id: selection.department_id,
+            folder_path: file.folder_path,
           }))
         );
       } else {
@@ -369,6 +376,7 @@ async function importFiles(req, res) {
           file: metadata,
           allowed_role_ids: selection.allowed_role_ids,
           department_id: selection.department_id,
+          folder_path: '',
         });
       }
       if (selectionsToImport.length > MAX_FILES_PER_IMPORT) {
@@ -400,6 +408,7 @@ async function importFiles(req, res) {
           mimetype: meta.mimeType,
           allowedRoleIds: selection.allowed_role_ids,
           departmentId: selection.department_id,
+          folderPath: selection.folder_path,
         });
         if (code === 200) {
           await audit.log(req, 'drive.import', { type: 'document', id: body.document_id });

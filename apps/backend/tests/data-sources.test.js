@@ -19,7 +19,15 @@ const input = {
   password: '  test db password  ',
 };
 const { password, ...connectionFields } = input;
-const publicRecord = { id: 'source-1', workspace_id: 'workspace-1', ...connectionFields };
+const publicRecord = {
+  id: 'source-1',
+  workspace_id: 'workspace-1',
+  ...connectionFields,
+  authorization_mode: 'UNCONFIGURED',
+  is_active: false,
+  policy_version: 1,
+  connection_verified_at: null,
+};
 
 function userWithRole(permissions, scope = 'organization') {
   return {

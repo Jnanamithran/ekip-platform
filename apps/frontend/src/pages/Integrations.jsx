@@ -464,7 +464,9 @@ export default function Integrations() {
           <div>
             <p className="notice mb-4 bg-background text-muted">
               EKIP requests read-only access to files in your Google Drive. Imports are limited to
-              files and folders you select here, and are organized by department. You can disconnect EKIP or revoke access in your Google Account.
+              files and folders you select here, and are organized by department. Imported files are copies:
+              Google Drive sharing changes are not synchronized, and EKIP folder roles govern the imported copies.
+              You can disconnect EKIP or revoke access in your Google Account.
             </p>
 
             {/* Department Selection Section */}

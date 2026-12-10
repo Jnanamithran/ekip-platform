@@ -18,7 +18,20 @@ function documentAccessWhere(user, { manageAccess = false } = {}) {
     },
     ...(!user.is_owner && !canManageAccess && {
       department_id: { in: allowedDepartments },
-      allowed_roles: { some: { role_id: user.role_id } },
+      OR: [
+        {
+          folder_id: null,
+          allowed_roles: { some: { role_id: user.role_id } },
+        },
+        {
+          inherits_folder_permissions: true,
+          folder: { allowed_roles: { some: { role_id: user.role_id } } },
+        },
+        {
+          inherits_folder_permissions: false,
+          allowed_roles: { some: { role_id: user.role_id } },
+        },
+      ],
     }),
     ...(!user.is_owner && canManageAccess && scopedDepartments && {
       department_id: { in: scopedDepartments },
@@ -152,17 +165,21 @@ async function validateAllowedRoleIds(prisma, allowedRoleIds, user, departmentId
 }
 
 async function getAuthorizedDocumentIds(prisma, user, documentIds) {
-  const ids = [...new Set(documentIds.filter((id) => typeof id === 'string' && id))];
-  if (!ids.length) return new Set();
+  const documents = await getAuthorizedDocumentAccess(prisma, user, documentIds);
+  return new Set(documents.map((document) => document.id));
+}
 
-  const documents = await prisma.document.findMany({
+async function getAuthorizedDocumentAccess(prisma, user, documentIds) {
+  const ids = [...new Set(documentIds.filter((id) => typeof id === 'string' && id))];
+  if (!ids.length) return [];
+
+  return prisma.document.findMany({
     where: {
       id: { in: ids },
       ...documentAccessWhere(user),
     },
-    select: { id: true },
+    select: { id: true, access_version: true },
   });
-  return new Set(documents.map((document) => document.id));
 }
 
 module.exports = {
@@ -171,4 +188,5 @@ module.exports = {
   validateDocumentDepartment,
   validateAllowedRoleIds,
   getAuthorizedDocumentIds,
+  getAuthorizedDocumentAccess,
 };

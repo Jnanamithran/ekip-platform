@@ -9,6 +9,7 @@ const { encryptToken } = require('../src/utils/integrationSecurity');
 const mockPrisma = {
   aiAnswerHistory: { create: jest.fn(), findMany: jest.fn() },
   dataSource: { findFirst: jest.fn(), findMany: jest.fn() },
+  document: { findMany: jest.fn() },
   user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
   organization: { findFirst: jest.fn() },
   auditLog: { create: jest.fn(), findMany: jest.fn() },
@@ -72,6 +73,7 @@ beforeEach(() => {
   mockPrisma.aiAnswerHistory.create.mockReset();
   mockPrisma.aiAnswerHistory.findMany.mockReset();
   mockPrisma.dataSource.findMany.mockReset();
+  mockPrisma.document.findMany.mockReset();
   mockPrisma.auditLog.create.mockReset();
   mockPrisma.auditLog.findMany.mockReset();
   mockPrisma.refreshToken.create.mockClear();
@@ -93,6 +95,8 @@ describe('GET /ai/sql/sources', () => {
     await getSources().expect(200, { data_sources: sources });
     expect(mockPrisma.dataSource.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
+        is_active: true,
+        authorization_mode: { not: 'UNCONFIGURED' },
         workspace_id: 'ws-1',
         workspace: { org_id: 'org-1' },
         table_grants: {
@@ -113,7 +117,12 @@ describe('GET /ai/sql/sources', () => {
 
     await getSources().expect(200, { data_sources: [] });
     expect(mockPrisma.dataSource.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { workspace_id: 'ws-1', workspace: { org_id: 'org-1' } },
+      where: {
+        workspace_id: 'ws-1',
+        workspace: { org_id: 'org-1' },
+        is_active: true,
+        authorization_mode: { not: 'UNCONFIGURED' },
+      },
     }));
   });
 
@@ -140,7 +149,13 @@ describe('POST /ai/sql/ask', () => {
   beforeEach(() => {
     const { password, ...fields } = connection;
     mockPrisma.dataSource.findFirst.mockReset().mockResolvedValue({
-      ...fields, encrypted_password: encryptToken(password), table_grants,
+      ...fields,
+      encrypted_password: encryptToken(password),
+      authorization_mode: 'DEDICATED_SOURCE',
+      is_active: true,
+      policy_version: 1,
+      table_grants,
+      row_policies: [],
     });
   });
 
@@ -251,10 +266,19 @@ describe('POST /ai/sql/ask', () => {
         .send({ ...body, tenant: { org_id: 'other-org', workspace_id: 'other-workspace' } })
         .expect(200, { ...result, history_id: 'history-1', created_at });
       expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/sql\/ask$/), {
-        ...body, tenant: { org_id: 'org-1', workspace_id: 'ws-1' },
+        ...body,
+        tenant: {
+          org_id: 'org-1',
+          workspace_id: 'ws-1',
+          department_ids: ['dept-1'],
+          role_id: 'role-manager',
+        },
         source: {
           connection,
           grants: isOwner ? null : [{ schema_name: 'public', table_name: 'orders', columns: ['id'] }],
+          authorization_mode: 'DEDICATED_SOURCE',
+          policy_version: 1,
+          row_policies: [],
         },
       }, expect.any(Object));
       expect(mockPrisma.dataSource.findFirst).toHaveBeenCalledWith({
@@ -287,6 +311,8 @@ describe('POST /ai/sql/ask', () => {
       role: { ...ROLE_INTERN, permissions: ['data:query'] },
     }));
     mockPrisma.dataSource.findFirst.mockResolvedValue({
+      authorization_mode: 'DEDICATED_SOURCE',
+      is_active: true,
       table_grants: [{ ...table_grants[0], columns: [] }],
     });
     const post = jest.spyOn(require('axios'), 'post');
@@ -400,6 +426,52 @@ describe('POST /ai/sql/ask', () => {
     } finally {
       post.mockRestore();
     }
+  });
+});
+
+describe('POST /ai/authorize-context', () => {
+  const postContext = (document_ids) => request(app).post('/ai/authorize-context')
+    .set('Authorization', `Bearer ${sign(payload)}`)
+    .send({ document_ids });
+
+  test('returns only documents authorized by the internal document policy', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+    mockPrisma.document.findMany.mockResolvedValue([
+      { id: 'doc-1', access_version: 3 },
+    ]);
+
+    await postContext(['doc-1', 'doc-2']).expect(200, {
+      documents: { 'doc-1': 3 },
+    });
+    expect(mockPrisma.document.findMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['doc-1', 'doc-2'] },
+        department: { workspace: { id: 'ws-1', org_id: 'org-1' } },
+        department_id: { in: ['dept-1'] },
+        OR: [
+          {
+            folder_id: null,
+            allowed_roles: { some: { role_id: 'role-manager' } },
+          },
+          {
+            inherits_folder_permissions: true,
+            folder: { allowed_roles: { some: { role_id: 'role-manager' } } },
+          },
+          {
+            inherits_folder_permissions: false,
+            allowed_roles: { some: { role_id: 'role-manager' } },
+          },
+        ],
+      },
+      select: { id: true, access_version: true },
+    });
+  });
+
+  test('rejects duplicate or oversized identity lists before querying documents', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+    await postContext(['doc-1', 'doc-1']).expect(400);
+    await postContext(Array.from({ length: 101 }, (_, index) => `doc-${index}`)).expect(400);
+    expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
   });
 });
 
