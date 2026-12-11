@@ -24,22 +24,13 @@ SCROLL_PAGE_SIZE = 1000
 MAX_AUTHORIZED_CHUNKS = 10_000
 
 
-def fetch_authorized_chunks(rbac: RBACContext) -> List[Dict[str, Any]]:
-    """
-    Return payloads (with chunk_id) for up to MAX_AUTHORIZED_CHUNKS chunks
-    this user is authorized to see, scoped to their org/workspace/department,
-    with their role ID checked against each chunk's allowed_role_ids list.
-    """
-    client = get_client()
-
+def _scope_conditions(rbac: RBACContext) -> list[FieldCondition]:
     conditions = [
         FieldCondition(key="org_id", match=MatchValue(value=rbac.org_id)),
         FieldCondition(key="workspace_id", match=MatchValue(value=rbac.workspace_id)),
     ]
     if not rbac.is_owner:
         department_ids = rbac.department_ids or [rbac.department_id]
-        if not department_ids:
-            return []
         conditions.extend([
             FieldCondition(
                 key="allowed_role_ids",
@@ -50,7 +41,22 @@ def fetch_authorized_chunks(rbac: RBACContext) -> List[Dict[str, Any]]:
                 match=MatchAny(any=department_ids),
             ),
         ])
-    query_filter = Filter(must=conditions)
+    return conditions
+
+
+def build_access_filter(rbac: RBACContext, within: RBACContext | None = None) -> Filter:
+    conditions = _scope_conditions(rbac)
+    if within is not None:
+        conditions.extend(_scope_conditions(within))
+    return Filter(must=conditions)
+
+
+def fetch_authorized_chunks(
+    rbac: RBACContext, *, within: RBACContext | None = None,
+) -> List[Dict[str, Any]]:
+    """Return chunk payloads inside every supplied access scope."""
+    client = get_client()
+    query_filter = build_access_filter(rbac, within)
 
     authorized = []
     next_page_offset = None

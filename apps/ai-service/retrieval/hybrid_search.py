@@ -22,7 +22,7 @@ already authorised; it does not add or remove any.
 """
 
 from typing import List, Dict
-from .schema import RBACContext, RetrievedChunk
+from .schema import RetrievedChunk
 
 # Standard RRF smoothing constant (Cormack et al., 2009).
 # k=60 is the widely accepted default — do not change without benchmarking.
@@ -38,6 +38,9 @@ def reciprocal_rank_fusion(
     dense_results: List[RetrievedChunk],
     sparse_results: List[RetrievedChunk],
     top_k: int = 10,
+    *,
+    dense_weight: float = 1.0,
+    sparse_weight: float = 1.0,
 ) -> List[RetrievedChunk]:
     """
     Fuse dense and sparse result lists with RRF.
@@ -61,16 +64,13 @@ def reciprocal_rank_fusion(
     # reconstruct a RetrievedChunk after scoring.
     chunk_payloads: Dict[str, RetrievedChunk] = {}
 
-    for rank, chunk in enumerate(dense_results, start=1):
-        rrf_scores[chunk.chunk_id] = rrf_scores.get(chunk.chunk_id, 0.0) + _rrf_score(rank)
-        chunk_payloads[chunk.chunk_id] = chunk
-
-    for rank, chunk in enumerate(sparse_results, start=1):
-        rrf_scores[chunk.chunk_id] = rrf_scores.get(chunk.chunk_id, 0.0) + _rrf_score(rank)
-        # Only overwrite payload if we haven't seen this chunk yet
-        # (dense payload is preferred since it has a cosine score attached).
-        if chunk.chunk_id not in chunk_payloads:
-            chunk_payloads[chunk.chunk_id] = chunk
+    for ranking, weight in ((dense_results, dense_weight), (sparse_results, sparse_weight)):
+        if weight == 0:
+            continue
+        for rank, chunk in enumerate(ranking, start=1):
+            chunk_id = chunk.chunk_id
+            rrf_scores[chunk_id] = rrf_scores.get(chunk_id, 0.0) + weight * _rrf_score(rank)
+            chunk_payloads.setdefault(chunk_id, chunk)
 
     # ── sort by descending RRF score ──────────────────────────────────────
     ranked_ids = sorted(rrf_scores, key=lambda cid: rrf_scores[cid], reverse=True)

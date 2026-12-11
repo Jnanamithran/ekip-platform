@@ -29,6 +29,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadF
 from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field
 
 from retrieval.schema import RBACContext
+from retrieval.playground import PlaygroundSettings, run_playground
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
 from generation.generator import generate_answer
@@ -127,6 +128,14 @@ class AskRequest(BaseModel):
     request_id: str
 
 
+class PlaygroundRequest(BaseModel):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    token: str = Field(min_length=1)
+    rbac: RBACContext
+    caller_rbac: RBACContext
+    settings: PlaygroundSettings = Field(default_factory=PlaygroundSettings)
+
+
 class CitationOut(BaseModel):
     id: str
     document_id: str
@@ -221,15 +230,22 @@ async def report_progress(token: str, endpoint: str, **details):
         response.raise_for_status()
 
 
-async def authorize_document_context(token: str, document_ids: list[str]) -> dict[str, int]:
+async def authorize_document_context(
+    token: str, document_ids: list[str], *, playground: dict | None = None,
+) -> dict[str, int]:
     if not document_ids:
         return {}
     backend_url = os.getenv('BACKEND_URL', 'http://localhost:5000').rstrip('/')
+    endpoint = '/ai/authorize-context'
+    payload = {'document_ids': document_ids}
+    headers = {'Authorization': f'Bearer {token}'}
+    if playground is not None:
+        endpoint = '/ai/playground/authorize-context'
+        payload.update(playground)
+        headers['x-ekip-service-key'] = AI_SERVICE_API_KEY
     async with httpx.AsyncClient(timeout=10) as client:
         response = await client.post(
-            f'{backend_url}/ai/authorize-context',
-            json={'document_ids': document_ids},
-            headers={'Authorization': f'Bearer {token}'},
+            f'{backend_url}{endpoint}', json=payload, headers=headers,
         )
         response.raise_for_status()
     documents = response.json().get('documents')
@@ -242,6 +258,32 @@ async def authorize_document_context(token: str, document_ids: list[str]) -> dic
     ):
         raise ValueError('Backend returned invalid document authorization metadata')
     return documents
+
+
+@app.post('/playground')
+async def playground(req: PlaygroundRequest, _service_key: None = Depends(require_backend_service_key)):
+    caller, role = req.caller_rbac, req.rbac
+    if (
+        (role.org_id, role.workspace_id) != (caller.org_id, caller.workspace_id)
+        or (role.is_owner and not caller.is_owner)
+        or (not role.is_owner and role.department_ids != [role.department_id])
+        or role.allowed_role_ids != [role.role_id]
+    ):
+        raise HTTPException(403, 'Invalid playground access scope')
+
+    selection = {'role_id': role.role_id, 'department_id': None if role.is_owner else role.department_id}
+
+    async def authorize(document_ids):
+        try:
+            return await authorize_document_context(req.token, document_ids, playground=selection)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code in (401, 403, 404):
+                raise HTTPException(403, 'Playground access changed while the query was running') from error
+            raise HTTPException(502, 'Could not verify playground document access') from error
+        except (httpx.RequestError, ValueError) as error:
+            raise HTTPException(502, 'Could not verify playground document access') from error
+
+    return await run_playground(req.query, role, caller, req.settings, authorize)
 
 
 def report_progress_sync(token: str, endpoint: str, **details):
