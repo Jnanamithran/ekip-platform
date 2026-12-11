@@ -99,6 +99,8 @@ def hybrid_retrieve(
     rbac: RBACContext,
     top_k: int = 10,
     rrf_candidate_k: int = 20,
+    *,
+    within: RBACContext | None = None,
 ) -> List[RetrievedChunk]:
     """
     Step 6: Hybrid retrieval via Reciprocal Rank Fusion.
@@ -114,6 +116,7 @@ def hybrid_retrieve(
         rrf_candidate_k: How many candidates each retriever fetches before
                          fusion. Larger = better recall for RRF at the cost
                          of slightly more compute. 20 is a safe default.
+        within:          Additional access scope for a simulated principal.
 
     Returns:
         List of RetrievedChunk, scored by RRF, source="hybrid", length <= top_k.
@@ -123,9 +126,10 @@ def hybrid_retrieve(
     # BM25 re-enforces RBAC by only scoring against fetch_authorized_chunks output.
     # Both paths are independently correct — RRF just merges their rankings.
 
+    extra_scope = {"within": within} if within is not None else {}
     with ThreadPoolExecutor(max_workers=2) as executor:
-        dense_future = executor.submit(_dense_search, query, rbac, rrf_candidate_k)
-        sparse_future = executor.submit(sparse_retrieve, query, rbac, rrf_candidate_k)
+        dense_future = executor.submit(_dense_search, query, rbac, rrf_candidate_k, **extra_scope)
+        sparse_future = executor.submit(sparse_retrieve, query, rbac, rrf_candidate_k, **extra_scope)
         dense_results = dense_future.result()
         sparse_results = sparse_future.result()
 

@@ -14,6 +14,7 @@ import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import Ask from "./pages/Ask";
 import RagPlayground from "./pages/RagPlayground";
+import PermissionSimulator from "./pages/PermissionSimulator";
 import Upload from "./pages/Upload";
 import ManageUsers from "./pages/ManageUsers";
 import WorkspaceSettings from "./pages/WorkspaceSettings";
@@ -93,6 +94,15 @@ function AppRoutes() {
           element={
             <RequirePermission path="/app/playground">
               <RagPlayground />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="permission-simulator"
+          element={
+            <RequirePermission path="/app/permission-simulator">
+              <PermissionSimulator />
             </RequirePermission>
           }
         />

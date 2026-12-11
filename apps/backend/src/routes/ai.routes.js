@@ -3,6 +3,7 @@ const router = express.Router();
 const multer = require('multer');
 const aiController = require('../controllers/ai.controller');
 const playground = require('../controllers/playground.controller');
+const permissionSimulator = require('../controllers/permissionSimulator.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
 const {
   authenticate,
@@ -28,6 +29,9 @@ const playgroundPermissions = [requirePermission('documents:search'), requirePer
 router.get('/playground/options', ...playgroundPermissions, playground.options);
 router.post('/playground', ...playgroundPermissions, queryLimiter, playground.run);
 router.post('/playground/authorize-context', ...playgroundPermissions, playground.authorizeContext);
+const simulatorPermissions = [requirePermission('documents:search'), requireAnyPermission('roles:manage', 'users:manage')];
+router.get('/permission-simulator/options', ...simulatorPermissions, permissionSimulator.options);
+router.post('/permission-simulator', ...simulatorPermissions, queryLimiter, permissionSimulator.run);
 router.post(
   '/authorize-context',
   requirePermission('documents:search'),

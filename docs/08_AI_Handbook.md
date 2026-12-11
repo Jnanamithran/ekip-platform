@@ -65,6 +65,12 @@ Use **Retrieval tuning** to adjust candidates per retriever, fused top-k, prompt
 
 Both the selected role and the caller must be able to read each passage. The backend rechecks document access versions before releasing a trace. [Demo questions](../apps/ai-service/tests/fixtures/demo_corpus/questions.json)
 
+### Permission Simulator
+
+Open **Permission Simulator** with document search and either user management or role management access. User mode uses the selected account's effective departments and role. Role mode uses the selected department or, for Owner, the current workspace. The available modes follow your management permissions.
+
+Run a query to see document eligibility and matching text chunks. The document list includes only files you can read. Exclusion reasons cover department scope, document or inherited folder grants, disabled search, and text indexing. The simulator runs retrieval only and makes zero generation calls. [Demo corpus access expectations](../apps/ai-service/tests/fixtures/demo_corpus/manifest.json)
+
 ## Authorization in retrieval
 
 Access metadata is attached to each Qdrant point during ingestion. The

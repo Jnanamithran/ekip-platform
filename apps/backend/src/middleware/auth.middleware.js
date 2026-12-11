@@ -1,6 +1,6 @@
 const { verifyAccessToken } = require('../utils/jwt');
 const { PrismaClient } = require('@prisma/client');
-const { OWNER_PERMISSIONS } = require('../utils/permissions');
+const { principalSelect, principalFromUser } = require('../services/userPrincipal');
 
 const prisma = new PrismaClient();
 
@@ -23,87 +23,19 @@ async function authenticate(req, res, next) {
 
     const user = await prisma.user.findUnique({
       where: { id: claims.user_id },
-      select: {
-        id: true,
-        email: true,
-        active: true,
-        role_id: true,
-        department_id: true,
-        role: {
-          select: {
-            id: true,
-            name: true,
-            permissions: true,
-            is_owner: true,
-            scope: true,
-            department_id: true,
-            scope_review_required: true,
-          },
-        },
-        department: {
-          select: {
-            name: true,
-            workspace_id: true,
-            workspace: {
-              select: {
-                org_id: true,
-                organization: { select: { owner_user_id: true } },
-              },
-            },
-          },
-        },
-        authorized_departments: {
-          select: {
-            department: {
-              select: {
-                id: true,
-                workspace_id: true,
-                workspace: { select: { org_id: true } },
-              },
-            },
-          },
-        },
-      },
+      select: principalSelect,
     });
     if (!user || !user.active) {
       return res.status(401).json({ error: 'Invalid or inactive account' });
     }
-    const isOwner = user.department.workspace.organization.owner_user_id === user.id;
-    if (user.role.scope_review_required && !isOwner) {
+    const principal = principalFromUser(user);
+    if (principal.role_scope_review_required && !principal.is_owner) {
       return res.status(403).json({
         error: 'Your role needs organization Owner review before it can be used',
         code: 'ROLE_SCOPE_REVIEW_REQUIRED',
       });
     }
-    const orgId = user.department.workspace.org_id;
-    const departmentIds = [user.department_id];
-    for (const grant of user.authorized_departments || []) {
-      const dept = grant.department;
-      if (
-        !dept ||
-        dept.workspace?.org_id !== orgId ||
-        dept.workspace_id !== user.department.workspace_id
-      ) continue;
-      if (!departmentIds.includes(dept.id)) departmentIds.push(dept.id);
-    }
-
-    req.user = {
-      user_id: user.id,
-      email: user.email,
-      org_id: orgId,
-      workspace_id: user.department.workspace_id,
-      department_id: user.department_id,
-      department: user.department.name,
-      department_ids: departmentIds,
-      authorized_department_ids: departmentIds.filter((id) => id !== user.department_id),
-      role_id: user.role_id,
-      role: isOwner ? 'Owner' : user.role.name,
-      role_scope: user.role.scope,
-      role_department_id: user.role.department_id,
-      role_scope_review_required: user.role.scope_review_required,
-      permissions: isOwner ? OWNER_PERMISSIONS : user.role.permissions,
-      is_owner: isOwner,
-    };
+    req.user = principal;
     next();
   } catch (err) {
     if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
