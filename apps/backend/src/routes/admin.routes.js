@@ -25,7 +25,7 @@ const {
   listAuditLogs,
   exportAuditLogs,
 } = require('../controllers/admin.controller');
-const { createDataSource, listDataSources } = require('../controllers/dataSource.controller');
+const { createDataSource, listDataSources, deleteDataSource } = require('../controllers/dataSource.controller');
 const { getDataSourceSchema, refreshDataSourceSchema } = require('../controllers/dataSourceSchema.controller');
 const {
   getDataSourcePolicy,
@@ -39,6 +39,7 @@ const router = express.Router();
 router.use(authenticate);
 router.post('/data-sources', requirePermission('workspace:manage'), createDataSource);
 router.get('/data-sources', requirePermission('workspace:manage'), listDataSources);
+router.delete('/data-sources/:id', requirePermission('workspace:manage'), deleteDataSource);
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
 router.get('/audit/export', requirePermission('audit:view'), exportAuditLogs);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
