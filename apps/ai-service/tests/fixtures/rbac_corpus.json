@@ -1,0 +1,26 @@
+{
+  "tenants": ["north", "south"],
+  "workspaces": ["main", "field"],
+  "roles": [
+    {"id": "role-owner", "is_owner": true, "departments": ["operations"], "readable": ["owner", "admin", "manager", "employee", "intern", "audit", "analyst", "operations", "support", "finance", "archive"]},
+    {"id": "role-admin", "departments": ["operations"], "readable": ["admin", "operations", "archive"]},
+    {"id": "role-manager", "departments": ["operations", "support"], "readable": ["manager", "operations", "support", "archive"]},
+    {"id": "role-employee", "departments": ["operations"], "readable": ["employee", "operations", "archive"]},
+    {"id": "role-intern", "departments": ["operations"], "readable": ["intern", "operations", "archive"]},
+    {"id": "role-org-auditor", "departments": ["operations", "finance"], "readable": ["audit", "operations", "finance", "archive"]},
+    {"id": "role-dept-analyst", "departments": ["operations"], "readable": ["analyst", "operations", "archive"]}
+  ],
+  "documents": [
+    {"id": "owner", "department": "operations", "roles": ["role-owner"]},
+    {"id": "admin", "department": "operations", "roles": ["role-admin"]},
+    {"id": "manager", "department": "operations", "roles": ["role-manager"]},
+    {"id": "employee", "department": "operations", "roles": ["role-employee"]},
+    {"id": "intern", "department": "operations", "roles": ["role-intern"]},
+    {"id": "audit", "department": "operations", "roles": ["role-org-auditor"]},
+    {"id": "analyst", "department": "operations", "roles": ["role-dept-analyst"]},
+    {"id": "operations", "department": "operations", "roles": ["role-admin", "role-manager", "role-employee", "role-intern", "role-org-auditor", "role-dept-analyst"]},
+    {"id": "support", "department": "support", "roles": ["role-admin", "role-manager", "role-employee", "role-intern", "role-org-auditor", "role-dept-analyst"]},
+    {"id": "finance", "department": "finance", "roles": ["role-admin", "role-manager", "role-employee", "role-intern", "role-org-auditor", "role-dept-analyst"]},
+    {"id": "archive", "department": "operations", "roles": ["role-admin", "role-manager", "role-employee", "role-intern", "role-org-auditor", "role-dept-analyst"]}
+  ]
+}
