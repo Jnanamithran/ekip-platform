@@ -8,7 +8,7 @@ const { decryptToken } = require('../src/utils/integrationSecurity');
 const mockPrisma = {
   auditLog: { create: jest.fn() },
   user: { findUnique: jest.fn() },
-  dataSource: { create: jest.fn(), findMany: jest.fn(), deleteMany: jest.fn() },
+  dataSource: { create: jest.fn(), findMany: jest.fn(), delete: jest.fn() },
 };
 jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockPrisma) }));
 
@@ -74,25 +74,27 @@ test('lists only public fields in the authenticated workspace', async () => {
 });
 
 test('deletes and audits only the saved source in the authenticated workspace', async () => {
-  mockPrisma.dataSource.deleteMany.mockResolvedValue({ count: 1 });
+  mockPrisma.dataSource.delete.mockResolvedValue({ name: 'Reporting' });
 
   await request(app).delete(`${url}/source-1`).set('Authorization', authorization)
     .send({ workspace_id: 'other-workspace', org_id: 'other-org' }).expect(204);
 
-  expect(mockPrisma.dataSource.deleteMany).toHaveBeenCalledWith({
+  expect(mockPrisma.dataSource.delete).toHaveBeenCalledWith({
     where: { id: 'source-1', workspace_id: 'workspace-1', workspace: { org_id: 'org-1' } },
+    select: { name: true },
   });
   expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
     data: expect.objectContaining({
       action: 'data_source.delete',
       resource_type: 'data_source',
       resource_id: 'source-1',
+      metadata: { resource_label: 'Reporting' },
     }),
   });
 });
 
 test('returns 404 when the source does not belong to the authenticated workspace', async () => {
-  mockPrisma.dataSource.deleteMany.mockResolvedValue({ count: 0 });
+  mockPrisma.dataSource.delete.mockRejectedValue({ code: 'P2025' });
 
   await request(app).delete(`${url}/other-source`).set('Authorization', authorization)
     .expect(404, { error: 'Data source not found' });
@@ -117,7 +119,7 @@ test.each([userWithRole([]), userWithRole(['workspace:manage'], 'department')])(
     await request(app).delete(`${url}/source-1`).set('Authorization', authorization).expect(403);
     expect(mockPrisma.dataSource.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.dataSource.create).not.toHaveBeenCalled();
-    expect(mockPrisma.dataSource.deleteMany).not.toHaveBeenCalled();
+    expect(mockPrisma.dataSource.delete).not.toHaveBeenCalled();
   }
 );
 

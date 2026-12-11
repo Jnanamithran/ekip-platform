@@ -68,7 +68,7 @@ it('retries visual cleanup using the text chunk when the Prisma row is missing',
 
   await deleteDocument(req, retryResponse);
   expect(audit.log).toHaveBeenCalledTimes(1);
-  expect(audit.log).toHaveBeenCalledWith(req, 'document.delete', { type: 'document', id: 'document-1' });
+  expect(audit.log).toHaveBeenCalledWith(req, 'document.delete', { type: 'document', id: 'document-1', label: undefined });
   expect(retryResponse.status).not.toHaveBeenCalled();
   expect(retryResponse.json).toHaveBeenCalledWith({ message: 'Document deleted', id: 'document-1' });
   expect(remainingPoints.size).toBe(0);

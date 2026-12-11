@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { validatePassword } = require('../utils/passwordPolicy');
 const { PERMISSIONS } = require('../utils/permissions');
 const audit = require('../utils/audit');
+const { labelAuditResources } = require('../services/auditResourceLabels');
 const prisma = new PrismaClient();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -1021,6 +1022,16 @@ async function listAuditLogs(req, res, next, csv = false) {
     where[field] = value;
   }
 
+  const { actor } = req.query;
+  if (actor !== undefined) {
+    if (typeof actor !== 'string' || !actor.trim() || actor.length > 254) {
+      return res.status(400).json({ error: 'User search must contain 1 to 254 characters' });
+    }
+    where.AND = actor.trim().split(/\s+/u).map((term) => ({
+      actor_email: { contains: term.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' },
+    }));
+  }
+
   const { from, to } = req.query;
   const start = parseAuditDate(from);
   const end = parseAuditDate(to, true);
@@ -1052,14 +1063,14 @@ async function listAuditLogs(req, res, next, csv = false) {
       } catch {
         return res.status(400).json({ error: 'Invalid audit cursor' });
       }
-      where.AND = [{
+      (where.AND ??= []).push({
         // Give the organization/timestamp index a bound to seek to.
         created_at: { lte: cursor.createdAt },
         OR: [
           { created_at: { lt: cursor.createdAt } },
           { created_at: cursor.createdAt, id: { lt: cursor.id } },
         ],
-      }];
+      });
     }
   }
 
@@ -1073,7 +1084,7 @@ async function listAuditLogs(req, res, next, csv = false) {
       const page = rows.slice(0, limit);
       const last = page.at(-1);
       return res.json({
-        rows: page,
+        rows: await labelAuditResources(prisma, page, orgId),
         nextCursor: rows.length > limit
           ? Buffer.from(JSON.stringify([last.id, last.created_at])).toString('base64url')
           : null,
