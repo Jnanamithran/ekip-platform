@@ -1,4 +1,5 @@
 const { PrismaClient } = require('@prisma/client');
+const audit = require('../utils/audit');
 const { encryptToken } = require('../utils/integrationSecurity');
 
 const prisma = new PrismaClient();
@@ -61,6 +62,26 @@ async function listDataSources(req, res) {
   }
 }
 
+async function deleteDataSource(req, res, next) {
+  const { id } = req.params;
+  const { workspace_id, org_id } = req.user;
+  if (!workspace_id || !org_id) {
+    return res.status(403).json({ error: 'Data source management requires an organization and workspace' });
+  }
+
+  try {
+    const { count } = await prisma.dataSource.deleteMany({
+      where: { id, workspace_id, workspace: { org_id } },
+    });
+    if (!count) return res.status(404).json({ error: 'Data source not found' });
+
+    await audit.log(req, 'data_source.delete', { type: 'data_source', id });
+    return res.status(204).end();
+  } catch (error) {
+    return next(error);
+  }
+}
+
 async function listQueryableDataSources(req, res, next) {
   const { workspace_id, org_id, is_owner, role_id } = req.user;
   if (!workspace_id || !org_id) {
@@ -95,4 +116,4 @@ async function listQueryableDataSources(req, res, next) {
   }
 }
 
-module.exports = { createDataSource, listDataSources, listQueryableDataSources };
+module.exports = { createDataSource, listDataSources, deleteDataSource, listQueryableDataSources };

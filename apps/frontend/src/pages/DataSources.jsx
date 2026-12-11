@@ -27,6 +27,8 @@ export default function DataSources() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [tests, setTests] = useState({});
+  const [deletingId, setDeletingId] = useState("");
+  const [deleteError, setDeleteError] = useState(null);
   const [editingId, setEditingId] = useState("");
   const [policy, setPolicy] = useState(null);
   const [policyMode, setPolicyMode] = useState("DEDICATED_SOURCE");
@@ -79,11 +81,40 @@ export default function DataSources() {
     }
   }
 
+  function closePolicy() {
+    setEditingId("");
+    setPolicy(null);
+    setPolicyError("");
+  }
+
+  async function deleteSource(source) {
+    const connection = `${source.user}@${source.host}:${source.port}/${source.database}`;
+    if (!window.confirm(
+      `Delete "${source.name}" (${connection}) from EKIP? ` +
+      "This removes the saved connection and its access rules. Your PostgreSQL database will stay intact."
+    )) return;
+
+    setDeletingId(source.id);
+    setDeleteError(null);
+    try {
+      await apiFetch("/admin/data-sources/" + encodeURIComponent(source.id), { method: "DELETE" });
+      setSources((current) => current.filter(({ id }) => id !== source.id));
+      setTests((current) => {
+        const next = { ...current };
+        delete next[source.id];
+        return next;
+      });
+      if (editingId === source.id) closePolicy();
+    } catch (error) {
+      setDeleteError({ id: source.id, message: error.message });
+    } finally {
+      setDeletingId("");
+    }
+  }
+
   async function configurePolicy(source) {
     if (editingId === source.id) {
-      setEditingId("");
-      setPolicy(null);
-      setPolicyError("");
+      closePolicy();
       return;
     }
     setPolicyBusy(true);
@@ -252,7 +283,7 @@ export default function DataSources() {
           <Card key={source.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="min-w-0">
               <h2 className="font-medium wrap-anywhere">{source.name}</h2>
-              <p className="text-sm text-muted wrap-anywhere">{source.host}:{source.port} ? {source.database}</p>
+              <p className="text-sm text-muted wrap-anywhere">{source.user}@{source.host}:{source.port} · {source.database}</p>
               <p className="mt-1 text-xs text-muted">
                 {source.is_active
                   ? `Active · ${source.authorization_mode}`
@@ -260,12 +291,13 @@ export default function DataSources() {
               </p>
               {tests[source.id]?.passed && <p role="status" className="text-sm text-success">Connection passed.</p>}
               {tests[source.id]?.error && <p role="alert" className="text-sm text-danger">{tests[source.id].error}</p>}
+              {deleteError?.id === source.id && <p role="alert" className="text-sm text-danger">{deleteError.message}</p>}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
                 variant="secondary"
-                disabled={tests[source.id]?.pending}
+                disabled={tests[source.id]?.pending || deletingId === source.id}
                 onClick={() => testConnection(source)}
               >
                 {tests[source.id]?.pending ? "Verifying…" : "Verify and discover schema"}
@@ -273,10 +305,18 @@ export default function DataSources() {
               <Button
                 type="button"
                 variant="secondary"
-                disabled={policyBusy}
+                disabled={policyBusy || Boolean(deletingId)}
                 onClick={() => configurePolicy(source)}
               >
                 {editingId === source.id ? "Close policy" : "Configure access"}
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={Boolean(deletingId) || policyBusy || tests[source.id]?.pending}
+                onClick={() => deleteSource(source)}
+              >
+                {deletingId === source.id ? "Deleting…" : "Delete"}
               </Button>
             </div>
             {editingId === source.id && policy && (
@@ -499,15 +539,15 @@ export default function DataSources() {
 
                 {policyError && <p role="alert" className="text-sm text-danger">{policyError}</p>}
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" disabled={policyBusy} onClick={savePolicy}>
+                  <Button type="button" disabled={policyBusy || deletingId === source.id} onClick={savePolicy}>
                     {policyBusy ? "Saving…" : "Save policy"}
                   </Button>
                   {policy.is_active ? (
-                    <Button type="button" variant="secondary" disabled={policyBusy} onClick={() => setSourceActive(false)}>
+                    <Button type="button" variant="secondary" disabled={policyBusy || deletingId === source.id} onClick={() => setSourceActive(false)}>
                       Disable source
                     </Button>
                   ) : (
-                    <Button type="button" variant="secondary" disabled={policyBusy} onClick={() => setSourceActive(true)}>
+                    <Button type="button" variant="secondary" disabled={policyBusy || deletingId === source.id} onClick={() => setSourceActive(true)}>
                       Activate source
                     </Button>
                   )}

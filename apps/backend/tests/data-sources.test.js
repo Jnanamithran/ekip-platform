@@ -6,8 +6,9 @@ const { signAccessToken } = require('../src/utils/jwt');
 const { decryptToken } = require('../src/utils/integrationSecurity');
 
 const mockPrisma = {
+  auditLog: { create: jest.fn() },
   user: { findUnique: jest.fn() },
-  dataSource: { create: jest.fn(), findMany: jest.fn() },
+  dataSource: { create: jest.fn(), findMany: jest.fn(), deleteMany: jest.fn() },
 };
 jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockPrisma) }));
 
@@ -72,6 +73,33 @@ test('lists only public fields in the authenticated workspace', async () => {
   expect(response.body).toEqual({ data_sources: [publicRecord] });
 });
 
+test('deletes and audits only the saved source in the authenticated workspace', async () => {
+  mockPrisma.dataSource.deleteMany.mockResolvedValue({ count: 1 });
+
+  await request(app).delete(`${url}/source-1`).set('Authorization', authorization)
+    .send({ workspace_id: 'other-workspace', org_id: 'other-org' }).expect(204);
+
+  expect(mockPrisma.dataSource.deleteMany).toHaveBeenCalledWith({
+    where: { id: 'source-1', workspace_id: 'workspace-1', workspace: { org_id: 'org-1' } },
+  });
+  expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+    data: expect.objectContaining({
+      action: 'data_source.delete',
+      resource_type: 'data_source',
+      resource_id: 'source-1',
+    }),
+  });
+});
+
+test('returns 404 when the source does not belong to the authenticated workspace', async () => {
+  mockPrisma.dataSource.deleteMany.mockResolvedValue({ count: 0 });
+
+  await request(app).delete(`${url}/other-source`).set('Authorization', authorization)
+    .expect(404, { error: 'Data source not found' });
+
+  expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+});
+
 test.each([{}, { ...input, password: '' }, { ...input, port: 65536 }])(
   'rejects invalid input without writing credentials',
   async (body) => {
@@ -81,17 +109,20 @@ test.each([{}, { ...input, password: '' }, { ...input, port: 65536 }])(
 );
 
 test.each([userWithRole([]), userWithRole(['workspace:manage'], 'department')])(
-  'requires workspace management access for both endpoints',
+  'requires workspace management access for data source administration',
   async (user) => {
     mockPrisma.user.findUnique.mockResolvedValue(user);
     await request(app).get(url).set('Authorization', authorization).expect(403);
     await request(app).post(url).set('Authorization', authorization).send(input).expect(403);
+    await request(app).delete(`${url}/source-1`).set('Authorization', authorization).expect(403);
     expect(mockPrisma.dataSource.findMany).not.toHaveBeenCalled();
     expect(mockPrisma.dataSource.create).not.toHaveBeenCalled();
+    expect(mockPrisma.dataSource.deleteMany).not.toHaveBeenCalled();
   }
 );
 
 test('requires authentication', async () => {
   await request(app).get(url).expect(401);
   await request(app).post(url).send(input).expect(401);
+  await request(app).delete(`${url}/source-1`).expect(401);
 });
