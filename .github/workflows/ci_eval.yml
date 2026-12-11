@@ -1,0 +1,53 @@
+name: RAG Evaluation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  rag-evaluation:
+    name: RAG Evaluation / Fixture regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install AI service requirements
+        run: |
+          sed '/^sentence-transformers==/d; /^easyocr$/d' apps/ai-service/requirements.txt \
+            | python -m pip install -r /dev/stdin pytest
+      - name: Test benchmark scoring and gate
+        run: python -m pytest test_evaluate.py -q
+      - name: Select the fixture baseline
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test -s baseline/metrics.json
+          if [ -n "$BASE_SHA" ]; then
+            git cat-file -e "${BASE_SHA}^{commit}"
+            if git cat-file -e "${BASE_SHA}:baseline/metrics.json" 2>/dev/null; then
+              git show "${BASE_SHA}:baseline/metrics.json" > baseline-reference.json
+            fi
+          fi
+          if [ ! -f baseline-reference.json ]; then
+            cp baseline/metrics.json baseline-reference.json
+          fi
+      - name: Run the fixture benchmark
+        run: python evaluate.py --variants hybrid-rerank --details eval-details.json
+      - name: Check for regressions
+        run: python compare_metrics.py --baseline baseline-reference.json
+      - name: Upload fixture scores and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rag-evaluation
+          path: |
+            metrics.json
+            eval-details.json
+          if-no-files-found: ignore
