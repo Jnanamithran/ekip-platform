@@ -31,6 +31,7 @@ def embed_and_upsert(
     rbac: RBACMetadata,
     progress_callback: Optional[Callable[[str], None]] = None,
     index_version: Optional[str] = None,
+    index_pending: bool = False,
 ) -> int:
     """
     Embeds all chunks and upserts them into Qdrant with RBAC + citation
@@ -61,6 +62,8 @@ def embed_and_upsert(
         }
         if chunk.sheet_name is not None:
             payload["sheet_name"] = chunk.sheet_name
+        if index_pending:
+            payload["index_pending"] = True
         point_id = chunk.chunk_id
         if index_version:
             point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{index_version}/{point_id}"))

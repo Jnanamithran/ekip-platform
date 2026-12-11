@@ -1,4 +1,7 @@
 const { randomUUID } = require('node:crypto');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const axios = require('axios');
 const request = require('supertest');
 const { signAccessToken } = require('../src/utils/jwt');
@@ -17,12 +20,19 @@ integration('document authorization against PostgreSQL', () => {
   let db;
   let app;
   let fixture;
+  let uploadDir;
+  let nextDocumentIngestion;
+  const serviceKey = 'ingestion-worker-integration-test-service-key';
 
   beforeAll(async () => {
     process.env.JWT_SECRET = 'document-context-integration-test-signing-key';
+    process.env.AI_SERVICE_API_KEY = serviceKey;
+    uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ekip-worker-postgres-'));
+    process.env.UPLOAD_STORAGE_DIR = uploadDir;
     const { PrismaClient } = require('@prisma/client');
     db = new PrismaClient();
     app = require('../src/app');
+    ({ nextDocumentIngestion } = require('../src/controllers/ai.controller'));
     fixture = await db.$transaction(async (tx) => {
       const org = await tx.organization.create({ data: { name: 'Permission test' } });
       const workspace = await tx.workspace.create({ data: { org_id: org.id, name: 'Permission test' } });
@@ -76,6 +86,7 @@ integration('document authorization against PostgreSQL', () => {
       }
     } finally {
       if (db) await db.$disconnect();
+      if (uploadDir) await fs.rm(uploadDir, { recursive: true, force: true });
     }
   });
 
@@ -149,5 +160,59 @@ integration('document authorization against PostgreSQL', () => {
     } finally {
       await db.user.update({ where: { id: fixture.reader.id }, data: { role_id: fixture.readerRole.id } });
     }
+  });
+
+  test('persists upload progress, retries and lease takeover across worker polls', async () => {
+    const { owner, department } = fixture;
+    const upload = await request(app).post('/ai/ingest').set('Authorization', bearer(owner))
+      .field('department_id', department.id).attach('file', Buffer.from('synthetic content'), 'worker.txt')
+      .expect(202);
+    const id = upload.body.document_id;
+    const where = { document_id: id };
+    fixture.docs.upload = { id };
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(await db.documentIngestJob.findUnique({ where })).toMatchObject({ status: 'Queued', attempts: 0 });
+
+    const expired = randomUUID();
+    await db.documentIngestJob.update({ where, data: {
+      status: 'Running', attempts: 1, lease_id: expired, lease_expires_at: new Date(0),
+    } });
+    const publish = jest.fn();
+    const post = (attempt) => request(app).post(`/ai/ingestion-jobs/${id}/progress`)
+      .set('x-ekip-service-key', serviceKey).send({ stage: 'Parsing document pages', progress: 20, attempt });
+    let liveAttempt;
+    axios.post.mockImplementation(async (url, form) => {
+      if (!url.endsWith('/ingest')) {
+        if (url.includes('/points/payload')) publish(form);
+        return { data: { status: 'ok' } };
+      }
+      const multipart = form.getBuffer().toString();
+      liveAttempt = multipart.match(/name="index_version"\r\n\r\n([^\r]+)/)[1];
+      expect(multipart).not.toContain('name="token"');
+      expect(await nextDocumentIngestion()).toBe(false);
+      await post(expired).expect(409);
+      await post(liveAttempt).expect(200);
+      expect(await db.document.findUnique({ where: { id } })).toMatchObject({ progress: 20 });
+      const job = await db.documentIngestJob.findUnique({ where });
+      if (job.attempts === 2) throw Object.assign(new Error('Transient AI failure'), { response: { status: 503 } });
+      return { data: { status: 'Indexed', chunk_count: 2 } };
+    });
+
+    expect(await nextDocumentIngestion()).toBe(true);
+    expect(await db.documentIngestJob.findUnique({ where })).toMatchObject({ status: 'Retrying', attempts: 2 });
+    expect(await db.document.findUnique({ where: { id } })).toMatchObject({
+      status: 'Processing', stage: expect.stringContaining('Retry scheduled'), index_version: null,
+    });
+    expect(publish).not.toHaveBeenCalled();
+    expect(await nextDocumentIngestion()).toBe(false);
+    await db.documentIngestJob.update({ where, data: { available_at: new Date(0) } });
+    const claimed = await Promise.all([nextDocumentIngestion(), nextDocumentIngestion()]);
+    expect(claimed.sort()).toEqual([false, true]);
+    expect(await db.documentIngestJob.findUnique({ where })).toMatchObject({ status: 'Complete', attempts: 3 });
+    expect(await db.document.findUnique({ where: { id } })).toMatchObject({
+      status: 'Indexed', progress: 100, chunk_count: 2, index_version: liveAttempt,
+    });
+    await post(liveAttempt).expect(409);
+    expect(publish).toHaveBeenCalledTimes(3);
   });
 });

@@ -24,6 +24,20 @@ models have significantly higher compute requirements than the text pipeline.
 
 ### Ingestion
 
+Uploads and manual re-index requests return HTTP `202 Accepted` after saving
+the source file and queuing a PostgreSQL job. Google Drive imports queue the
+same jobs after download. The backend runs one worker per instance. Backend
+instances must share `UPLOAD_STORAGE_DIR` so any worker can read the saved file.
+
+The Upload page shows the queued or current indexing stage and delayed retry
+status. Transient failures get up to three attempts. A worker can reclaim a job
+whose lease expires. Use **Retry indexing** after a terminal failure. A
+re-index keeps the previous searchable version until publication succeeds.
+
+Retrieval skips staged text and visual points. Uploads and text queries can run
+while an indexing attempt parses and embeds a document. Visual queries share
+the accelerator with indexing and can acquire it between page embeddings.
+
 The text service accepts PDF, DOCX, XLSX, and TXT. The detector checks file
 type signatures in addition to the filename extension. Parsers extract page
 or sheet content; PDF pages with little native text can use EasyOCR. Image-only

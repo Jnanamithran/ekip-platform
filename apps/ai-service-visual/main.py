@@ -12,7 +12,7 @@ Endpoints:
 """
 
 import os
-import threading
+import asyncio
 import httpx
 
 # Auto-load apps/ai-service-visual/.env if present (uvicorn does not load .env by itself).
@@ -47,6 +47,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from visual.colpali_embedder import (
     embed_and_upsert_visual,
+    embed_image,
     search_visual,
     delete_visual_document,
     unload_colpali,
@@ -57,7 +58,8 @@ from PIL import Image
 app = FastAPI(title="EKIP Visual AI Service", version="0.1.0")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:5000").rstrip("/")
-_visual_model_lock = threading.RLock()
+_visual_model_lock = asyncio.Lock()
+_visual_ingest_lock = asyncio.Lock()
 
 
 async def require_ai_service_key(x_ekip_service_key: str | None = Header(default=None)):
@@ -181,6 +183,7 @@ async def ingest(
     document_id: str        = Form(...),
     file:        UploadFile = File(...),
     index_version: uuid.UUID | None = Form(None),
+    staged: bool = Form(False),
 ):
     """
     Receive a scanned PDF, render every page as an image,
@@ -195,6 +198,8 @@ async def ingest(
         document_id = str(uuid.UUID(document_id))
     except (ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    if staged and not index_version:
+        raise HTTPException(status_code=422, detail="Staged ingestion requires an index version")
 
     filename = os.path.basename((file.filename or "upload").replace("\\", "/"))
 
@@ -202,19 +207,7 @@ async def ingest(
     suffix   = Path(filename).suffix
     tmp_path = Path(tempfile.gettempdir()) / f"{uuid.uuid4()}{suffix}"
     try:
-        tmp_path.write_bytes(await file.read())
-
-        # Count pages using PyMuPDF (already a dependency via colpali_embedder)
-        import pymupdf
-        doc         = pymupdf.open(str(tmp_path))
-        total_pages = len(doc)
-        doc.close()
-
-        if total_pages == 0:
-            raise HTTPException(
-                status_code=422,
-                detail="PDF has zero pages — nothing to embed.",
-            )
+        await asyncio.to_thread(tmp_path.write_bytes, await file.read())
 
         rbac_dict = {
             "org_id":        rbac_info.org_id,
@@ -224,15 +217,32 @@ async def ingest(
             "uploaded_by":   rbac_info.uploaded_by,
         }
 
-        with _visual_model_lock:
-            pages_upserted = embed_and_upsert_visual(
-                pdf_path    = str(tmp_path),
-                document_id = document_id,
-                filename    = filename,
-                rbac        = rbac_dict,
-                total_pages = total_pages,
+        loop = asyncio.get_running_loop()
+
+        async def embed_page(image):
+            async with _visual_model_lock:
+                return await asyncio.to_thread(embed_image, image)
+
+        def index_pdf():
+            # Keep PDF operations off the event loop and yield the model between pages.
+            import pymupdf
+            with pymupdf.open(str(tmp_path)) as doc:
+                total_pages = len(doc)
+            if not total_pages:
+                raise HTTPException(status_code=422, detail="PDF has zero pages — nothing to embed.")
+            return embed_and_upsert_visual(
+                pdf_path=str(tmp_path),
+                document_id=document_id,
+                filename=filename,
+                rbac=rbac_dict,
+                total_pages=total_pages,
+                encode_page=lambda image: asyncio.run_coroutine_threadsafe(embed_page(image), loop).result(),
                 **({"index_version": str(index_version)} if index_version else {}),
+                **({"index_pending": True} if staged else {}),
             )
+
+        async with _visual_ingest_lock:
+            pages_upserted = await asyncio.to_thread(index_pdf)
 
         return IngestResponse(
             message        = "Visual document processed successfully",
@@ -252,7 +262,7 @@ async def ingest(
 
 
 @app.post("/visual/search", response_model=VisualSearchResponse)
-def search(
+async def search(
     req: VisualSearchRequest,
     _service_key: None = Depends(require_ai_service_key),
 ):
@@ -270,8 +280,9 @@ def search(
             "is_owner":      req.is_owner,
         }
 
-        with _visual_model_lock:
-            raw_results = search_visual(
+        async with _visual_model_lock:
+            raw_results = await asyncio.to_thread(
+                search_visual,
                 query  = req.query,
                 rbac   = rbac,
                 top_k  = req.top_k,
@@ -317,11 +328,12 @@ async def ask_visual(
             "is_owner":      req.is_owner,
         }
 
-        with _visual_model_lock:
+        async with _visual_model_lock:
             try:
                 # Step 1: ColPali retrieval — RBAC applied BEFORE retrieval
                 print("[visual] ColPali start")
-                top_pages = search_visual(
+                top_pages = await asyncio.to_thread(
+                    search_visual,
                     query  = req.question,
                     rbac   = rbac,
                     top_k  = req.top_k,
@@ -396,7 +408,8 @@ async def ask_visual(
 
                 try:
                     print("[visual] Qwen2-VL loading")
-                    result = answer_from_images(
+                    result = await asyncio.to_thread(
+                        answer_from_images,
                         question    = req.question,
                         page_images = images,
                         filenames   = filenames,

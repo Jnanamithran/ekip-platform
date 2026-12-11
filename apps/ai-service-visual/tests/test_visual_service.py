@@ -1,6 +1,8 @@
+import asyncio
 import json
 from itertools import product
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -514,6 +516,55 @@ def test_ingest_renders_pdf_and_cleans_temporary_upload(
     assert not Path(captured["pdf_path"]).exists()
 
 
+def test_visual_search_runs_between_staged_page_embeddings(monkeypatch):
+    monkeypatch.setattr(visual_service, "AI_SERVICE_API_KEY", SERVICE_KEY)
+    monkeypatch.setattr(visual_service, "embed_image", Mock(return_value=torch.tensor([[1.0]])))
+    search = Mock(return_value=[])
+    monkeypatch.setattr(visual_service, "search_visual", search)
+    release_pages = Event()
+    with pymupdf.open() as document:
+        document.new_page()
+        document.new_page()
+        pdf_bytes = document.tobytes()
+
+    async def run_requests():
+        loop = asyncio.get_running_loop()
+        first_page = asyncio.Event()
+
+        def index_pages(*, encode_page, index_pending, total_pages, **_):
+            assert index_pending
+            encode_page(None)
+            loop.call_soon_threadsafe(first_page.set)
+            assert release_pages.wait(5), "Visual search waited for the full document"
+            encode_page(None)
+            return total_pages
+
+        monkeypatch.setattr(visual_service, "embed_and_upsert_visual", index_pages)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=visual_service.app), base_url="http://test",
+            headers=AUTH_HEADERS,
+        ) as api:
+            upload = asyncio.create_task(api.post(
+                "/visual/ingest",
+                data={"rbac": json.dumps(RBAC_INFO), "document_id": str(uuid4()),
+                      "index_version": str(uuid4()), "staged": "true"},
+                files={"file": ("scan.pdf", pdf_bytes, "application/pdf")},
+            ))
+            try:
+                await asyncio.wait_for(first_page.wait(), 5)
+                result = await asyncio.wait_for(api.post("/visual/search", json=SEARCH_REQUEST), 3)
+                assert result.status_code == 200, result.text
+                assert not upload.done()
+                search.assert_called_once()
+            finally:
+                release_pages.set()
+                response = await upload
+        assert response.status_code == 200, response.text
+        assert response.json()["pages_upserted"] == 2
+
+    asyncio.run(run_requests())
+
+
 @pytest.mark.parametrize(
     ("rbac", "document_id"),
     [
@@ -602,6 +653,8 @@ def test_qdrant_search_applies_rbac_filter_before_query(
     arguments = fake_client.arguments
     assert arguments["limit"] == 3
     assert arguments["query"] == query_tokens.tolist()
+    pending = arguments["query_filter"].must_not[0]
+    assert pending.key == "index_pending" and pending.match.value is True
     conditions = arguments["query_filter"].must
     assert {condition.key for condition in conditions} == expected_keys
     condition_map = {condition.key: condition for condition in conditions}

@@ -105,9 +105,25 @@ model Document {
   uploader      User                 @relation(fields: [uploaded_by], references: [id])
   folder        DocumentFolder?      @relation(fields: [folder_id], references: [id], onDelete: SetNull)
   allowed_roles DocumentRoleAccess[]
+  ingestion_job DocumentIngestJob?
 
   @@index([department_id])
   @@index([folder_id])
+}
+
+model DocumentIngestJob {
+  document_id       String    @id
+  status            String    @default("Queued")
+  attempts          Int       @default(0)
+  available_at      DateTime  @default(now())
+  lease_id          String?
+  lease_expires_at  DateTime?
+  previous_status   String?
+  previous_progress Int?
+  document          Document  @relation(fields: [document_id], references: [id], onDelete: Cascade)
+
+  @@index([status, available_at])
+  @@index([status, lease_expires_at])
 }
 
 model DocumentFolder {

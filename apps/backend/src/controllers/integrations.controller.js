@@ -339,8 +339,6 @@ async function importFiles(req, res) {
     const drive = await getDrive(req.user.user_id);
     if (!drive) return res.status(400).json({ error: 'Google Drive not connected.' });
 
-    const [, token] = (req.headers.authorization || '').split(' ');
-
     const selectionsToImport = [];
     for (const selection of validatedFiles) {
       const metadata = (
@@ -402,20 +400,18 @@ async function importFiles(req, res) {
         const { status: code, body } = await ingestDocument({
           user: req.user,
           auditRequest: req,
-          token,
           buffer,
           filename: path.parse(meta.name).name + ext,
-          mimetype: meta.mimeType,
           allowedRoleIds: selection.allowed_role_ids,
           departmentId: selection.department_id,
           folderPath: selection.folder_path,
         });
-        if (code === 200) {
+        if (code >= 200 && code < 300) {
           await audit.log(req, 'drive.import', { type: 'document', id: body.document_id });
         }
 
         results.push(
-          code === 200
+          code >= 200 && code < 300
             ? { file_id: meta.id, filename: meta.name, ...body, status: 'success' }
             : { file_id: meta.id, filename: meta.name, status: 'error', error: body.error }
         );

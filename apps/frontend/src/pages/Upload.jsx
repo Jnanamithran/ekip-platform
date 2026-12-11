@@ -96,6 +96,7 @@ export default function Upload() {
           allowedRoleIds: doc.allowed_role_ids || [],
           previewAvailable: doc.preview_available,
           processing: doc.status === "Processing",
+          retryable: ["Failed", "Timed out"].includes(doc.status) || doc.stage?.startsWith("Re-index failed."),
           status:
             doc.status === "Processing"
               ? doc.stage || "Processing..."
@@ -281,7 +282,7 @@ export default function Upload() {
         setUploadQueue((q) =>
           q.map((x) =>
             x.key === item.key
-              ? { ...x, status: "Uploaded successfully", progress: 100 }
+              ? { ...x, status: "Queued for indexing", progress: 100 }
               : x
           )
         );
@@ -394,7 +395,7 @@ export default function Upload() {
     setReindexingIds((current) => [...current, document.id]);
     try {
       await reindexDocument(document.id);
-      setNotice(`"${document.filename}" was reindexed successfully.`);
+      setNotice(`"${document.filename}" was queued for indexing.`);
       await refreshDocuments();
     } catch (err) {
       setReindexError(err.message || `Failed to reindex "${document.filename}".`);
@@ -790,7 +791,7 @@ export default function Upload() {
 
                 <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
                   <div className="text-xs text-muted">
-                    <span>{upload.status}</span>
+                    <span>{upload.status}{upload.processing ? ` (${upload.progress}%)` : ""}</span>
                     {upload.warning && (
                       <p className="mt-1 rounded-md bg-subtle px-2 py-1 font-medium text-content">Warning — {upload.warning}</p>
                     )}
@@ -822,7 +823,7 @@ export default function Upload() {
                           : "Rebuild this document's search index"
                       }
                     >
-                      {reindexingIds.includes(upload.id) ? "Reindexing…" : "Reindex"}
+                      {reindexingIds.includes(upload.id) ? "Queuing…" : upload.retryable ? "Retry indexing" : "Reindex"}
                     </button>
                   )}
                   {canManageAccess && (

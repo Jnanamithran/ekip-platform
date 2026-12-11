@@ -2,12 +2,13 @@ const axios = require('axios');
 const FORM_DATA = require('form-data');
 const fs = require('fs/promises');
 const path = require('path');
-const { randomUUID } = require('crypto');
+const { randomUUID, timingSafeEqual } = require('crypto');
 const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
 const { resolveDocumentFolder } = require('../services/documentFolders');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
+const { currentLease, runDocumentJob } = require('../services/documentIngestQueue');
 const {
   documentAccessWhere,
   qdrantAccessFilter,
@@ -21,6 +22,7 @@ const {
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 // Allow time for OCR and text indexing on top of the default 10-minute visual cap.
 const AI_INGEST_TIMEOUT_MS = 15 * 60 * 1000;
+const QDRANT_PUBLISH_TIMEOUT_MS = 2500;
 const AI_SERVICE_HEADERS = process.env.AI_SERVICE_API_KEY
   ? { 'x-ekip-service-key': process.env.AI_SERVICE_API_KEY }
   : {};
@@ -521,10 +523,8 @@ function documentFailureStage(err) {
 async function ingestDocument({
   user,
   auditRequest = { user },
-  token,
   buffer,
   filename: rawFilename,
-  mimetype,
   allowedRoleIds,
   departmentId,
   folderPath,
@@ -552,7 +552,6 @@ async function ingestDocument({
   const effectiveRoleIds = folder.roleIds;
 
   const documentId = randomUUID();
-  let documentCreated = false;
 
   try {
     const filename = path.basename(String(rawFilename).replace(/\\/g, '/'));
@@ -562,6 +561,8 @@ async function ingestDocument({
       return { status: 400, body: { error: 'Supported file types are PDF, DOCX, XLSX, and TXT' } };
     }
     const storageKey = `${documentId}${extension}`;
+    await fs.mkdir(UPLOAD_STORAGE_DIR, { recursive: true });
+    await fs.writeFile(storedDocumentPath(storageKey), buffer, { flag: 'wx' });
     await prisma.document.create({
       data: {
         id: documentId,
@@ -571,85 +572,30 @@ async function ingestDocument({
         filename,
         file_type: fileType,
         status: 'Processing',
-        stage: 'File received',
+        stage: 'Queued for indexing',
         progress: 5,
+        storage_key: storageKey,
         uploaded_by: user.user_id,
         allowed_roles: { create: effectiveRoleIds.map((role_id) => ({ role_id })) },
+        ingestion_job: { create: {} },
       },
     });
-    documentCreated = true;
     await audit.log(auditRequest, 'document.upload', { type: 'document', id: documentId });
 
-    await fs.mkdir(UPLOAD_STORAGE_DIR, { recursive: true });
-    await fs.writeFile(storedDocumentPath(storageKey), buffer, { flag: 'wx' });
-    await prisma.document.update({
-      where: { id: documentId },
-      data: { storage_key: storageKey },
-    });
-
-    // Build FormData for multipart upload
-    const form = new FORM_DATA();
-    form.append('rbac', JSON.stringify({
-      ...rbacFromReq({ user }),
-      department_id: targetDepartmentId,
-      user_id: user.user_id,
-      allowed_role_ids: effectiveRoleIds,
-    }));
-    form.append('token', token || '');
-    form.append('document_id', documentId);
-    form.append('file', buffer, { filename, contentType: mimetype });
-
-    const resp = await axios.post(`${AI_SERVICE_URL}/ingest`, form, {
-      headers: { ...form.getHeaders(), ...AI_SERVICE_HEADERS },
-      timeout: AI_INGEST_TIMEOUT_MS,
-    });
-
-    const document = await prisma.document.update({
-      where: { id: documentId },
-      data: {
-        status: resp.data.status || 'Indexed',
-        stage: resp.data.warning || 'Complete',
-        progress: 100,
-        chunk_count: resp.data.chunk_count || 0,
-      },
-    });
-
     return {
-      status: 200,
+      status: 202,
       body: {
-        ...resp.data,
-        document_id: document.id,
+        document_id: documentId,
+        filename,
+        status: 'Processing',
+        stage: 'Queued for indexing',
+        progress: 5,
         preview_available: Boolean(DOCUMENT_MIME_TYPES[fileType]),
       },
     };
   } catch (err) {
     console.error('[ai] /ingest failed:', err.message);
-    if (documentCreated) {
-      try {
-        await prisma.document.update({
-          where: { id: documentId },
-          data: {
-            status: err.code === 'ECONNABORTED' ? 'Timed out' : 'Failed',
-            stage: documentFailureStage(err),
-          },
-        });
-      } catch (updateError) {
-        console.error('[ai] failed to record document upload failure:', updateError.message);
-      }
-    }
-    if (err.response) {
-      return {
-        status: err.response.status,
-        body: { error: err.response.data?.detail || 'AI service rejected the document' },
-      };
-    }
-    if (err.code === 'ECONNABORTED') {
-      return {
-        status: 504,
-        body: { error: 'Document processing timed out; check its status before retrying' },
-      };
-    }
-    return { status: 500, body: { error: 'Failed to reach AI service' } };
+    return { status: 500, body: { error: 'Could not save the document for indexing' } };
   }
 }
 
@@ -675,10 +621,8 @@ async function ingest(req, res) {
   const { status, body } = await ingestDocument({
     user: req.user,
     auditRequest: req,
-    token: req.headers['x-ai-token'] || '',
     buffer: req.file.buffer,
     filename: req.file.originalname,
-    mimetype: req.file.mimetype,
     allowedRoleIds,
     departmentId,
     folderPath: req.body.folder_path,
@@ -719,15 +663,18 @@ async function deleteDocumentVectors(collection, documentId, orgId, versionFilte
 }
 
 async function cleanReindexVectors(documentId, orgId, version) {
-  const versionCondition = version == null
-    ? { is_empty: { key: 'index_version' } }
-    : { key: 'index_version', match: { value: version } };
-  try {
-    for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-      await deleteDocumentVectors(collection, documentId, orgId, { must: [versionCondition] });
+  const versionFilter = version == null
+    ? { should: [
+      { is_empty: { key: 'index_version' } },
+      { key: 'index_version', match: { value: documentId } },
+    ] }
+    : { must: [{ key: 'index_version', match: { value: version } }] };
+  for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
+    try {
+      await deleteDocumentVectors(collection, documentId, orgId, versionFilter);
+    } catch (err) {
+      console.error('[ai] could not clean up document index versions:', err.message);
     }
-  } catch (err) {
-    console.error('[ai] could not clean up document index versions:', err.message);
   }
 }
 
@@ -743,8 +690,16 @@ async function cleanReindexPageImages(documentId, version) {
 }
 
 async function setDocumentVectorAccess(collection, documentId, orgId, roleIds, departmentId) {
+  await writeDocumentVectorPayload(collection, documentId, orgId, {
+    allowed_role_ids: roleIds,
+    ...(departmentId ? { department_id: departmentId } : {}),
+  });
+}
+
+async function writeDocumentVectorPayload(collection, documentId, orgId, payload, version) {
+  const options = version ? { timeout: QDRANT_PUBLISH_TIMEOUT_MS } : undefined;
   try {
-    await axios.get(`${QDRANT_URL}/collections/${collection}`);
+    await axios.get(`${QDRANT_URL}/collections/${collection}`, options);
   } catch (err) {
     if (err.response?.status === 404) return;
     throw err;
@@ -752,20 +707,19 @@ async function setDocumentVectorAccess(collection, documentId, orgId, roleIds, d
   const response = await axios.post(
     `${QDRANT_URL}/collections/${collection}/points/payload?wait=true`,
     {
-      payload: {
-        allowed_role_ids: roleIds,
-        ...(departmentId ? { department_id: departmentId } : {}),
-      },
+      payload,
       filter: {
         must: [
           { key: 'document_id', match: { value: documentId } },
           { key: 'org_id', match: { value: orgId } },
+          ...(version ? [{ key: 'index_version', match: { value: version } }] : []),
         ],
       },
-    }
+    },
+    options
   );
   if (response.data.status !== 'ok') {
-    throw new Error(`Qdrant did not confirm access update in ${collection}`);
+    throw new Error(`Qdrant did not confirm payload update in ${collection}`);
   }
 }
 
@@ -1068,13 +1022,6 @@ async function reindexDocument(req, res) {
       where: { id, ...documentAccessWhere(req.user) },
       include: {
         allowed_roles: { select: { role_id: true } },
-        department: {
-          select: {
-            id: true,
-            workspace_id: true,
-            workspace: { select: { org_id: true } },
-          },
-        },
       },
     });
     if (!document) {
@@ -1089,8 +1036,7 @@ async function reindexDocument(req, res) {
       });
     }
 
-    const mimetype = DOCUMENT_MIME_TYPES[document.file_type];
-    if (!mimetype) {
+    if (!DOCUMENT_MIME_TYPES[document.file_type]) {
       return res.status(415).json({ error: 'This document type cannot be re-indexed.' });
     }
     if (!document.allowed_roles.length) {
@@ -1099,105 +1045,131 @@ async function reindexDocument(req, res) {
       });
     }
 
-    let buffer;
     try {
-      buffer = await fs.readFile(storedDocumentPath(document.storage_key));
+      await fs.access(storedDocumentPath(document.storage_key));
     } catch (err) {
-      if (err.code === 'ENOENT') {
-        return res.status(409).json({
-          error: 'The original file is unavailable. Re-upload this document to re-index it.',
-        });
-      }
-      throw err;
+      if (err.code !== 'ENOENT') throw err;
+      return res.status(409).json({
+        error: 'The original file is unavailable. Re-upload this document to re-index it.',
+      });
     }
 
-    const claimed = await prisma.document.updateMany({
-      where: {
-        id,
-        ...documentAccessWhere(req.user),
-        status: { not: 'Processing' },
-        index_version: document.index_version,
-      },
-      data: {
-        status: 'Processing',
-        stage: 'Preparing document for re-indexing',
-        progress: 0,
-      },
+    const queued = await prisma.$transaction(async (db) => {
+      const claimed = await db.document.updateMany({
+        where: {
+          id,
+          ...documentAccessWhere(req.user),
+          status: { not: 'Processing' },
+          index_version: document.index_version,
+          access_version: document.access_version,
+        },
+        data: { status: 'Processing', stage: 'Queued for re-indexing', progress: 5 },
+      });
+      if (!claimed.count) return false;
+
+      const job = {
+        status: 'Queued',
+        attempts: 0,
+        available_at: new Date(),
+        lease_id: null,
+        lease_expires_at: null,
+        previous_status: document.status,
+        previous_progress: document.progress,
+      };
+      await db.documentIngestJob.upsert({
+        where: { document_id: id },
+        create: { document_id: id, ...job },
+        update: job,
+      });
+      return true;
     });
-    if (!claimed.count) {
+    if (!queued) {
       return res.status(409).json({ error: 'Document changed while preparing to re-index. Retry the request.' });
     }
-
-    const version = randomUUID();
-    try {
-      const form = new FORM_DATA();
-      form.append('rbac', JSON.stringify({
-        org_id: document.department.workspace.org_id,
-        workspace_id: document.department.workspace_id,
-        department_id: document.department_id,
-        role_id: req.user.role_id,
-        is_owner: req.user.is_owner,
-        user_id: document.uploaded_by,
-        allowed_role_ids: document.allowed_roles.map((role) => role.role_id),
-      }));
-      form.append('token', req.headers['x-ai-token'] || '');
-      form.append('document_id', id);
-      form.append('index_version', version);
-      form.append('file', buffer, {
-        filename: document.filename,
-        contentType: mimetype,
-      });
-
-      const response = await axios.post(`${AI_SERVICE_URL}/ingest`, form, {
-        headers: { ...form.getHeaders(), ...AI_SERVICE_HEADERS },
-        timeout: AI_INGEST_TIMEOUT_MS,
-      });
-
-      const indexedDocument = {
-        status: response.data.status || 'Indexed',
-        stage: response.data.warning || 'Complete',
-        progress: 100,
-        chunk_count: response.data.chunk_count || 0,
-        index_version: version,
-      };
-      await prisma.document.update({ where: { id }, data: indexedDocument });
-    } catch (err) {
-      console.error('[ai] document re-index failed:', err.message);
-      await prisma.document.update({
-        where: { id },
-        data: {
-          status: document.status,
-          stage: `Re-index failed. ${documentFailureStage(err)}`,
-          progress: document.progress,
-          chunk_count: document.chunk_count,
-          index_version: document.index_version,
-        },
-      });
-      await cleanReindexVectors(id, req.user.org_id, version);
-      await cleanReindexPageImages(id, version);
-
-      if (err.response && err.config?.url === `${AI_SERVICE_URL}/ingest`) {
-        return res.status(err.response.status).json({
-          error: err.response.data?.detail || 'AI service rejected the document',
-        });
-      }
-      if (err.code === 'ECONNABORTED') {
-        return res.status(504).json({
-          error: 'Document processing timed out; check its status before retrying',
-        });
-      }
-      return res.status(500).json({ error: 'Failed to re-index document' });
-    }
-
-    // A new reindex can now start. Remove only the version this attempt replaced.
-    await cleanReindexVectors(id, req.user.org_id, document.index_version);
-    await cleanReindexPageImages(id, document.index_version);
     await audit.log(req, 'document.reindex', { type: 'document', id });
-    return res.json({ message: 'Re-indexing complete.', id });
+    return res.status(202).json({ message: 'Re-index queued.', id });
   } catch (err) {
     console.error('[ai] /documents/:id/reindex failed:', err.message);
     return res.status(500).json({ error: 'Failed to re-index document' });
   }
+}
+
+async function processIngestAttempt(job, { renew, complete }) {
+  const id = job.document_id;
+  const version = job.lease_id;
+  const document = await prisma.document.findUnique({
+    where: { id },
+    include: { allowed_roles: true, department: { include: { workspace: true } } },
+  });
+  const orgId = document.department.workspace.org_id;
+  if (job.abandoned_version && job.abandoned_version !== document.index_version) {
+    await cleanReindexVectors(id, orgId, job.abandoned_version);
+    await cleanReindexPageImages(id, job.abandoned_version);
+  }
+  if (job.exhausted) {
+    throw Object.assign(new Error('Indexing interrupted too many times'), { retryable: false });
+  }
+
+  try {
+    const roleIds = document.allowed_roles.map(({ role_id }) => role_id);
+    const form = new FORM_DATA();
+    form.append('rbac', JSON.stringify({
+      org_id: orgId,
+      workspace_id: document.department.workspace_id,
+      department_id: document.department_id,
+      role_id: roleIds[0],
+      is_owner: false,
+      user_id: document.uploaded_by,
+      allowed_role_ids: roleIds,
+    }));
+    form.append('document_id', id);
+    form.append('index_version', version);
+    form.append('staged', 'true');
+    if (!job.previous_status || job.previous_status === 'Failed') form.append('allow_visual_fallback', 'true');
+    form.append('file', await fs.readFile(storedDocumentPath(document.storage_key)), {
+      filename: document.filename,
+      contentType: DOCUMENT_MIME_TYPES[document.file_type],
+    });
+    const { data } = await axios.post(`${AI_SERVICE_URL}/ingest`, form, {
+      headers: { ...form.getHeaders(), ...AI_SERVICE_HEADERS },
+      timeout: AI_INGEST_TIMEOUT_MS,
+    });
+
+    await renew();
+    await complete(document, {
+      status: data.status || 'Indexed',
+      stage: data.warning || 'Complete',
+      progress: 100,
+      chunk_count: data.chunk_count || 0,
+      index_version: version,
+    }, async () => {
+      for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
+        await writeDocumentVectorPayload(collection, id, orgId, { index_pending: false }, version);
+      }
+    });
+  } catch (err) {
+    const current = await prisma.document.findUnique({ where: { id }, select: { index_version: true } });
+    if (current?.index_version !== version) {
+      await cleanReindexVectors(id, orgId, version);
+      await cleanReindexPageImages(id, version);
+    }
+    throw err;
+  }
+  if (job.previous_status === 'Indexed') {
+    await cleanReindexVectors(id, orgId, document.index_version);
+    await cleanReindexPageImages(id, document.index_version);
+  }
+}
+
+function nextDocumentIngestion() {
+  return runDocumentJob(prisma, processIngestAttempt, (err) => {
+    const status = err.response?.status;
+    const clientError = status >= 400 && status < 500 && ![408, 429].includes(status);
+    return {
+      retryable: err.retryable !== false && err.code !== 'ENOENT' && !clientError,
+      message: err.code === 'ENOENT' ? 'Original file unavailable' : documentFailureStage(err),
+    };
+  });
 }
 
 const MAX_DOCUMENT_PAGE_SIZE = 100;
@@ -1228,7 +1200,10 @@ async function listLegacyDocuments(user, afterId) {
       response = await axios.post(
         `${QDRANT_URL}/collections/ekip_documents/points/scroll`,
         {
-          filter: qdrantAccessFilter(user, { manageAccess: true }),
+          filter: {
+            ...qdrantAccessFilter(user, { manageAccess: true }),
+            must_not: [{ key: 'index_pending', match: { value: true } }],
+          },
           limit: 5000,
           offset,
           with_payload: ['document_id', 'filename', 'file_type'],
@@ -1623,6 +1598,7 @@ async function updateDocumentProgress(req, res) {
         id,
         ...documentAccessWhere(req.user),
         status: 'Processing',
+        ingestion_job: { is: null },
       },
       data: { stage, progress, ...(chunkCount === undefined ? {} : { chunk_count: chunkCount }) },
     });
@@ -1634,6 +1610,38 @@ async function updateDocumentProgress(req, res) {
   } catch (err) {
     console.error('[ai] document progress update failed:', err.message);
     res.status(500).json({ error: 'Failed to update document progress' });
+  }
+}
+
+async function updateIngestionProgress(req, res) {
+  const expected = AI_SERVICE_HEADERS['x-ekip-service-key'] || '';
+  const supplied = Buffer.from(req.get('x-ekip-service-key') || '');
+  if (expected.length < 32 || supplied.length !== Buffer.byteLength(expected)
+      || !timingSafeEqual(supplied, Buffer.from(expected))) {
+    return res.status(401).json({ error: 'Invalid service key' });
+  }
+
+  const { id } = req.params;
+  const { attempt, stage, progress } = req.body || {};
+  if (typeof attempt !== 'string' || !attempt || typeof stage !== 'string' || stage.length > 120
+      || !Number.isInteger(progress) || progress < 0 || progress > 99) {
+    return res.status(400).json({ error: 'Invalid document progress update' });
+  }
+
+  try {
+    const updated = await prisma.$transaction(async (db) => {
+      const leased = await db.documentIngestJob.updateMany({
+        where: currentLease(id, attempt), data: { lease_id: attempt },
+      });
+      if (!leased.count) return false;
+      await db.document.update({ where: { id }, data: { stage, progress } });
+      return true;
+    });
+    if (!updated) return res.status(409).json({ error: 'Indexing attempt is no longer active' });
+    return res.json({ updated: true });
+  } catch (err) {
+    console.error('[ai] ingestion progress update failed:', err.message);
+    return res.status(500).json({ error: 'Failed to update document progress' });
   }
 }
 
@@ -1650,6 +1658,8 @@ module.exports = {
   ingestDocument,
   validateAllowedRoleIds,
   reindexDocument,
+  nextDocumentIngestion,
+  updateIngestionProgress,
   listDocuments,
   previewDocument,
   getDocumentPageImage,

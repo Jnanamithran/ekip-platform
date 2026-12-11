@@ -48,7 +48,10 @@ def build_access_filter(rbac: RBACContext, within: RBACContext | None = None) ->
     conditions = _scope_conditions(rbac)
     if within is not None:
         conditions.extend(_scope_conditions(within))
-    return Filter(must=conditions)
+    return Filter(
+        must=conditions,
+        must_not=[FieldCondition(key="index_pending", match=MatchValue(value=True))],
+    )
 
 
 def fetch_authorized_chunks(
