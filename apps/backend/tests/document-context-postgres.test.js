@@ -22,6 +22,7 @@ integration('document authorization against PostgreSQL', () => {
   let fixture;
   let uploadDir;
   let nextDocumentIngestion;
+  let nextDocumentIndexOperation;
   const serviceKey = 'ingestion-worker-integration-test-service-key';
 
   beforeAll(async () => {
@@ -32,7 +33,7 @@ integration('document authorization against PostgreSQL', () => {
     const { PrismaClient } = require('@prisma/client');
     db = new PrismaClient();
     app = require('../src/app');
-    ({ nextDocumentIngestion } = require('../src/controllers/ai.controller'));
+    ({ nextDocumentIngestion, nextDocumentIndexOperation } = require('../src/controllers/ai.controller'));
     fixture = await db.$transaction(async (tx) => {
       const org = await tx.organization.create({ data: { name: 'Permission test' } });
       const workspace = await tx.workspace.create({ data: { org_id: org.id, name: 'Permission test' } });
@@ -52,6 +53,9 @@ integration('document authorization against PostgreSQL', () => {
       const reader = await tx.user.create({ data: {
         email: `${randomUUID()}@example.test`, password_hash: 'fixture', role_id: readerRole.id, department_id: department.id,
       } });
+      const retained = await tx.user.create({ data: {
+        email: `${randomUUID()}@example.test`, password_hash: 'fixture', role_id: otherRole.id, department_id: department.id,
+      } });
       await tx.organization.update({ where: { id: org.id }, data: { owner_user_id: owner.id } });
       const docs = {};
       for (const name of ['stable', 'stale', 'revoked', 'changed', 'release-changed']) {
@@ -61,7 +65,7 @@ integration('document authorization against PostgreSQL', () => {
           versions: { create: { number: 1 } },
         } });
       }
-      return { org, workspace, department, owner, reader, readerRole, otherRole, docs };
+      return { org, workspace, department, owner, reader, retained, readerRole, otherRole, docs };
     });
   });
 
@@ -73,13 +77,14 @@ integration('document authorization against PostgreSQL', () => {
   afterAll(async () => {
     try {
       if (fixture) {
-        const { org, workspace, department, reader, owner, docs } = fixture;
+        const { org, workspace, department, reader, retained, owner, docs } = fixture;
         await db.$transaction([
           db.aiAnswerHistory.deleteMany({ where: { user_id: reader.id } }),
           db.aiRequestProgress.deleteMany({ where: { user_id: reader.id } }),
+          db.documentIndexOperation.deleteMany({ where: { org_id: org.id } }),
           db.document.deleteMany({ where: { id: { in: Object.values(docs).map(({ id }) => id) } } }),
           db.organization.update({ where: { id: org.id }, data: { owner_user_id: null } }),
-          db.user.deleteMany({ where: { id: { in: [owner.id, reader.id] } } }),
+          db.user.deleteMany({ where: { id: { in: [owner.id, reader.id, retained.id] } } }),
           db.department.delete({ where: { id: department.id } }),
           db.workspace.delete({ where: { id: workspace.id } }),
           db.organization.delete({ where: { id: org.id } }),
@@ -367,5 +372,126 @@ integration('document authorization against PostgreSQL', () => {
     expect((await ask(randomUUID()).expect(200)).body.sources[0]).toMatchObject({
       document_id: stable.id, version_number: 1,
     });
+  });
+
+  test('revokes and deletes before index retries, then cleans every collection and file', async () => {
+    const { owner, reader, retained, readerRole, otherRole, department, org, workspace } = fixture;
+    const id = randomUUID();
+    const sourceKeys = [`${id}.pdf`, `${randomUUID()}.pdf`, `${randomUUID()}.pdf`];
+    const indexVersion = randomUUID();
+    const document = await db.document.create({ data: {
+      id, department_id: department.id, filename: 'propagation.pdf', file_type: 'pdf',
+      uploaded_by: owner.id, storage_key: sourceKeys[0], index_version: indexVersion,
+      allowed_roles: { create: [readerRole.id, otherRole.id].map((role_id) => ({ role_id })) },
+      ingestion_job: { create: { status: 'Failed', replacement_storage_key: sourceKeys[1] } },
+      index_cleanups: { create: { org_id: org.id, storage_key: sourceKeys[2], index_version: randomUUID() } },
+    } });
+    fixture.docs.propagation = document;
+    const visualDir = path.join(uploadDir, 'visual');
+    await fs.mkdir(visualDir, { recursive: true });
+    const assets = [
+      ...sourceKeys.map((file) => path.join(uploadDir, file)),
+      path.join(visualDir, `${id}_page1.jpg`),
+      path.join(visualDir, `${id}_${indexVersion}_page2.jpg`),
+    ];
+    const unaffected = path.join(visualDir, `${randomUUID()}_page1.jpg`);
+    await Promise.all([...assets, unaffected].map((file) => fs.writeFile(file, 'fixture')));
+
+    const collections = ['ekip_documents', 'ekip_visual_documents', 'ekip_visual_documents_maxsim'];
+    const points = new Map(collections.map((collection) => [collection, [readerRole.id, otherRole.id]]));
+    let failing = 'payload';
+    axios.post.mockImplementation(async (url, { filter, payload }) => {
+      const [, collection, operation] = url.match(/collections\/([^/]+)\/points\/(payload|delete)/);
+      expect(filter.must).toEqual([
+        { key: 'document_id', match: { value: id } },
+        { key: 'org_id', match: { value: org.id } },
+        { key: 'workspace_id', match: { value: workspace.id } },
+      ]);
+      if (operation === failing && collection === collections[2]) throw new Error('Temporary Qdrant failure');
+      if (operation === 'delete') points.delete(collection);
+      else {
+        expect(payload.acl_revision).toBe(2);
+        expect(payload.allowed_role_ids).toEqual([otherRole.id]);
+        points.set(collection, payload.allowed_role_ids);
+      }
+      return { data: { status: 'ok' } };
+    });
+
+    const where = { org_id: org.id, workspace_id: workspace.id, document_id: id };
+    const scope = (user) => request(app).get('/ai/index-scope')
+      .set('Authorization', bearer(user)).set('x-ekip-service-key', serviceKey).expect(200);
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await scope(reader)).body.revisions[id]).toBe(1);
+      await request(app).patch(`/ai/documents/${id}/access`).set('Authorization', bearer(owner))
+        .send({ allowed_role_ids: [otherRole.id] }).expect(202);
+      expect((await scope(reader)).body.revisions).not.toHaveProperty(id);
+      expect((await scope(retained)).body.revisions[id]).toBe(2);
+      expect(points.get(collections[2])).toContain(readerRole.id);
+      expect(await db.documentIndexOperation.findFirst({ where })).toMatchObject({ kind: 'Access' });
+      await request(app).get(`/ai/documents/${id}/preview`).set('Authorization', bearer(reader)).expect(404);
+
+      failing = 'delete';
+      await db.documentIndexOperation.updateMany({ where, data: { available_at: new Date(0) } });
+      await nextDocumentIndexOperation(where);
+      expect([...points.values()]).toEqual(collections.map(() => [otherRole.id]));
+
+      await request(app).delete(`/ai/documents/${id}`).set('Authorization', bearer(owner)).expect(202);
+      expect(await db.document.findUnique({ where: { id } })).toBeNull();
+      expect((await scope(retained)).body.revisions).not.toHaveProperty(id);
+      expect(await db.documentIndexOperation.findFirst({ where })).toMatchObject({
+        kind: 'Delete', storage_keys: expect.arrayContaining(sourceKeys),
+      });
+      expect([...points.keys()]).toEqual([collections[2]]);
+
+      failing = null;
+      await db.documentIndexOperation.updateMany({ where, data: { available_at: new Date(0) } });
+      await nextDocumentIndexOperation(where);
+      expect(points.size).toBe(0);
+      expect(await db.documentIndexOperation.count({ where })).toBe(0);
+      for (const file of assets) await expect(fs.access(file)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await fs.readFile(unaffected, 'utf8')).toBe('fixture');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test('propagates folder revocation through inherited descendants and leaves explicit grants intact', async () => {
+    const { org, owner, workspace, department, readerRole, otherRole, docs } = fixture;
+    const root = await db.documentFolder.create({ data: {
+      workspace_id: workspace.id, department_id: department.id, name: 'root', relative_path: 'root',
+      allowed_roles: { create: [readerRole.id, otherRole.id].map((role_id) => ({ role_id })) },
+    } });
+    const children = [];
+    for (const [name, inherited] of [['shared', true], ['explicit', false]]) {
+      const folder = await db.documentFolder.create({ data: {
+        workspace_id: workspace.id, department_id: department.id, parent_folder_id: root.id,
+        name, relative_path: `root/${name}`, permissions_inherited: inherited,
+        allowed_roles: { create: [readerRole.id, otherRole.id].map((role_id) => ({ role_id })) },
+      } });
+      const row = await db.document.create({ data: {
+        department_id: department.id, folder_id: folder.id, inherits_folder_permissions: true,
+        filename: `${name}.txt`, file_type: 'txt', uploaded_by: owner.id,
+        allowed_roles: { create: [readerRole.id, otherRole.id].map((role_id) => ({ role_id })) },
+      } });
+      children.push(row.id);
+      docs[name] = row;
+    }
+    const override = await db.document.create({ data: {
+      department_id: department.id, folder_id: root.id, inherits_folder_permissions: false,
+      filename: 'override.txt', file_type: 'txt', uploaded_by: owner.id,
+      allowed_roles: { create: [{ role_id: readerRole.id }] },
+    } });
+    docs.override = override;
+
+    await request(app).patch(`/ai/folders/${root.id}/access`).set('Authorization', bearer(owner))
+      .send({ allowed_role_ids: [otherRole.id] }).expect(202);
+    const [inherited, explicit] = children;
+    await authorize(inherited, explicit, override.id).expect(200, { documents: { [explicit]: 1, [override.id]: 1 } });
+    expect(await db.documentIndexOperation.findMany({ where: { org_id: org.id } }))
+      .toMatchObject([{ document_id: inherited, kind: 'Access' }]);
+    await nextDocumentIndexOperation();
+    expect(axios.post.mock.calls.map(([, { payload }]) => payload.allowed_role_ids))
+      .toEqual([[otherRole.id], [otherRole.id], [otherRole.id]]);
   });
 });

@@ -72,7 +72,7 @@ function mockIngest(response) {
     expect(version).toBeDefined();
     if (url.includes('/points/payload')) {
       expect(body).toEqual({
-        payload: { index_pending: false },
+        payload: expect.objectContaining({ index_pending: false, allowed_role_ids: ['role-1'] }),
         filter: { must: [...documentScope(), { key: 'index_version', match: { value: version } }] },
       });
       expect(deletes).toHaveLength(0);

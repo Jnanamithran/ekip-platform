@@ -6,9 +6,12 @@ const { createHash, randomUUID, timingSafeEqual } = require('crypto');
 const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
-const { resolveDocumentFolder } = require('../services/documentFolders');
+const { resolveDocumentFolder, lockDocumentFolders } = require('../services/documentFolders');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
 const { currentLease, runDocumentJob } = require('../services/documentIngestQueue');
+const {
+  documentIndexScopeKey, aclRevisionConditions, queueDocumentIndexOperation, runDocumentIndexOperation,
+} = require('../services/documentIndexOperations');
 const {
   documentAccessWhere,
   qdrantAccessFilter,
@@ -16,6 +19,7 @@ const {
   validateAllowedRoleIds,
   getAuthorizedDocumentIds,
   getAuthorizedDocumentAccess,
+  effectiveDocumentRoles,
 } = require('../services/documentAuthorization');
 
 // AI service base URL (set via env in Docker; default to localhost for dev)
@@ -403,6 +407,7 @@ function hasIngestionServiceKey(req) {
 
 async function documentIndexScope(req, res) {
   if (!hasIngestionServiceKey(req)) return res.status(401).json({ error: 'Invalid service key' });
+  const includeGrants = req.query?.selected === '1';
   try {
     const documents = await prisma.document.findMany({
       where: documentAccessWhere(req.user),
@@ -411,6 +416,12 @@ async function documentIndexScope(req, res) {
         versions: {
           orderBy: { number: 'desc' }, take: 1, select: { id: true, supersedes_id: true },
         },
+        ...(includeGrants && {
+          department_id: true,
+          inherits_folder_permissions: true,
+          allowed_roles: { select: { role_id: true } },
+          folder: { select: { allowed_roles: { select: { role_id: true } } } },
+        }),
       },
     });
     const legacy = documents.filter((document) => !document.index_version);
@@ -442,6 +453,12 @@ async function documentIndexScope(req, res) {
       revisions: Object.fromEntries(documents.map(({ id, access_version }) => [id, access_version])),
       editions: Object.fromEntries(documents.map(({ id, version_number }) => [id, version_number])),
       supersession,
+      ...(includeGrants && {
+        grants: Object.fromEntries(documents.map((document) => [document.id, {
+          department_id: document.department_id,
+          role_ids: effectiveDocumentRoles(document),
+        }])),
+      }),
     });
   } catch (err) {
     console.error('[ai] document index scope failed:', err.message);
@@ -666,15 +683,6 @@ async function ingestDocument({
     targetDepartmentId
   );
   if (access.error) return { status: 400, body: { error: access.error } };
-  const folder = await resolveDocumentFolder(prisma, {
-    workspaceId: user.workspace_id,
-    departmentId: targetDepartmentId,
-    folderPath,
-    roleIds: access.roleIds,
-    user,
-  });
-  if (folder.error) return { status: folder.status, body: { error: folder.error } };
-  const effectiveRoleIds = [...folder.roleIds].sort();
   const filename = path.basename(String(rawFilename).replace(/\\/g, '/'));
   const extension = path.extname(filename).toLowerCase();
   const fileType = extension.slice(1);
@@ -684,12 +692,6 @@ async function ingestDocument({
   const hash = sourceHash(buffer);
   const id = randomUUID();
   const storageKey = `${id}${extension}`;
-  const scope = {
-    department_id: targetDepartmentId,
-    folder_id: folder.folderId,
-    uploaded_by: user.user_id,
-    filename,
-  };
   let savedSource = false;
   async function saveSource() {
     await fs.mkdir(UPLOAD_STORAGE_DIR, { recursive: true });
@@ -699,6 +701,16 @@ async function ingestDocument({
 
   try {
     const result = await prisma.$transaction(async (db) => {
+      if (folderPath) await lockDocumentFolders(db, targetDepartmentId);
+      const folder = await resolveDocumentFolder(db, {
+        workspaceId: user.workspace_id, departmentId: targetDepartmentId,
+        folderPath, roleIds: access.roleIds, user,
+      });
+      if (folder.error) return { error: folder.error, status: folder.status };
+      const effectiveRoleIds = [...folder.roleIds].sort();
+      const scope = {
+        department_id: targetDepartmentId, folder_id: folder.folderId, uploaded_by: user.user_id, filename,
+      };
       // Coordinate concurrent uploads to the same location and grants across backend replicas.
       const lockKey = JSON.stringify([scope, effectiveRoleIds]);
       await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`;
@@ -759,6 +771,7 @@ async function ingestDocument({
       return { document, disposition: 'queued' };
     });
 
+    if (result.error) return { status: result.status, body: { error: result.error } };
     if (result.conflict) {
       return { status: 409, body: { error: 'A version is already queued for this document. Retry after indexing finishes.' } };
     }
@@ -792,7 +805,11 @@ async function ingestDocument({
           ] },
           select: { id: true },
         });
-        if (!referenced) await removeDocumentSource(storageKey);
+        const deleting = !referenced && await prisma.documentIndexOperation.findFirst({
+          where: { kind: 'Delete', storage_keys: { has: storageKey } },
+          select: { document_id: true },
+        });
+        if (!referenced && !deleting) await removeDocumentSource(storageKey);
       } catch (cleanupError) {
         console.error('[ai] could not verify saved source after upload error:', cleanupError.message);
       }
@@ -886,15 +903,8 @@ async function cleanReindexPageImages(documentId, version) {
   );
 }
 
-async function setDocumentVectorAccess(collection, documentId, orgId, roleIds, departmentId) {
-  await writeDocumentVectorPayload(collection, documentId, orgId, {
-    allowed_role_ids: roleIds,
-    ...(departmentId ? { department_id: departmentId } : {}),
-  });
-}
-
-async function writeDocumentVectorPayload(collection, documentId, orgId, payload, version) {
-  const options = version ? { timeout: QDRANT_PUBLISH_TIMEOUT_MS } : undefined;
+async function writeDocumentVectorPayload(collection, documentId, orgId, payload, version, workspaceId) {
+  const options = { timeout: QDRANT_PUBLISH_TIMEOUT_MS };
   try {
     await axios.get(`${QDRANT_URL}/collections/${collection}`, options);
   } catch (err) {
@@ -909,8 +919,11 @@ async function writeDocumentVectorPayload(collection, documentId, orgId, payload
         must: [
           { key: 'document_id', match: { value: documentId } },
           { key: 'org_id', match: { value: orgId } },
+          ...(workspaceId ? [{ key: 'workspace_id', match: { value: workspaceId } }] : []),
           ...(version ? [{ key: 'index_version', match: { value: version } }] : []),
         ],
+        // An older write can still reach Qdrant after its HTTP request times out.
+        ...(!version && { should: aclRevisionConditions(payload.acl_revision) }),
       },
     },
     options
@@ -920,32 +933,58 @@ async function writeDocumentVectorPayload(collection, documentId, orgId, payload
   }
 }
 
-async function writeDocumentAccess(document, orgId, roleIds, departmentId) {
-  const { id } = document;
-
-  // Revoke indexed access before changing the saved roles or department.
-  for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-    await setDocumentVectorAccess(collection, id, orgId, []);
-  }
-
-  const updates = [
-    prisma.documentRoleAccess.deleteMany({ where: { document_id: id } }),
-    prisma.documentRoleAccess.createMany({
+async function replaceDocumentRoles(db, id, roleIds) {
+  await db.documentRoleAccess.deleteMany({ where: { document_id: id } });
+  if (roleIds.length) {
+    await db.documentRoleAccess.createMany({
       data: roleIds.map((role_id) => ({ document_id: id, role_id })),
-    }),
-    prisma.document.update({
-      where: { id },
-      data: {
-        access_version: { increment: 1 },
-        inherits_folder_permissions: false,
-        ...(departmentId !== document.department_id ? { department_id: departmentId } : {}),
-      },
-    }),
-  ];
-  await prisma.$transaction(updates);
+    });
+  }
+}
 
-  for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-    await setDocumentVectorAccess(collection, id, orgId, roleIds, departmentId);
+async function applyDocumentIndexOperation(db, job) {
+  const { document_id: id, org_id: orgId, workspace_id: workspaceId } = job;
+  let operations;
+  if (job.kind === 'Delete') {
+    const scope = { must: [{ key: 'workspace_id', match: { value: workspaceId } }] };
+    operations = [
+      ...DOCUMENT_VECTOR_COLLECTIONS.map((collection) => deleteDocumentVectors(collection, id, orgId, scope)),
+      deleteDocumentPageImages(id),
+      ...job.storage_keys.map(removeDocumentSource),
+    ];
+  } else {
+    const document = await db.document.findFirst({
+      where: { id, department: { workspace: { id: workspaceId, org_id: orgId } } },
+      select: {
+        department_id: true, inherits_folder_permissions: true, access_version: true,
+        allowed_roles: { select: { role_id: true } },
+        folder: { select: { allowed_roles: { select: { role_id: true } } } },
+      },
+    });
+    if (!document) return;
+    const payload = {
+      department_id: document.department_id,
+      allowed_role_ids: effectiveDocumentRoles(document),
+      acl_revision: document.access_version,
+    };
+    operations = DOCUMENT_VECTOR_COLLECTIONS.map((collection) =>
+      writeDocumentVectorPayload(collection, id, orgId, payload, null, workspaceId));
+  }
+  const results = await Promise.allSettled(operations);
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure) throw failure.reason;
+}
+
+async function nextDocumentIndexOperation(scope) {
+  return runDocumentIndexOperation(prisma, applyDocumentIndexOperation, scope);
+}
+
+async function syncDocumentIndex(scope) {
+  try {
+    return await nextDocumentIndexOperation(scope);
+  } catch (error) {
+    console.error('[document-index] deferred propagation:', error.message);
+    return false;
   }
 }
 
@@ -994,172 +1033,87 @@ async function updateDocumentFolderAccess(req, res) {
   const { id } = req.params;
   const { allowed_role_ids: allowedRoleIds } = req.body || {};
   try {
-    const departmentIds = managedFolderDepartments(req.user);
-    const folder = await prisma.documentFolder.findFirst({
-      where: {
-        id,
-        workspace_id: req.user.workspace_id,
-        workspace: { org_id: req.user.org_id },
-        ...(departmentIds && { department_id: { in: departmentIds } }),
-      },
-      select: {
-        id: true,
-        workspace_id: true,
-        department_id: true,
-      },
-    });
-    if (!folder) return res.status(404).json({ error: 'Folder not found' });
-
-    const access = await validateAllowedRoleIds(
-      prisma,
-      allowedRoleIds,
-      req.user,
-      folder.department_id
-    );
-    if (access.error) return res.status(400).json({ error: access.error });
-
-    const allFolders = await prisma.documentFolder.findMany({
-      where: {
-        workspace_id: folder.workspace_id,
-        department_id: folder.department_id,
-      },
-      select: {
-        id: true,
-        parent_folder_id: true,
-        permissions_inherited: true,
-        allowed_roles: { select: { role_id: true } },
-      },
-    });
-    const folderById = new Map(allFolders.map((item) => [item.id, item]));
-    const childIds = new Set([folder.id]);
-    let parents = [folder.id];
-    while (parents.length) {
-      const children = allFolders
-        .filter((item) => parents.includes(item.parent_folder_id) && !childIds.has(item.id))
-        .map((item) => item.id);
-      children.forEach((childId) => childIds.add(childId));
-      parents = children;
-    }
-
-    const rolesByFolder = new Map([[folder.id, access.roleIds]]);
-    for (const folderId of childIds) {
-      if (folderId === folder.id) continue;
-      const child = folderById.get(folderId);
-      const inheritedRoles = child.permissions_inherited
-        ? rolesByFolder.get(child.parent_folder_id) || []
-        : child.allowed_roles.map(({ role_id }) => role_id);
-      rolesByFolder.set(folderId, inheritedRoles);
-    }
-
-    const docs = await prisma.document.findMany({
-      where: {
-        folder_id: { in: [...childIds] },
-        inherits_folder_permissions: true,
-      },
-      select: { id: true, department_id: true, status: true, folder_id: true },
-    });
-    if (docs.some((document) => document.status === 'Processing')) {
-      return res.status(409).json({
-        error: 'Wait for documents in this folder tree to finish processing before changing folder access',
+    const result = await prisma.$transaction(async (db) => {
+      const departmentIds = managedFolderDepartments(req.user);
+      const folder = await db.documentFolder.findFirst({
+        where: {
+          id,
+          workspace_id: req.user.workspace_id,
+          workspace: { org_id: req.user.org_id },
+          ...(departmentIds && { department_id: { in: departmentIds } }),
+        },
+        select: { id: true, workspace_id: true, department_id: true },
       });
-    }
+      if (!folder) return { status: 404, error: 'Folder not found' };
+      await lockDocumentFolders(db, folder.department_id);
 
-    const roleIdsInTree = new Set(access.roleIds);
-    for (const folderId of childIds) {
-      const item = folderById.get(folderId);
-      if (folderId !== folder.id && !item.permissions_inherited) {
-        item.allowed_roles.forEach(({ role_id }) => roleIdsInTree.add(role_id));
-      }
-    }
-    const validRoles = roleIdsInTree.size
-      ? await prisma.organizationRole.findMany({
-          where: {
-            id: { in: [...roleIdsInTree] },
-            org_id: req.user.org_id,
-            scope_review_required: false,
-            OR: [
-              { scope: 'organization' },
-              { scope: 'department', department_id: folder.department_id },
-            ],
-          },
-          select: { id: true },
-        })
-      : [];
-    if (validRoles.length !== roleIdsInTree.size) {
-      return res.status(409).json({ error: 'The folder tree contains an invalid role grant' });
-    }
+      const access = await validateAllowedRoleIds(db, allowedRoleIds, req.user, folder.department_id);
+      if (access.error) return { status: 400, error: access.error };
 
-    for (const document of docs) {
-      for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-        await setDocumentVectorAccess(collection, document.id, req.user.org_id, []);
+      const inherited = await db.documentFolder.findMany({
+        where: {
+          workspace_id: folder.workspace_id, department_id: folder.department_id, permissions_inherited: true,
+        },
+        select: { id: true, parent_folder_id: true },
+      });
+      const folderIds = new Set([id]);
+      for (const parentId of folderIds) {
+        for (const child of inherited) {
+          if (child.parent_folder_id === parentId) folderIds.add(child.id);
+        }
       }
-    }
 
-    const updates = [
-      prisma.documentFolderRoleAccess.deleteMany({ where: { folder_id: folder.id } }),
-      ...(access.roleIds.length ? [prisma.documentFolderRoleAccess.createMany({
-        data: access.roleIds.map((role_id) => ({ folder_id: folder.id, role_id })),
-      })] : []),
-      prisma.documentFolder.update({
-        where: { id: folder.id },
-        data: { permissions_inherited: false },
-      }),
-    ];
-    for (const folderId of childIds) {
-      if (folderId === folder.id || !folderById.get(folderId).permissions_inherited) continue;
-      const inheritedRoles = rolesByFolder.get(folderId) || [];
-      updates.push(prisma.documentFolderRoleAccess.deleteMany({ where: { folder_id: folderId } }));
-      if (inheritedRoles.length) {
-        updates.push(prisma.documentFolderRoleAccess.createMany({
-          data: inheritedRoles.map((role_id) => ({ folder_id: folderId, role_id })),
-        }));
+      const docScope = { folder_id: { in: [...folderIds] }, inherits_folder_permissions: true };
+      const documents = await db.document.findMany({
+        where: docScope,
+        select: { id: true, status: true, access_version: true },
+        orderBy: { id: 'asc' },
+      });
+      if (documents.some(({ status }) => status === 'Processing')) {
+        return { status: 409, error: 'Wait for documents in this folder tree to finish processing before changing folder access' };
       }
-    }
-    for (const document of docs) {
-      const roleIds = rolesByFolder.get(document.folder_id) || [];
-      updates.push(
-        prisma.documentRoleAccess.deleteMany({ where: { document_id: document.id } }),
-        ...(roleIds.length ? [prisma.documentRoleAccess.createMany({
-          data: roleIds.map((role_id) => ({ document_id: document.id, role_id })),
-        })] : []),
-        prisma.document.update({
-          where: { id: document.id },
+
+      await db.documentFolderRoleAccess.deleteMany({ where: { folder_id: { in: [...folderIds] } } });
+      await db.documentFolderRoleAccess.createMany({
+        data: [...folderIds].flatMap((folder_id) => access.roleIds.map((role_id) => ({ folder_id, role_id }))),
+      });
+      await db.documentFolder.update({ where: { id }, data: { permissions_inherited: false } });
+
+      for (const document of documents) {
+        const updated = await db.document.updateMany({
+          where: { ...docScope, id: document.id, access_version: document.access_version, status: { not: 'Processing' } },
           data: { access_version: { increment: 1 } },
-        })
-      );
-    }
-    await prisma.$transaction(updates);
-
-    for (const document of docs) {
-      const roleIds = rolesByFolder.get(document.folder_id) || [];
-      for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-        await setDocumentVectorAccess(
-          collection,
-          document.id,
-          req.user.org_id,
-          roleIds,
-          document.department_id
-        );
+        });
+        if (!updated.count) throw Object.assign(new Error('Document access changed'), { status: 409 });
+        await replaceDocumentRoles(db, document.id, access.roleIds);
+        await queueDocumentIndexOperation(db, documentIndexScopeKey(req.user, document.id), 'Access');
       }
-    }
-    await audit.log(req, 'document.folder_access.update', { type: 'document_folder', id });
-    return res.json({ updated: true, allowed_role_ids: access.roleIds });
-  } catch (err) {
-    console.error('[ai] document folder access update failed:', err.message);
-    return res.status(500).json({
-      code: 'DOCUMENT_FOLDER_ACCESS_SYNC_FAILED',
-      error: 'Folder access may be out of sync. Save the settings again. If the problem persists, contact an administrator.',
+      return { roles: access.roleIds, pending: documents.length > 0 };
     });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    await audit.log(req, 'document.folder_access.update', { type: 'document_folder', id });
+    if (result.pending) res.status(202);
+    return res.json({
+      updated: true, allowed_role_ids: result.roles,
+      ...(result.pending && { index_sync_pending: true }),
+    });
+  } catch (err) {
+    if (err.status === 409 || err.code === 'P2034') {
+      return res.status(409).json({ error: 'Folder access changed. Reload the folder and try again.' });
+    }
+    console.error('[ai] document folder access update failed:', err.message);
+    return res.status(500).json({ error: 'Could not save folder access.' });
   }
 }
 
 async function updateDocumentAccess(req, res) {
   const { id } = req.params;
   const { allowed_role_ids: allowedRoleIds } = req.body || {};
+  const accessWhere = documentAccessWhere(req.user, { manageAccess: true });
   try {
     const document = await prisma.document.findFirst({
-      where: { id, ...documentAccessWhere(req.user, { manageAccess: true }) },
-      select: { id: true, department_id: true, status: true },
+      where: { id, ...accessWhere },
+      select: { id: true, department_id: true, status: true, access_version: true },
     });
     if (!document) return res.status(404).json({ error: 'Document not found' });
     if (document.status === 'Processing') {
@@ -1167,47 +1121,40 @@ async function updateDocumentAccess(req, res) {
     }
     let targetDepartmentId = document.department_id;
     if (req.body?.department_id !== undefined) {
-      const department = await validateDocumentDepartment(
-        prisma,
-        req.user,
-        req.body.department_id
-      );
-      if (department.error) {
-        return res.status(department.status).json({ error: department.error });
-      }
+      const department = await validateDocumentDepartment(prisma, req.user, req.body.department_id);
+      if (department.error) return res.status(department.status).json({ error: department.error });
       targetDepartmentId = department.departmentId;
     }
-    const access = await validateAllowedRoleIds(
-      prisma,
-      allowedRoleIds,
-      req.user,
-      targetDepartmentId
-    );
+    const access = await validateAllowedRoleIds(prisma, allowedRoleIds, req.user, targetDepartmentId);
     if (access.error) return res.status(400).json({ error: access.error });
 
-      for (let attempt = 1; attempt <= 2; attempt += 1) {
-        try {
-          await writeDocumentAccess(document, req.user.org_id, access.roleIds, targetDepartmentId);
-          break;
-        } catch (err) {
-          console.error('[ai] document access synchronization failed', { id, attempt, error: err.message });
-          if (attempt === 2) {
-            return res.status(500).json({
-              code: 'DOCUMENT_ACCESS_SYNC_FAILED',
-              error: 'Document access may be out of sync. Save the access settings again. If the problem persists, ask an administrator to re-index the document using its saved access settings.',
-            });
-          }
-        }
-      }
-      await audit.log(req, 'document.access.update', { type: 'document', id });
-      return res.json({
-        updated: true,
-        allowed_role_ids: access.roleIds,
-        department_id: targetDepartmentId,
+    const scope = documentIndexScopeKey(req.user, id);
+    const saved = await prisma.$transaction(async (db) => {
+      const updated = await db.document.updateMany({
+        where: { id, ...accessWhere, access_version: document.access_version, status: { not: 'Processing' } },
+        data: {
+          access_version: { increment: 1 },
+          inherits_folder_permissions: false,
+          department_id: targetDepartmentId,
+        },
       });
+      if (!updated.count) return false;
+      await replaceDocumentRoles(db, id, access.roleIds);
+      await queueDocumentIndexOperation(db, scope, 'Access');
+      return true;
+    });
+    if (!saved) return res.status(409).json({ error: 'Document changed. Reload the document and try again.' });
+
+    await audit.log(req, 'document.access.update', { type: 'document', id });
+    const synced = await syncDocumentIndex(scope);
+    if (!synced) res.status(202);
+    return res.json({
+      updated: true, allowed_role_ids: access.roleIds, department_id: targetDepartmentId,
+      ...(!synced && { index_sync_pending: true }),
+    });
   } catch (err) {
     console.error('[ai] document access update failed:', err.message);
-      return res.status(500).json({ error: 'Failed to load document access settings. Try again.' });
+    return res.status(500).json({ error: 'Could not save document access.' });
   }
 }
 
@@ -1304,6 +1251,7 @@ async function processIngestAttempt(job, { renew, complete }) {
     where: { id },
     include: {
       allowed_roles: true, department: { include: { workspace: true } },
+      folder: { select: { allowed_roles: { select: { role_id: true } } } },
       versions: { orderBy: { number: 'desc' }, take: 1 },
     },
   });
@@ -1324,7 +1272,7 @@ async function processIngestAttempt(job, { renew, complete }) {
     storage_key: newSource ? document.storage_key : null,
   } : null;
   try {
-    const roleIds = document.allowed_roles.map(({ role_id }) => role_id);
+    const roleIds = effectiveDocumentRoles(document);
     const buffer = await fs.readFile(storedDocumentPath(newSource || document.storage_key));
     const hash = sourceHash(buffer);
     const expectedHash = newSource ? job.replacement_sha256 : document.content_sha256;
@@ -1375,7 +1323,12 @@ async function processIngestAttempt(job, { renew, complete }) {
       ...(replacesIndex && { access_version: { increment: 1 } }),
     }, async () => {
       for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
-        await writeDocumentVectorPayload(collection, id, orgId, { index_pending: false }, version);
+        await writeDocumentVectorPayload(collection, id, orgId, {
+          index_pending: false,
+          department_id: document.department_id,
+          allowed_role_ids: roleIds,
+          acl_revision: (document.access_version ?? 1) + Number(replacesIndex),
+        }, version);
       }
     }, retired, edition);
   } catch (err) {
@@ -1471,11 +1424,18 @@ async function listLegacyDocuments(user, afterId) {
   // Database rows take precedence even when they are outside the current page.
   const candidateIds = [...indexedDocuments.keys()];
   for (let i = 0; i < candidateIds.length; i += 1000) {
+    const ids = candidateIds.slice(i, i + 1000);
     const saved = await prisma.document.findMany({
-      where: { id: { in: candidateIds.slice(i, i + 1000) } },
+      where: { id: { in: ids } },
       select: { id: true },
     });
     for (const { id } of saved) indexedDocuments.delete(id);
+    if (ids.every((id) => !indexedDocuments.has(id))) continue;
+    const pending = await prisma.documentIndexOperation.findMany({
+      where: { org_id: user.org_id, workspace_id: user.workspace_id, kind: 'Delete', document_id: { in: ids } },
+      select: { document_id: true },
+    });
+    for (const { document_id } of pending) indexedDocuments.delete(document_id);
   }
 
   return candidateIds.sort().filter((id) => indexedDocuments.has(id)).map((id) => ({
@@ -1705,7 +1665,7 @@ async function getDocumentPageImage(req, res) {
 
     res.set({
       'Content-Type': 'image/jpeg',
-      'Cache-Control': 'private, max-age=300',
+      'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     });
     res.sendFile(imagePath, (err) => {
@@ -1753,76 +1713,79 @@ async function deleteDocumentPageImages(documentId, shouldDelete = () => true) {
   }
 }
 
+async function hasReadableLegacyPoints(user, id) {
+  const filter = {
+    must: [{ key: 'document_id', match: { value: id } }, ...qdrantAccessFilter(user).must],
+    must_not: [{ key: 'index_pending', match: { value: true } }],
+  };
+  for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
+    try {
+      const { data } = await axios.post(
+        `${QDRANT_URL}/collections/${collection}/points/scroll`,
+        { filter, limit: 1, with_payload: false, with_vector: false },
+        { timeout: 5000 }
+      );
+      if (data.result.points.length) return true;
+    } catch (err) {
+      if (err.response?.status !== 404) throw err;
+    }
+  }
+  return false;
+}
+
 async function deleteDocument(req, res) {
   const { id } = req.params;
-  let document;
-
+  const scope = documentIndexScopeKey(req.user, id);
+  const access = documentAccessWhere(req.user);
   try {
-    document = await prisma.document.findFirst({
-      where: {
-        id,
-        ...documentAccessWhere(req.user),
-      },
+    const document = await prisma.document.findFirst({
+      where: { id, ...access },
       include: {
         ingestion_job: { select: { replacement_storage_key: true } },
         index_cleanups: { select: { storage_key: true } },
       },
     });
-
     if (document?.status === 'Processing') {
       return res.status(409).json({ error: 'Wait for processing to finish before deleting this document' });
     }
 
-    const filter = {
-      must: [
-        { key: 'document_id', match: { value: id } },
-        ...qdrantAccessFilter(req.user).must,
-      ],
-    };
-
-    const existing = await axios.post(
-      `${QDRANT_URL}/collections/ekip_documents/points/scroll`,
-      { filter, limit: 1, with_payload: false, with_vector: false }
-    );
-    const hasIndexedChunks = existing.data.result.points.length > 0;
-
-    if (!document && !hasIndexedChunks) {
-      return res.status(404).json({ error: 'Document not found' });
-    }
-
-    for (const collection of VISUAL_VECTOR_COLLECTIONS) {
-      await deleteDocumentVectors(collection, id, req.user.org_id);
-    }
-
-    await deleteDocumentPageImages(id);
-
-    if (hasIndexedChunks) {
-      const deletion = await axios.post(
-        `${QDRANT_URL}/collections/ekip_documents/points/delete?wait=true`,
-        { filter }
-      );
-      if (deletion.data.status !== 'ok') {
-        throw new Error('Qdrant did not confirm document deletion');
-      }
-    }
-
     if (document) {
-      const storageKeys = new Set([
+      const storageKeys = [...new Set([
         document.storage_key,
         document.ingestion_job?.replacement_storage_key,
-        ...(document.index_cleanups || []).map(({ storage_key }) => storage_key),
-      ]);
-      for (const key of storageKeys) {
-        await removeDocumentSource(key);
+        ...document.index_cleanups.map(({ storage_key }) => storage_key),
+      ].filter(Boolean))];
+      const deleted = await prisma.$transaction(async (db) => {
+        const removed = await db.document.deleteMany({
+          where: { id, ...access, access_version: document.access_version, status: { not: 'Processing' } },
+        });
+        if (!removed.count) return false;
+        await queueDocumentIndexOperation(db, scope, 'Delete', storageKeys);
+        return true;
+      });
+      if (!deleted) return res.status(409).json({ error: 'Document changed. Reload the document and try again.' });
+    } else {
+      const saved = await prisma.document.findUnique({ where: { id }, select: { id: true } });
+      if (saved || !await hasReadableLegacyPoints(req.user, id)) {
+        return res.status(404).json({ error: 'Document not found' });
       }
-      await prisma.document.delete({ where: { id: document.id } });
+      // A retry against stale legacy points must preserve any queued source-file cleanup.
+      const created = await prisma.documentIndexOperation.createMany({
+        data: { ...scope, kind: 'Delete', revision: randomUUID() },
+        skipDuplicates: true,
+      });
+      if (!created.count) return res.status(404).json({ error: 'Document not found' });
     }
 
     await audit.log(req, 'document.delete', { type: 'document', id, label: document?.filename });
-    res.json({ message: 'Document deleted', id });
+    const synced = await syncDocumentIndex(scope);
+    if (!synced) res.status(202);
+    return res.json({
+      message: 'Document deleted', id, ...(!synced && { index_sync_pending: true }),
+    });
   } catch (err) {
     console.error('[ai] /documents/:id delete failed:', err.message);
-    res.status(500).json({ error: 'Failed to delete document' });
+    return res.status(500).json({ error: 'Failed to delete document' });
   }
 }
 
@@ -1906,6 +1869,7 @@ module.exports = {
   validateAllowedRoleIds,
   reindexDocument,
   nextDocumentIngestion,
+  nextDocumentIndexOperation,
   updateIngestionProgress,
   listDocuments,
   previewDocument,

@@ -182,6 +182,12 @@ async function getAuthorizedDocumentAccess(prisma, user, documentIds, { includeE
   });
 }
 
+function effectiveDocumentRoles(document) {
+  const grants = document.inherits_folder_permissions && document.folder
+    ? document.folder.allowed_roles : document.allowed_roles;
+  return grants.map(({ role_id }) => role_id);
+}
+
 module.exports = {
   documentAccessWhere,
   qdrantAccessFilter,
@@ -189,4 +195,5 @@ module.exports = {
   validateAllowedRoleIds,
   getAuthorizedDocumentIds,
   getAuthorizedDocumentAccess,
+  effectiveDocumentRoles,
 };

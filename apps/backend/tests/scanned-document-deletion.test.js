@@ -14,10 +14,14 @@ const mockDb = {
   organizationRole: { findMany: jest.fn() },
   document: {
     create: jest.fn(), update: jest.fn(), findFirst: jest.fn(),
-    delete: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn(),
+    deleteMany: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn(),
   },
   documentIngestJob: { findFirst: jest.fn(), updateMany: jest.fn() },
   documentIndexCleanup: { findFirst: jest.fn() },
+  documentIndexOperation: {
+    findUnique: jest.fn(), upsert: jest.fn(),
+    updateMany: jest.fn().mockResolvedValue({ count: 1 }), deleteMany: jest.fn(),
+  },
   documentVersion: { create: jest.fn() },
   $queryRaw: jest.fn(),
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
@@ -93,7 +97,7 @@ test('deleting an indexed scan leaves search working with the remaining evidence
   mockDb.organizationRole.findMany.mockResolvedValue([{ id: 'role-owner' }]);
   mockDb.document.create.mockImplementation(async ({ data }) => {
     scanId = data.id;
-    documents.set(scanId, data);
+    documents.set(scanId, { ...data, index_cleanups: [] });
     return data;
   });
   const updateDocument = async ({ where, data }) => {
@@ -120,7 +124,12 @@ test('deleting an indexed scan leaves search working with the remaining evidence
       access_version: documents.get(id).access_version || 1,
     }))
   );
-  mockDb.document.delete.mockImplementation(async ({ where }) => documents.delete(where.id));
+  mockDb.document.deleteMany.mockImplementation(async ({ where }) => ({
+    count: Number(documents.delete(where.id)),
+  }));
+  mockDb.documentIndexOperation.upsert.mockImplementation(async ({ create }) => {
+    mockDb.documentIndexOperation.findUnique.mockResolvedValue(create);
+  });
   mockDb.aiAnswerHistory.create.mockResolvedValue({ id: 'answer-1' });
   axios.get.mockResolvedValue({ data: { status: 'ok' } });
   axios.post.mockImplementation(async (url, body) => {

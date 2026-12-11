@@ -26,6 +26,83 @@ def chunk(document_id):
     )
 
 
+def test_dense_and_bm25_use_live_grants_while_vector_metadata_is_stale(monkeypatch):
+    qdrant = QdrantClient(":memory:")
+    reader_scope = {
+        "org_id": "org", "workspace_id": "workspace", "department_id": "ops",
+        "role_id": "reader", "allowed_role_ids": ["reader"],
+    }
+    revisions = {"retained": 2, "staff-guide": 1, "meeting-room": 1}
+    scope = IndexScope(exclude=[], revisions=revisions, grants={
+        "retained": {"department_id": "ops", "role_ids": ["reader"]},
+        "staff-guide": {"department_id": "ops", "role_ids": ["other"]},
+        "meeting-room": {"department_id": "ops", "role_ids": ["other"]},
+    })
+    reader = RBACContext(**reader_scope, index_scope=scope)
+    manager = RBACContext(**{**reader_scope, "is_owner": True})
+    try:
+        monkeypatch.setattr(service, "get_client", lambda: qdrant)
+        monkeypatch.setattr(rbac_filter, "get_client", lambda: qdrant)
+        monkeypatch.setattr(service, "embed_texts", lambda _: [[1.0]])
+        qdrant.create_collection(service.COLLECTION_NAME, vectors_config=models.VectorParams(
+            size=1, distance=models.Distance.COSINE,
+        ))
+        qdrant.upsert(service.COLLECTION_NAME, [
+            models.PointStruct(id=str(uuid4()), vector=[1.0], payload={
+                **reader_scope, "document_id": name, "filename": f"{name}.txt",
+                "page_num": 1, "text": text, "allowed_role_ids": indexed_roles, "org_id": org,
+            }) for name, text, indexed_roles, org in [
+                ("revoked", "Archived travel reimbursement is private.", ["reader"], "org"),
+                ("deleted", "Deleted travel reimbursement details.", ["reader"], "org"),
+                ("retained", "Travel reimbursement requires receipts.", ["old-role"], "org"),
+                ("staff-guide", "Uniforms are available from reception.", ["reader"], "org"),
+                ("meeting-room", "Meeting rooms have projectors.", ["reader"], "org"),
+                ("retained", "Travel reimbursement from a different tenant.", ["reader"], "foreign-org"),
+            ]
+        ])
+        query = "travel reimbursement"
+        dense = service._dense_search(query, reader, 5)
+        sparse = service.sparse_retrieve(query, reader, 5)
+        assert {chunk.document_id for chunk in dense} == set(revisions)
+        assert [chunk.document_id for chunk in sparse] == ["retained"]
+        assert {chunk.text for chunk in dense if chunk.document_id == "retained"} == {
+            "Travel reimbursement requires receipts.",
+        }
+        assert [chunk.document_id for chunk in service._dense_search(query, reader, 5, within=manager)] == ["retained"]
+
+        reader.index_scope = IndexScope(exclude=[], revisions={})
+        assert service._dense_search(query, reader, 5) == []
+        assert service.sparse_retrieve(query, reader, 5) == []
+    finally:
+        qdrant.close()
+
+
+def test_delayed_acl_write_cannot_restore_an_old_role():
+    qdrant = QdrantClient(":memory:")
+    try:
+        collection = service.COLLECTION_NAME
+        qdrant.create_collection(collection, vectors_config=models.VectorParams(size=1, distance=models.Distance.COSINE))
+        point = models.PointStruct(id=str(uuid4()), vector=[1.0], payload={
+            "document_id": "doc", "org_id": "org", "workspace_id": "workspace",
+            "allowed_role_ids": ["revoked-role", "retained-role"],
+        })
+        qdrant.upsert(collection, [point])
+        for revision, roles in [(3, ["retained-role"]), (2, ["revoked-role", "retained-role"])]:
+            qdrant.set_payload(collection, {"acl_revision": revision, "allowed_role_ids": roles}, points=models.Filter(
+                must=[models.FieldCondition(key=key, match=models.MatchValue(value=value))
+                      for key, value in [("document_id", "doc"), ("org_id", "org"), ("workspace_id", "workspace")]],
+                should=[
+                    models.IsEmptyCondition(is_empty=models.PayloadField(key="acl_revision")),
+                    models.FieldCondition(key="acl_revision", range=models.Range(lte=revision)),
+                ],
+            ))
+        [stored] = qdrant.retrieve(collection, ids=[point.id])
+        assert stored.payload["acl_revision"] == 3
+        assert stored.payload["allowed_role_ids"] == ["retained-role"]
+    finally:
+        qdrant.close()
+
+
 def setup_pipeline(monkeypatch, chunks, authorization_responses):
     generated_context = []
     monkeypatch.setattr(main, "hybrid_retrieve", lambda **_: chunks)

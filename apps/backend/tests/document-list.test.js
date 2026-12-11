@@ -1,7 +1,8 @@
 jest.mock('axios');
 jest.mock('@prisma/client', () => {
   const document = { findMany: jest.fn() };
-  return { PrismaClient: jest.fn(() => ({ document })) };
+  const documentIndexOperation = { findMany: jest.fn().mockResolvedValue([]) };
+  return { PrismaClient: jest.fn(() => ({ document, documentIndexOperation })) };
 });
 
 const axios = require('axios');

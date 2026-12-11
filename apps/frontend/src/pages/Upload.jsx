@@ -344,7 +344,7 @@ export default function Upload() {
     setFolderAccessSaving(true);
     setFolderAccessError("");
     try {
-      await updateDocumentFolderAccess(folderAccessEdit.id, folderAccessRoleIds);
+      const result = await updateDocumentFolderAccess(folderAccessEdit.id, folderAccessRoleIds);
       setFolders((current) => current.map((folder) => folder.id === folderAccessEdit.id
         ? {
           ...folder,
@@ -352,7 +352,9 @@ export default function Upload() {
           allowed_role_ids: folderAccessRoleIds,
         }
         : folder));
-      setNotice(`Folder access updated for "${folderAccessEdit.relative_path}".`);
+      setNotice(result.index_sync_pending
+        ? 'Folder access updated. Index synchronization queued.'
+        : `Folder access updated for "${folderAccessEdit.relative_path}".`);
       setFolderAccessEdit(null);
       await refreshDocuments();
     } catch (error) {
@@ -387,8 +389,9 @@ export default function Upload() {
     setDeletingIds((prev) => [...prev, document.id]);
     setDeleteError("");
     try {
-      await deleteDocument(document.id);
+      const result = await deleteDocument(document.id);
       setUploads((current) => current.filter((u) => u.id !== document.id));
+      if (result.index_sync_pending) setNotice('Document deleted. Index cleanup queued.');
     } catch (err) {
       setDeleteError(err.message || "Delete failed");
     } finally {
@@ -447,11 +450,13 @@ export default function Upload() {
     setAccessSaving(true);
     setAccessError("");
     try {
-      await updateDocumentAccess(accessEdit.id, {
+      const result = await updateDocumentAccess(accessEdit.id, {
         allowed_role_ids: accessRoleIds,
         department_id: accessDepartmentId,
       });
-      setNotice(`Access updated for "${accessEdit.filename}".`);
+      setNotice(result.index_sync_pending
+        ? 'Document access updated. Index synchronization queued.'
+        : `Access updated for "${accessEdit.filename}".`);
       setAccessEdit(null);
       await refreshDocuments();
     } catch (error) {

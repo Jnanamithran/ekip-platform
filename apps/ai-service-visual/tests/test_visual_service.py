@@ -868,6 +868,37 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
         qdrant.close()
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_visual_search_uses_live_grants_during_index_propagation(client, monkeypatch, legacy):
+    qdrant = QdrantClient(":memory:")
+    query = torch.eye(128)[:1]
+    monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: qdrant)
+    monkeypatch.setattr(colpali_embedder, "embed_query", lambda _: query)
+    collection = colpali_embedder.LEGACY_VISUAL_COLLECTION if legacy else colpali_embedder.VISUAL_COLLECTION
+    try:
+        if legacy:
+            qdrant.create_collection(collection, vectors_config=VectorParams(size=128, distance=Distance.COSINE))
+        else:
+            colpali_embedder.ensure_visual_collection()
+        qdrant.upsert(collection, [PointStruct(
+            id=str(uuid4()), vector=query[0].tolist() if legacy else query.tolist(),
+            payload={
+                **RBAC_INFO, "allowed_role_ids": old_roles, "document_id": name,
+                "filename": f"{name}.pdf", "page_num": 1, "image_path": f"{name}.jpg",
+            },
+        ) for name, old_roles in [
+            ("revoked", ["role-1"]), ("deleted", ["role-1"]), ("retained", ["old-role"]),
+        ]])
+        stale = client.post("/visual/search", json=SEARCH_REQUEST, headers=AUTH_HEADERS).json()
+        assert {row["document_id"] for row in stale["results"]} == {"revoked", "deleted"}
+        active = client.post("/visual/search", json={
+            **SEARCH_REQUEST, "index_scope": {"exclude": [], "revisions": {"retained": 2}},
+        }, headers=AUTH_HEADERS).json()
+        assert [row["document_id"] for row in active["results"]] == ["retained"]
+    finally:
+        qdrant.close()
+
+
 def test_large_visual_ingest_opens_pdf_once_and_closes_it(monkeypatch, tmp_path):
     pdf_path = tmp_path / "large.pdf"
     page_count = 500

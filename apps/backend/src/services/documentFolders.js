@@ -89,4 +89,9 @@ async function resolveDocumentFolder(prisma, {
   return { folderId: parent.id, roleIds: inheritedRoleIds };
 }
 
-module.exports = { folderSegments, resolveDocumentFolder };
+async function lockDocumentFolders(db, departmentId) {
+  const key = JSON.stringify(['document-folders', departmentId]);
+  await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text`;
+}
+
+module.exports = { folderSegments, resolveDocumentFolder, lockDocumentFolders };
