@@ -7,20 +7,54 @@ input consistent with PDF's page-based structure.
 """
 
 from docx import Document
+from docx.oxml.ns import qn
+from docx.text.run import Run
 from ..schema import IngestResult, PageContent, FileType
 
 PARAGRAPHS_PER_BLOCK = 15  # tune based on avg paragraph length
 
 
+def _style_hidden(style) -> bool | None:
+    seen = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        if style.font.hidden is not None:
+            return style.font.hidden
+        style = style.base_style
+    return None
+
+
 def parse_docx(file_path: str, filename: str) -> IngestResult:
     doc = Document(file_path)
+    defaults = doc.styles.element.xpath("./w:docDefaults/w:rPrDefault/w:rPr/w:vanish")
+    default_hidden = bool(defaults) and defaults[0].get(qn("w:val"), "true") not in {"0", "false", "off"}
+    hidden_text = False
+
+    def visible_paragraph(paragraph):
+        nonlocal hidden_text
+        styles_hidden = _style_hidden(paragraph.style)
+        parts = []
+        for element in paragraph.iter_inner_content():
+            runs = [element] if isinstance(element, Run) else element.runs
+            for run in runs:
+                hidden = run.font.hidden
+                if hidden is None:
+                    hidden = _style_hidden(run.style)
+                if hidden is None:
+                    hidden = styles_hidden if styles_hidden is not None else default_hidden
+                if hidden:
+                    hidden_text |= bool(run.text.strip())
+                else:
+                    parts.append(run.text)
+        return "".join(parts)
 
     # Include table content too — tables often carry key data (specs, pricing)
-    paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+    paragraphs = [text for p in doc.paragraphs if (text := visible_paragraph(p).strip())]
 
     for table in doc.tables:
         for row in table.rows:
-            row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
+            cells = ["\n".join(visible_paragraph(p) for p in cell.paragraphs).strip() for cell in row.cells]
+            row_text = " | ".join(filter(None, cells))
             if row_text:
                 paragraphs.append(row_text)
 
@@ -32,11 +66,15 @@ def parse_docx(file_path: str, filename: str) -> IngestResult:
         pages.append(PageContent(page_num=page_num, text=block_text))
 
     is_empty = len(pages) == 0 or sum(p.char_count for p in pages) < 20
+    warning = " ".join(filter(None, (
+        "Document appears empty or unreadable." if is_empty else None,
+        "Hidden Word text was omitted." if hidden_text else None,
+    ))) or None
 
     return IngestResult(
         filename=filename,
         file_type=FileType.DOCX,
         pages=pages,
         is_scanned_or_empty=is_empty,
-        warning="Document appears empty or unreadable." if is_empty else None,
+        warning=warning,
     )

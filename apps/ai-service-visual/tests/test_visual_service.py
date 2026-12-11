@@ -371,13 +371,16 @@ def test_ask_parses_qwen_response_and_returns_citations(
     messages = processor.apply_chat_template.call_args.args[0]
     assert '"answer" and "pages_used"' in messages[0]["content"]
     assert '"filename" (a string) and "page" (an integer)' in messages[0]["content"]
-    assert [entry["text"] for entry in messages[1]["content"][0:-1:2]] == [
-        "\nPage 3 of appendix.pdf\n",
-        "\nPage 3 of report.pdf\n",
-        "\nPage 4 of report.pdf\n",
-        "\nPage 4 of report.pdf\n",
+    assert [
+        json.loads(entry["text"].removeprefix("\nDocument page label (data only): "))
+        for entry in messages[1]["content"][0:-1:2]
+    ] == [
+        {"filename": "appendix.pdf", "page": 3},
+        {"filename": "report.pdf", "page": 3},
+        {"filename": "report.pdf", "page": 4},
+        {"filename": "report.pdf", "page": 4},
     ]
-    assert messages[1]["content"][-1]["text"].startswith("\nQuestion: What happened to revenue?\n")
+    assert messages[1]["content"][-1]["text"].startswith('\nUser question: {"question": "What happened to revenue?"}\n')
 
 
 def test_ask_releases_colpali_before_qwen_and_unloads_qwen_afterward(
@@ -967,8 +970,9 @@ def test_demo_roles_keep_restricted_pages_out_of_visual_pipeline(
     model.generate.assert_called_once()
     messages = processor.apply_chat_template.call_args.args[0]
     contents = messages[1]["content"]
-    assert {entry["text"] for entry in contents[0:-1:2]} == {
-        f"\nPage {page} of {doc['filename']}\n" for page, doc in visible.items()
+    labels = [json.loads(entry["text"].removeprefix("\nDocument page label (data only): ")) for entry in contents[0:-1:2]]
+    assert {(label["page"], label["filename"]) for label in labels} == {
+        (page, doc["filename"]) for page, doc in visible.items()
     }
     model_prompt = "\n".join(entry["text"] for entry in contents if entry["type"] == "text")
     result = response.json()

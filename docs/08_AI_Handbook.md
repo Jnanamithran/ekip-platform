@@ -34,6 +34,8 @@ Content is split into word-based chunks without crossing page boundaries.
 Chunks are embedded and stored in the `ekip_documents` Qdrant collection with
 citation metadata and access-control payload fields.
 
+PDF extraction omits nonpainting and fully transparent text. DOCX extraction respects hidden runs and their styles. XLSX extraction skips hidden sheets, rows, columns, and values with the hide-all number format. Ingestion reports these omissions and removes recognizable model-directed instructions while retaining normal document procedures. Re-index previously uploaded files to apply parser-level filtering to their stored chunks.
+
 For scanned/image-based PDFs, the AI service can forward the file to the visual
 service's `POST /visual/ingest`. Visual indexing failures are logged and do
 not necessarily prevent text ingestion from completing.
@@ -53,6 +55,7 @@ The `/ask` flow:
 The text service returns only quotations that the backend can verify are
 present in the retrieved chunks; malformed or unsupported quotations produce
 an abstention. It does not return a generated paraphrase as factual prose.
+The generation prompt separates the question from retrieved document data in JSON. It omits recognizable model-directed text from legacy chunks and verifies each quote against both the supplied excerpt and the original chunk. Visual page labels are also JSON data, paired with their page images.
 Visual Q&A still uses the local vision model on retrieved page images and
 requires a source-page citation, but its generated interpretation is not
 machine-verified against OCR text.

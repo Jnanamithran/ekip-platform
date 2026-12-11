@@ -19,6 +19,8 @@ Keep the corpus digest, `k`, prompt limits, model versions and hardware fixed wh
 
 Use `--fixture apps/ai-service/tests/fixtures/demo_corpus` to run the versioned, mixed-format corpus with its own questions and access grants. [Demo corpus and expected results](../apps/ai-service/tests/fixtures/demo_corpus/README.md)
 
+The saved live report records the prompt hashes from its original run. Live runs with the structured document-data prompt use a different generation prompt hash and form a separate measurement series.
+
 ## Scoring
 
 - Recall@4 averages the fraction of gold passages in the top four authorized candidates before reranking, across answerable and conflicting cases. Conflict coverage requires every side in the top four.

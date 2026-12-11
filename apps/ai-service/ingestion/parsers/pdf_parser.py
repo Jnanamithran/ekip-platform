@@ -88,6 +88,37 @@ def try_ocr_page(pdf_path: str, page_num: int, doc=None) -> str:
         return ""
 
 
+def _visible_page_text(page) -> tuple[str, bool]:
+    text = page.get_text("text").strip()
+    if not text:
+        return text, False
+
+    hidden, visible = set(), set()
+    for span in page.get_texttrace():
+        glyphs = hidden if span["type"] == 3 or span["opacity"] == 0 else visible
+        glyphs.update((round(x, 2), round(y, 2), code) for code, _, (x, y), _ in span["chars"])
+    invisible = hidden - visible
+    if not invisible:
+        return text, False
+
+    # Match native text to the paint trace by glyph and origin. Keep glyphs
+    # painted at an overlapping position and avoid processing embedded images.
+    flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    lines = []
+    for block in page.get_text("rawdict", flags=flags)["blocks"]:
+        for line in block.get("lines", []):
+            kept = []
+            for span in line["spans"]:
+                for glyph in span["chars"]:
+                    char = glyph["c"]
+                    x, y = glyph["origin"]
+                    if len(char) != 1 or (round(x, 2), round(y, 2), ord(char)) not in invisible:
+                        kept.append(char)
+            if kept:
+                lines.append("".join(kept))
+    return "\n".join(lines).strip(), True
+
+
 def parse_pdf(file_path: str, filename: str) -> IngestResult:
     scan_ratio_threshold = float(os.getenv("PDF_SCANNED_PAGE_RATIO_THRESHOLD", "0.30"))
     if not 0 <= scan_ratio_threshold <= 1:
@@ -95,11 +126,13 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
 
     pages = []
     scanned_page_count = 0
+    hidden_text = False
 
     doc = pymupdf.open(file_path)
     try:
         for page_num, page in enumerate(doc, start=1):
-            text = page.get_text("text").strip()
+            text, hidden_on_page = _visible_page_text(page)
+            hidden_text |= hidden_on_page
             # Blank pages have no drawing operations and do not count as scans.
             if len(text) < SCANNED_DOC_CHAR_THRESHOLD and page.get_bboxlog():
                 scanned_page_count += 1
@@ -126,6 +159,8 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
             if scanned_page_count
             else "No searchable content was extracted from this PDF."
         )
+    if hidden_text:
+        warning = " ".join(filter(None, (warning, "Invisible PDF text was omitted.")))
 
     return IngestResult(
         filename=filename,
