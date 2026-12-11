@@ -4,6 +4,8 @@ jest.mock('@prisma/client', () => ({
     aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
     aiAnswerHistory: { create: jest.fn() },
     document: { findMany: jest.fn() },
+    user: { findUnique: jest.fn() },
+    $transaction: jest.fn(),
     auditLog: { create: jest.fn() },
   }),
 }));
@@ -26,6 +28,12 @@ function response() {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  prisma.$transaction.mockImplementation((read) => read(prisma));
+  prisma.user.findUnique.mockResolvedValue({
+    id: 'user', active: true, role_id: 'owner-role', department_id: 'department',
+    role: { scope: 'organization', permissions: [] },
+    department: { workspace_id: 'workspace', workspace: { org_id: 'org', organization: { owner_user_id: 'user' } } },
+  });
   prisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history' });
   prisma.document.findMany.mockResolvedValue([
     { id: 'doc-a', access_version: 1 },

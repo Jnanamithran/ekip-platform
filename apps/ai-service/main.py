@@ -254,8 +254,9 @@ async def authorize_document_context(
             f'{backend_url}{endpoint}', json=payload, headers=headers,
         )
         response.raise_for_status()
-    documents = response.json().get('documents')
-    if not isinstance(documents, dict) or any(
+    payload = response.json()
+    documents = payload.get('documents') if isinstance(payload, dict) else None
+    if not isinstance(documents, dict) or not documents.keys() <= set(document_ids) or any(
         not isinstance(document_id, str)
         or not isinstance(version, int)
         or isinstance(version, bool)
@@ -383,26 +384,28 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             stage=stage,
         )
 
+    async def authorize_chunks(candidates):
+        ids = sorted({chunk.document_id for chunk in candidates if chunk.document_id})
+        try:
+            return await authorize_document_context(token, ids)
+        except (httpx.HTTPError, ValueError) as error:
+            raise HTTPException(503, 'Document authorization is unavailable') from error
+
     # --- Step 6: hybrid retrieval (dense + sparse + RRF fusion) ---
     # Runs in a thread: Qdrant network calls + embedding encode are blocking.
     await update_search('Searching your authorized documents')
     chunks = await asyncio.to_thread(
         hybrid_retrieve, query=query, rbac=rbac, top_k=12
     )
-    initial_versions = await authorize_document_context(
-        token,
-        sorted({chunk.document_id for chunk in chunks if chunk.document_id}),
-    )
+    await update_search('Ranking relevant passages')
+    initial_versions = await authorize_chunks(chunks)
     chunks = [chunk for chunk in chunks if chunk.document_id in initial_versions]
 
     # --- Step 7: cross-encoder rerank ---
     # CPU-bound model inference — offload so the event loop stays free.
-    await update_search(f'Ranking {len(chunks)} relevant passages')
     reranked = await asyncio.to_thread(rerank, query=query, chunks=chunks, top_n=4)
-    latest_versions = await authorize_document_context(
-        token,
-        sorted({chunk.document_id for chunk in reranked if chunk.document_id}),
-    )
+    await update_search('Drafting an answer from the selected passages')
+    latest_versions = await authorize_chunks(reranked)
     context_versions = {
         document_id: latest_versions[document_id]
         for document_id in {chunk.document_id for chunk in reranked}
@@ -416,7 +419,6 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
 
     # --- Step 8: Ollama LLM generation ---
     # Ollama chat is a blocking HTTP call — run off the event loop.
-    await update_search('Drafting an answer from the selected passages')
     generation_result = await asyncio.to_thread(
         generate_answer,
         query=query,

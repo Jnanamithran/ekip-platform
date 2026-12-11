@@ -7,6 +7,7 @@ const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
 const { resolveDocumentFolder } = require('../services/documentFolders');
+const { principalSelect, principalFromUser } = require('../services/userPrincipal');
 const {
   documentAccessWhere,
   qdrantAccessFilter,
@@ -218,6 +219,21 @@ async function askSql(req, res) {
 
 // --- Ask a question (full RAG pipeline) ---
 
+async function currentAskDocumentAccess(user, documentIds) {
+  if (!documentIds.length) return [];
+
+  return prisma.$transaction(async (db) => {
+    const record = await db.user.findUnique({ where: { id: user.user_id }, select: principalSelect });
+    if (!record?.active) return [];
+    const current = principalFromUser(record);
+    if (current.org_id !== user.org_id || current.workspace_id !== user.workspace_id ||
+        (!current.is_owner && (current.role_scope_review_required || !current.permissions.includes('documents:search')))) {
+      return [];
+    }
+    return getAuthorizedDocumentAccess(db, current, documentIds);
+  }, { isolationLevel: 'RepeatableRead' });
+}
+
 async function ask(req, res) {
   let auditEntry;
   let failureMessage = 'Failed to start search';
@@ -288,11 +304,8 @@ async function ask(req, res) {
     if (citedDocumentIds.some((id) => !contextDocumentIds.includes(id))) {
       return res.status(502).json({ error: 'AI service cited a document outside the authorized context' });
     }
-    const authorizedDocuments = await getAuthorizedDocumentAccess(
-      prisma,
-      req.user,
-      contextDocumentIds
-    );
+    failureMessage = 'Could not verify document access before releasing the answer';
+    const authorizedDocuments = await currentAskDocumentAccess(req.user, contextDocumentIds);
     const authorizedVersions = new Map(
       authorizedDocuments.map((document) => [document.id, document.access_version])
     );
