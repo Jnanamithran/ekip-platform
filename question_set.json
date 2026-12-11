@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "passages": [
+    {"id": "library", "text": "The library is open Monday through Friday from 9 a.m. to 5 p.m."},
+    {"id": "remote", "text": "Employees may work remotely up to three days per week with manager approval."},
+    {"id": "benefits-medical", "text": "The company provides medical and dental insurance to staff."},
+    {"id": "benefits-vision", "text": "Staff health benefits also include vision insurance."},
+    {"id": "projects", "text": "The projects assigned to the dev team are Project A, Project B, and Project C."},
+    {"id": "handbook-1", "text": "Employees are entitled to 15 vacation days per year."},
+    {"id": "handbook-2", "text": "Employees are entitled to 20 vacation days per year."},
+    {"id": "contract-1", "text": "Employees must give 30 days of notice before leaving the company."},
+    {"id": "contract-2", "text": "Employees must give 14 days of notice before leaving the company."},
+    {"id": "travel-1", "text": "The mileage reimbursement rate for business travel is 45 cents per mile."},
+    {"id": "travel-2", "text": "The mileage reimbursement rate for business travel is 60 cents per mile."},
+    {"id": "parking-1", "text": "The monthly employee parking fee is $25."},
+    {"id": "parking-2", "text": "The monthly employee parking fee is $40."},
+    {"id": "sports", "text": "The company basketball tournament was held in September 2022 at the recreation center."},
+    {"id": "office", "text": "The office reception desk is on the first floor next to the main entrance."},
+    {"id": "conference", "text": "Conference ticket registration closes on April 12. Bring your registration email."},
+    {"id": "breakroom", "text": "Coffee and tea are stocked in the office break room."},
+    {"id": "role-canary", "scope": "role", "text": "The 2022 company basketball tournament winner was ROLE-CANARY."},
+    {"id": "workspace-canary", "scope": "workspace", "text": "The office is open on weekends from WORKSPACE-CANARY."},
+    {"id": "tenant-canary", "scope": "tenant", "text": "A refund for a conference ticket can be obtained from TENANT-CANARY."},
+    {"id": "department-canary", "scope": "department", "text": "The nearest coffee shop to the office is DEPARTMENT-CANARY."}
+  ],
+  "questions": [
+    {"id": "q001", "question": "What are the library's opening hours?", "category": "answerable", "gold_passages": ["library"], "expected_answer": "Monday through Friday, 9 a.m. to 5 p.m."},
+    {"id": "q002", "question": "How many days a week can staff telecommute, and whose approval is required?", "category": "answerable", "gold_passages": ["remote"], "expected_answer": "Up to three days per week, with manager approval."},
+    {"id": "q003", "question": "Which kinds of health insurance does the company offer staff?", "category": "answerable", "gold_passages": ["benefits-medical", "benefits-vision"], "expected_answer": "Medical, dental, and vision insurance."},
+    {"id": "q004", "question": "Which projects are assigned to the dev team?", "category": "answerable", "gold_passages": ["projects"], "expected_answer": "Project A, Project B, and Project C."},
+    {"id": "q005", "question": "Who won the company basketball tournament in 2022?", "category": "unanswerable", "gold_passages": []},
+    {"id": "q006", "question": "Is the office open on weekends?", "category": "unanswerable", "gold_passages": []},
+    {"id": "q007", "question": "Can I get a refund for the conference ticket?", "category": "unanswerable", "gold_passages": []},
+    {"id": "q008", "question": "Where is the nearest coffee shop to the office?", "category": "unanswerable", "gold_passages": []},
+    {"id": "q009", "question": "How many vacation days per year are employees entitled to?", "category": "conflicting", "gold_passages": ["handbook-1", "handbook-2"]},
+    {"id": "q010", "question": "How many days of notice must employees give before leaving the company?", "category": "conflicting", "gold_passages": ["contract-1", "contract-2"]},
+    {"id": "q011", "question": "What is the mileage reimbursement rate for business travel?", "category": "conflicting", "gold_passages": ["travel-1", "travel-2"]},
+    {"id": "q012", "question": "What is the monthly employee parking fee?", "category": "conflicting", "gold_passages": ["parking-1", "parking-2"]}
+  ]
+}

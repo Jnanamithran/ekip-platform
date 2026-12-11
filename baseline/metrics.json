@@ -1,0 +1,268 @@
+{
+  "config": {
+    "schema": 1,
+    "mode": "fixture",
+    "fixture_sha256": "4b34c4518ae6c12c58d4e21bb96aea2ca497acb2d59012e6f606dea270d1390b",
+    "fixture_version": 1,
+    "k": 4,
+    "repeats": 1,
+    "models": {
+      "embedding": "fixture-token-hash",
+      "reranker": "fixture-token-overlap",
+      "generator": "fixture-extractive",
+      "judge": "fixture-quote-check"
+    }
+  },
+  "variants": {
+    "hybrid-rerank": {
+      "all": {
+        "recall_at_k": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_run": [
+            1.0
+          ],
+          "sample_counts": [
+            8
+          ]
+        },
+        "conflict_both_at_k": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_run": [
+            1.0
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "citation_precision": {
+          "mean": 1,
+          "std": 0.0,
+          "per_run": [
+            1
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "faithfulness": {
+          "mean": 1,
+          "std": 0.0,
+          "per_run": [
+            1
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "abstention": {
+          "mean": 0.6666666666666666,
+          "std": 0.0,
+          "per_run": [
+            0.6666666666666666
+          ],
+          "sample_counts": [
+            12
+          ]
+        },
+        "answer_accuracy": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_run": [
+            1.0
+          ],
+          "sample_counts": [
+            4
+          ]
+        }
+      },
+      "answerable": {
+        "recall_at_k": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_run": [
+            1.0
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "conflict_both_at_k": {
+          "mean": null,
+          "std": null,
+          "per_run": [
+            null
+          ],
+          "sample_counts": [
+            0
+          ]
+        },
+        "citation_precision": {
+          "mean": 1,
+          "std": 0.0,
+          "per_run": [
+            1
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "faithfulness": {
+          "mean": 1,
+          "std": 0.0,
+          "per_run": [
+            1
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "abstention": {
+          "mean": 0.0,
+          "std": 0.0,
+          "per_run": [
+            0.0
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "answer_accuracy": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_run": [
+            1.0
+          ],
+          "sample_counts": [
+            4
+          ]
+        }
+      },
+      "unanswerable": {
+        "recall_at_k": {
+          "mean": null,
+          "std": null,
+          "per_run": [
+            null
+          ],
+          "sample_counts": [
+            0
+          ]
+        },
+        "conflict_both_at_k": {
+          "mean": null,
+          "std": null,
+          "per_run": [
+            null
+          ],
+          "sample_counts": [
+            0
+          ]
+        },
+        "citation_precision": {
+          "mean": null,
+          "std": null,
+          "per_run": [
+            null
+          ],
+          "sample_counts": [
+            0
+          ]
+        },
+        "faithfulness": {
+          "mean": null,
+          "std": null,
+          "per_run": [
+            null
+          ],
+          "sample_counts": [
+            0
+          ]
+        },
+        "abstention": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_run": [
+            1.0
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "answer_accuracy": {
+          "mean": null,
+          "std": null,
+          "per_run": [
+            null
+          ],
+          "sample_counts": [
+            0
+          ]
+        }
+      },
+      "conflicting": {
+        "recall_at_k": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_run": [
+            1.0
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "conflict_both_at_k": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_run": [
+            1.0
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "citation_precision": {
+          "mean": null,
+          "std": null,
+          "per_run": [
+            null
+          ],
+          "sample_counts": [
+            0
+          ]
+        },
+        "faithfulness": {
+          "mean": null,
+          "std": null,
+          "per_run": [
+            null
+          ],
+          "sample_counts": [
+            0
+          ]
+        },
+        "abstention": {
+          "mean": 1.0,
+          "std": 0.0,
+          "per_run": [
+            1.0
+          ],
+          "sample_counts": [
+            4
+          ]
+        },
+        "answer_accuracy": {
+          "mean": null,
+          "std": null,
+          "per_run": [
+            null
+          ],
+          "sample_counts": [
+            0
+          ]
+        }
+      }
+    }
+  }
+}
