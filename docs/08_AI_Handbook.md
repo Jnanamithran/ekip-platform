@@ -89,6 +89,8 @@ Additional fields hold the document ID, filename, file type, page, chunk index,
 and text used for answer citations. The backend is responsible for deriving
 the caller's identity from its verified authentication token.
 
+Text and visual answering check PostgreSQL grants after retrieval and compare document access versions just before generation. Stale index grants and documents whose access changed stay out of model input. A failed authorization check stops that pipeline. Before releasing an answer, the backend reads the caller's current role and permissions again and checks the versions of every context document, including uncited sources. [PostgreSQL regression tests](../apps/backend/tests/document-context-postgres.test.js)
+
 ## Qdrant collections
 
 | Collection | Content | Vectors per point |

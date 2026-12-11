@@ -609,7 +609,7 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
     }]
     assert reported_stages == [
         'Searching your authorized documents',
-        'Ranking 1 relevant passages',
+        'Ranking relevant passages',
         'Drafting an answer from the selected passages',
         'Checking the answer and its source citations',
     ]

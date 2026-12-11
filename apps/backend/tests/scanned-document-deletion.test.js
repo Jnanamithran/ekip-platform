@@ -18,6 +18,7 @@ const mockDb = {
   },
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   aiAnswerHistory: { create: jest.fn() },
+  $transaction: jest.fn((read) => read(mockDb)),
 };
 jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockDb) }));
 

@@ -144,22 +144,22 @@ class VisualQAResponse(BaseModel):
 async def authorize_document_context(token: str, document_ids: list[str]) -> dict[str, int]:
     if not document_ids:
         return {}
-    async with httpx.AsyncClient(timeout=10) as client:
-        response = await client.post(
-            f"{BACKEND_URL}/ai/authorize-context",
-            json={"document_ids": document_ids},
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        response.raise_for_status()
-    documents = response.json().get("documents")
-    if not isinstance(documents, dict) or any(
-        not isinstance(document_id, str)
-        or not isinstance(version, int)
-        or isinstance(version, bool)
-        or version < 1
-        for document_id, version in documents.items()
-    ):
-        raise ValueError("Backend returned invalid document authorization metadata")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.post(
+                f"{BACKEND_URL}/ai/authorize-context",
+                json={"document_ids": document_ids},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
+        payload = response.json()
+        documents = payload.get("documents") if isinstance(payload, dict) else None
+        if not isinstance(documents, dict) or not documents.keys() <= set(document_ids) or any(
+            not isinstance(version, int) or isinstance(version, bool) or version < 1 for version in documents.values()
+        ):
+            raise ValueError("Backend returned invalid document authorization metadata")
+    except (httpx.HTTPError, ValueError) as error:
+        raise HTTPException(503, "Document authorization is unavailable") from error
     return documents
 
 
@@ -367,6 +367,9 @@ async def ask_visual(
                         model    = QWEN_MODEL,
                     )
 
+                # Release the retrieval model before the final access check so
+                # generation can start as soon as permissions are confirmed.
+                unload_colpali()
                 latest_versions = await authorize_document_context(
                     req.token,
                     sorted(set(document_ids)),
@@ -391,8 +394,6 @@ async def ask_visual(
                     for document_id in set(document_ids)
                 }
 
-                # The GPU cannot hold both models on supported 6-GB cards.
-                unload_colpali()
                 try:
                     print("[visual] Qwen2-VL loading")
                     result = answer_from_images(
@@ -425,6 +426,8 @@ async def ask_visual(
             finally:
                 unload_colpali()
 
+    except HTTPException:
+        raise
     except Exception as exc:
         print(f"[visual-ai] ask error: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))
