@@ -17,6 +17,8 @@ python evaluate.py --mode live --ollama-url http://localhost:11434 --repeats 3 \
 
 Keep the corpus digest, `k`, prompt limits, model versions and hardware fixed when comparing retrieval changes. `--reranker-path` accepts a local copy of the production cross-encoder. The optional details artifact records each ranked passage list, prompt context, answer, citation, judge verdict and pipeline duration. Compare case-level differences before carrying a variant forward.
 
+Use `--fixture apps/ai-service/tests/fixtures/demo_corpus` to run the versioned, mixed-format corpus with its own questions and access grants. [Demo corpus and expected results](../apps/ai-service/tests/fixtures/demo_corpus/README.md)
+
 ## Scoring
 
 - Recall@4 averages the fraction of gold passages in the top four authorized candidates before reranking, across answerable and conflicting cases. Conflict coverage requires every side in the top four.
