@@ -169,7 +169,7 @@ async function getAuthorizedDocumentIds(prisma, user, documentIds) {
   return new Set(documents.map((document) => document.id));
 }
 
-async function getAuthorizedDocumentAccess(prisma, user, documentIds) {
+async function getAuthorizedDocumentAccess(prisma, user, documentIds, { includeEdition = false } = {}) {
   const ids = [...new Set(documentIds.filter((id) => typeof id === 'string' && id))];
   if (!ids.length) return [];
 
@@ -178,7 +178,7 @@ async function getAuthorizedDocumentAccess(prisma, user, documentIds) {
       id: { in: ids },
       ...documentAccessWhere(user),
     },
-    select: { id: true, access_version: true },
+    select: { id: true, access_version: true, ...(includeEdition && { version_number: true }) },
   });
 }
 

@@ -86,6 +86,7 @@ class RBACInfo(BaseModel):
 class IndexScope(BaseModel):
     exclude: list[Filter]
     revisions: dict[str, int]
+    supersession: dict[str, str] = Field(default_factory=dict)
 
 
 class VisualSearchRequest(BaseModel):
@@ -149,6 +150,7 @@ class VisualQAResponse(BaseModel):
     model:    str
     pipeline: str = "visual"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
+    conflict: bool = False
 
 
 async def authorize_document_context(token: str, document_ids: list[str]) -> dict[str, int]:
@@ -358,9 +360,14 @@ async def ask_visual(
                         doc_id: revision for doc_id, revision in initial_versions.items()
                         if req.index_scope.revisions.get(doc_id) == revision
                     }
+                supersession = {
+                    new: old for new, old in req.index_scope.supersession.items()
+                    if new in initial_versions and old in initial_versions
+                } if req.index_scope else {}
+                replaced = set(supersession.values())
                 top_pages = [
                     page for page in top_pages
-                    if page.get("document_id") in initial_versions
+                    if page.get("document_id") in initial_versions and page.get("document_id") not in replaced
                 ]
 
                 if not top_pages:
@@ -399,8 +406,10 @@ async def ask_visual(
                 unload_colpali()
                 latest_versions = await authorize_document_context(
                     req.token,
-                    sorted(set(document_ids)),
+                    sorted(set(document_ids) | supersession.keys()),
                 )
+                if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in supersession):
+                    raise HTTPException(409, "Document supersession changed. Run the query again.")
                 authorized_indexes = [
                     index for index, document_id in enumerate(document_ids)
                     if document_id in latest_versions
@@ -418,7 +427,7 @@ async def ask_visual(
                     )
                 context_versions = {
                     document_id: latest_versions[document_id]
-                    for document_id in set(document_ids)
+                    for document_id in set(document_ids) | supersession.keys()
                 }
 
                 try:
@@ -449,6 +458,7 @@ async def ask_visual(
                         for c in result["citations"]
                     ],
                     model   = result["model"],
+                    conflict = result.get("conflict", False),
                     context_document_versions=context_versions,
                 )
             finally:

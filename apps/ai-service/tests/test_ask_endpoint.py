@@ -696,11 +696,11 @@ def test_ask_uses_visual_answer_status_independently_of_citations(
 
 
 @pytest.mark.parametrize(
-    ('text_count', 'visual_count', 'winner'),
-    [(2, 1, 'text'), (1, 2, 'visual'), (1, 1, 'text')],
+    ('text_count', 'visual_count', 'winner', 'conflict'),
+    [(2, 1, 'text', False), (1, 2, 'visual', False), (1, 1, 'text', False), (2, 1, 'text', True)],
 )
 def test_hybrid_ask_returns_only_the_selected_answers_citations(
-    monkeypatch, text_count, visual_count, winner,
+    monkeypatch, text_count, visual_count, winner, conflict,
 ):
     service_key = 'test-service-key-12345678901234567890'
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
@@ -731,6 +731,8 @@ def test_hybrid_ask_returns_only_the_selected_answers_citations(
     }
 
     async def fake_text_pipeline(*args):
+        if conflict:
+            return {**results['text'], 'conflict': True, 'has_answer': False}
         return results['text']
 
     async def fake_visual_pipeline(*args):
@@ -756,7 +758,9 @@ def test_hybrid_ask_returns_only_the_selected_answers_citations(
     )
 
     assert response.status_code == 200
-    assert response.json() == {**results[winner], 'pipeline': 'hybrid'}
+    assert response.json() == {
+        **results[winner], 'pipeline': 'hybrid', 'conflict': conflict, 'has_answer': not conflict,
+    }
 
 
 def test_visual_timeout_does_not_return_a_no_evidence_answer(monkeypatch):

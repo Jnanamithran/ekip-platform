@@ -58,6 +58,7 @@ integration('document authorization against PostgreSQL', () => {
         docs[name] = await tx.document.create({ data: {
           department_id: department.id, filename: `${name}.pdf`, file_type: 'pdf', uploaded_by: owner.id,
           allowed_roles: { create: { role_id: name === 'stale' ? otherRole.id : readerRole.id } },
+          versions: { create: { number: 1 } },
         } });
       }
       return { org, workspace, department, owner, reader, readerRole, otherRole, docs };
@@ -298,6 +299,14 @@ integration('document authorization against PostgreSQL', () => {
     expect(active.index_version).not.toBe(original.index_version);
     expect(active.content_sha256).not.toBe(original.content_sha256);
     expect(active.access_version).toBe(original.access_version + 1);
+    expect(active.version_number).toBe(2);
+    const history = await request(app).get(`/ai/documents/${id}/versions`)
+      .set('Authorization', bearer(owner)).expect(200);
+    expect(history.body.versions.map(({ number }) => number)).toEqual([2, 1]);
+    await request(app).get(`/ai/documents/${id}/preview?version=1`)
+      .set('Authorization', bearer(owner)).expect(404, { error: 'This version is unavailable for preview.' });
+    await request(app).get(`/ai/documents/${id}/page-image/1?version=1`)
+      .set('Authorization', bearer(owner)).expect(404, { error: 'This version is unavailable for preview.' });
     expect(await fs.readFile(path.join(uploadDir, active.storage_key), 'utf8')).toBe('replacement');
     expect([...staged.keys()]).toEqual([original.index_version, active.index_version]);
     const scope = (await indexScope()).body;
@@ -321,5 +330,42 @@ integration('document authorization against PostgreSQL', () => {
     const otherScope = await upload('replacement', readerRole.id).expect(202);
     fixture.docs.otherUpload = { id: otherScope.body.document_id };
     expect(otherScope.body.document_id).not.toBe(id);
+  });
+
+  test('links exact editions and hides supersession when its target is unauthorized', async () => {
+    const { stable, changed, stale } = fixture.docs;
+    const { owner, reader } = fixture;
+    const set = (source, target) => request(app).patch(`/ai/documents/${source.id}/supersedes`)
+      .set('Authorization', bearer(owner)).send({ supersedes_document_id: target?.id ?? null });
+    const get = (user) => request(app).get(`/ai/documents/${stable.id}/versions`)
+      .set('Authorization', bearer(user)).expect(200);
+    const scope = (user) => request(app).get('/ai/index-scope')
+      .set('Authorization', bearer(user)).set('x-ekip-service-key', serviceKey).expect(200);
+
+    await set(stable, changed).expect(200);
+    await set(changed, stable).expect(409);
+    expect((await get(reader)).body.versions[0].supersedes).toMatchObject({
+      document_id: changed.id, number: 1, filename: changed.filename,
+    });
+    expect((await scope(reader)).body.supersession[stable.id]).toBe(changed.id);
+    await db.document.update({
+      where: { id: changed.id },
+      data: { version_number: 2, access_version: { increment: 1 }, versions: { create: { number: 2 } } },
+    });
+    expect((await scope(reader)).body.supersession).not.toHaveProperty(stable.id);
+    expect((await get(reader)).body.versions[0].supersedes.number).toBe(1);
+
+    await set(stable, stale).expect(200);
+    expect((await get(reader)).body.versions[0].supersedes).toBeNull();
+    expect((await scope(reader)).body.supersession).not.toHaveProperty(stable.id);
+    expect((await get(owner)).body.versions[0].supersedes.document_id).toBe(stale.id);
+    await set(stable, null).expect(200);
+    expect((await get(owner)).body.versions[0].supersedes).toBeNull();
+
+    const active = await db.document.findUnique({ where: { id: stable.id } });
+    axios.post.mockResolvedValueOnce(aiAnswer(stable, { [stable.id]: active.access_version }));
+    expect((await ask(randomUUID()).expect(200)).body.sources[0]).toMatchObject({
+      document_id: stable.id, version_number: 1,
+    });
   });
 });

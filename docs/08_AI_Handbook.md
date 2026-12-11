@@ -45,6 +45,15 @@ Search uses the active version from PostgreSQL before ranking text or images.
 After switching versions, the worker deletes the retired vectors, page images
 and replaced source file. Cleanup is retried independently if it fails.
 
+**Versions** on the Upload page shows publication history. A content
+replacement creates the next numbered edition. Re-indexing the same source
+keeps its edition number. The version record survives cleanup of the old
+source and vectors. A citation keeps its edition label after replacement, and
+preview checks that edition before opening a file. Users with document search
+and re-index permission can link the current edition to another readable
+document's current edition using **Supersedes**. The relationship targets
+that exact edition.
+
 Retrieval skips staged text and visual points. Uploads and text queries can run
 while an indexing attempt parses and embeds a document. Visual queries share
 the accelerator with indexing and can acquire it between page embeddings.
@@ -84,6 +93,20 @@ The generation prompt separates the question from retrieved document data in JSO
 Visual Q&A still uses the local vision model on retrieved page images and
 requires a source-page citation, but its generated interpretation is not
 machine-verified against OCR text.
+
+If retrieved editions include an explicit successor and predecessor that
+the caller can both read, the answer pipeline uses the successor's evidence.
+A successor outside the caller's scope does not suppress readable evidence.
+When retrieved sources disagree under the same conditions, the answer
+shows both cited editions and abstains from a single conclusion. Text
+disagreement requires exact quotations from two distinct authorized documents.
+The text pipeline drops candidates with negative cross-encoder scores and
+directly compares differing quantities in otherwise identical relevant
+statements. Visual disagreement cites both authorized page images.
+
+Run the edition fixture with `python evaluate.py --fixture question_set_versions.json --variants hybrid-rerank`.
+The pull-request gate checks exact source editions for agreement,
+supersession and contradiction, plus citation coverage for conflicts.
 
 ### RAG Playground
 

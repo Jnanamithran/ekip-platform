@@ -48,6 +48,7 @@ beforeEach(() => {
     progress: 100,
     chunk_count: 5,
     index_version: oldVersion,
+    versions: [{ number: 1 }],
     uploaded_by: 'user-1',
     department_id: 'department-1',
     allowed_roles: [{ role_id: 'role-1' }],

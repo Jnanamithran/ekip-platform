@@ -110,6 +110,7 @@ function Trace({ result, tab, selectTab }) {
                   <li key={source.source_num} className="wrap-anywhere px-3 py-2 text-sm">
                     <span className="font-mono text-xs text-muted">[{source.source_num}] </span>
                     {source.filename} · {source.sheet_name ? `${source.sheet_name} row ${source.page_num}` : `page ${source.page_num}`}
+                    {source.version_number && ` · Version ${source.version_number}`}
                   </li>
                 ))}
               </ul>
@@ -126,7 +127,7 @@ function Trace({ result, tab, selectTab }) {
                 </section>
               ))}
             </div>
-          ) : <p className="p-5 text-sm text-muted">No prompt was sent because no passages reached generation.</p>
+          ) : <p className="p-5 text-sm text-muted">No model prompt was sent for this result.</p>
         )}
         {tab in STAGES && <PassageList passages={trace.stages[tab]} contextIds={new Set(trace.context_chunk_ids)} />}
       </Card>

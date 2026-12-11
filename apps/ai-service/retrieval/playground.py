@@ -55,7 +55,12 @@ async def run_playground(query: str, rbac: RBACContext, caller: RBACContext, set
     timings["authorize"] = (perf_counter() - access_started) * 1000
     dense = [chunk for chunk in dense if chunk.document_id in initial]
     bm25 = [chunk for chunk in bm25 if chunk.document_id in initial]
-    visible_ids = sorted({chunk.document_id for chunk in dense + bm25})
+    supersession = rbac.index_scope.matched_supersession(initial) if rbac.index_scope else {}
+    if supersession:
+        replaced = set(supersession.values())
+        dense = [chunk for chunk in dense if chunk.document_id not in replaced]
+        bm25 = [chunk for chunk in bm25 if chunk.document_id not in replaced]
+    visible_ids = sorted({chunk.document_id for chunk in dense + bm25} | supersession.keys())
 
     fused, timings["rrf"] = _timed(
         reciprocal_rank_fusion,
@@ -89,7 +94,12 @@ async def run_playground(query: str, rbac: RBACContext, caller: RBACContext, set
         "context_document_versions": {doc_id: initial[doc_id] for doc_id in visible_ids},
         "prompt": {"system": SYSTEM_PROMPT, "user": generated.prompt} if generated.prompt else None,
         "answer": cited.answer,
-        "sources": [asdict(citation) for citation in cited.citations],
+        "sources": [
+            {**asdict(citation), **(
+                {"version_number": rbac.index_scope.editions.get(citation.document_id)} if rbac.index_scope else {}
+            )} for citation in cited.citations
+        ],
+        "conflict": cited.conflict,
         "model": cited.model,
         "settings": settings,
         "timings_ms": {name: round(ms, 2) for name, ms in timings.items()},

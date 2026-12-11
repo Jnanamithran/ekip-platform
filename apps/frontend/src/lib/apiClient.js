@@ -213,8 +213,9 @@ export async function clearAnswerHistory() {
     return apiFetch('/ai/history', { method: 'DELETE' });
 }
 
-export async function getPdfPreview(documentId) {
-    const path = '/ai/documents/' + encodeURIComponent(documentId) + '/preview';
+export async function getPdfPreview(documentId, versionNumber) {
+    const version = versionNumber ? '?version=' + encodeURIComponent(versionNumber) : '';
+    const path = '/ai/documents/' + encodeURIComponent(documentId) + '/preview' + version;
     const request = (token) => fetch(API_URL + path, {
         headers: token ? { Authorization: 'Bearer ' + token } : {},
     });
@@ -254,10 +255,11 @@ export async function getExtractedDocumentPreview(documentId) {
  * Backend route: GET /ai/documents/:id/page-image/:page_num
  * Response: image/jpeg blob
  */
-export async function getPageImage(documentId, pageNum) {
+export async function getPageImage(documentId, pageNum, versionNumber) {
     const page = Number(pageNum) > 0 ? Math.floor(Number(pageNum)) : 1;
+    const version = versionNumber ? '?version=' + encodeURIComponent(versionNumber) : '';
     const path =
-        '/ai/documents/' + encodeURIComponent(documentId) + '/page-image/' + page;
+        '/ai/documents/' + encodeURIComponent(documentId) + '/page-image/' + page + version;
     const request = (token) => fetch(API_URL + path, {
         headers: token ? { Authorization: 'Bearer ' + token } : {},
     });
@@ -346,6 +348,17 @@ export async function uploadDocument(file, onProgress = () => { }, allowedRoleId
 export function getDocumentsPage(cursor) {
     const query = cursor ? '?' + new URLSearchParams({ cursor }) : '';
     return apiFetch('/ai/documents' + query);
+}
+
+export function getDocumentVersions(id) {
+    return apiFetch(`/ai/documents/${encodeURIComponent(id)}/versions`);
+}
+
+export function setDocumentSupersedes(id, targetId) {
+    return apiFetch(`/ai/documents/${encodeURIComponent(id)}/supersedes`, {
+        method: 'PATCH',
+        body: JSON.stringify({ supersedes_document_id: targetId }),
+    });
 }
 
 export async function deleteDocument(id) {

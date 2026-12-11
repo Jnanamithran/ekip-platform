@@ -14,6 +14,7 @@ import {
 } from "../lib/apiClient";
 import { useAuth } from "../lib/AuthContext";
 import DocumentPreview from "../components/documents/DocumentPreview";
+import DocumentVersions from "../components/documents/DocumentVersions";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 
@@ -22,6 +23,7 @@ export default function Upload() {
   const canUpload = Boolean(user?.is_owner || user?.permissions?.includes("documents:upload"));
   const canDelete = Boolean(user?.is_owner || user?.permissions?.includes("documents:delete"));
   const canReindex = Boolean(user?.is_owner || user?.permissions?.includes("documents:reindex"));
+  const canSearch = Boolean(user?.is_owner || user?.permissions?.includes("documents:search"));
   const canManageAccess = Boolean(
     user?.is_owner || user?.permissions?.includes("documents:manage_access")
   );
@@ -41,6 +43,7 @@ export default function Upload() {
   const [deletingIds, setDeletingIds] = useState([]);
   const [reindexingIds, setReindexingIds] = useState([]);
   const [preview, setPreview] = useState(null);
+  const [versionDocument, setVersionDocument] = useState(null);
   const [roles, setRoles] = useState([]);
   const [rolesLoading, setRolesLoading] = useState(false);
   const [rolesError, setRolesError] = useState("");
@@ -96,6 +99,8 @@ export default function Upload() {
           allowedRoleIds: doc.allowed_role_ids || [],
           previewAvailable: doc.preview_available,
           processing: doc.status === "Processing",
+          versionNumber: doc.version_number,
+          isIndexed: doc.status === "Indexed",
           retryable: ["Failed", "Timed out"].includes(doc.status) || doc.stage?.startsWith("Re-index failed."),
           status:
             doc.status === "Processing"
@@ -816,6 +821,12 @@ export default function Upload() {
                       Preview
                     </button>
                   )}
+                  {canSearch && upload.versionNumber && (
+                    <button type="button" className="text-xs font-medium text-accent hover:underline"
+                      onClick={() => setVersionDocument(upload)}>
+                      Versions
+                    </button>
+                  )}
                   {canReindex && (
                     <button
                       type="button"
@@ -873,6 +884,15 @@ export default function Upload() {
         <p role="alert" className="text-sm text-danger">
           {reindexError}
         </p>
+      )}
+
+      {versionDocument && (
+        <DocumentVersions
+          document={versionDocument}
+          options={uploads.filter((item) => item.id !== versionDocument.id && item.isIndexed && item.versionNumber)}
+          canEdit={canReindex && versionDocument.isIndexed}
+          onClose={() => setVersionDocument(null)}
+        />
       )}
 
       {/* Document Preview Modal */}

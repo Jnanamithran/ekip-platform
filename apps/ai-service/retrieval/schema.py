@@ -4,17 +4,23 @@ to embeddings.RBACMetadata, which is attached to every vector at write time.
 """
 
 from typing import List
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from qdrant_client.models import Filter
 
 
 class IndexScope(BaseModel):
     exclude: list[Filter]
     revisions: dict[str, int]
+    editions: dict[str, int] = Field(default_factory=dict)
+    supersession: dict[str, str] = Field(default_factory=dict)
 
     def current(self, documents: dict[str, int]) -> dict[str, int]:
         return {doc_id: revision for doc_id, revision in documents.items()
                 if self.revisions.get(doc_id) == revision}
+
+    def matched_supersession(self, documents: dict[str, int]) -> dict[str, str]:
+        return {new: old for new, old in self.supersession.items()
+                if new in documents and old in documents}
 
 
 class RBACContext(BaseModel):

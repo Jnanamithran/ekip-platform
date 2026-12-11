@@ -83,6 +83,7 @@ class CitedAnswer:
     model:      str
     query:      str
     has_answer: bool
+    conflict: bool = False
 
 
 # ── Regex pattern ─────────────────────────────────────────────────────────────
@@ -170,11 +171,13 @@ def extract_citations(result: GenerationResult, query: str) -> CitedAnswer:
 
     # Sort citations by source number for consistent ordering
     citations.sort(key=lambda c: c.source_num)
+    conflict = getattr(result, "conflict", False)
 
     return CitedAnswer(
         answer     = answer,
         citations  = citations,
         model      = result.model,
         query      = query,
-        has_answer = bool(citations),
+        has_answer = bool(citations) and not conflict,
+        conflict   = conflict,
     )

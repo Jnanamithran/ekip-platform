@@ -66,6 +66,15 @@ def load_fixture(path):
         raise ValueError("Passages must have unique IDs, text and a valid scope")
     if set(SCOPES) != {p.get("scope", "allowed") for p in passages}:
         raise ValueError("Fixtures must include all authorization scopes")
+    versions = {p["id"]: p.get("revision", 1) for p in passages}
+    for passage in passages:
+        revision = versions[passage["id"]]
+        if type(revision) is not int or revision < 1:
+            raise ValueError("Passage revisions must be positive integers")
+        if "supersedes" in passage and (
+            passage["supersedes"] not in passage_ids or passage["supersedes"] == passage["id"]
+        ):
+            raise ValueError("Supersession must refer to a different fixture passage")
     if len({q["id"] for q in cases}) != len(cases) or {q["category"] for q in cases} != set(CATEGORIES):
         raise ValueError("Question IDs must be unique and all three categories must be present")
     for q in cases:
@@ -73,6 +82,10 @@ def load_fixture(path):
         category = q["category"]
         if len(gold) != len(q["gold_passages"]) or gold - allowed_ids or not q["question"].strip():
             raise ValueError(f"{q['id']} has invalid gold passages or question")
+        if "expected_versions" in q and q["expected_versions"] != {p: versions[p] for p in gold}:
+            raise ValueError(f"{q['id']} has invalid expected evidence versions")
+        if set(q.get("excluded_passages", [])) - allowed_ids:
+            raise ValueError(f"{q['id']} has unknown excluded passages")
         if (
             (category == "answerable" and (not gold or not q.get("expected_answer")))
             or (category == "unanswerable" and gold)
@@ -116,12 +129,17 @@ class FixtureGenerator:
         case = self.cases[prompt["question"]]
         gold = {self.text_by_id[p] for p in case["gold_passages"]}
         context_rows = prompt["retrieved_passages"]
+        report_conflict = case["category"] == "conflicting" and "expected_versions" in case
         evidence = [
             {"source": item["source"], "quote": item["text"]}
             for item in context_rows
-            if case["category"] == "answerable" and item["text"] in gold
+            if (case["category"] == "answerable" or report_conflict) and item["text"] in gold
         ]
-        return {"message": {"content": json.dumps({"can_answer": bool(evidence), "evidence": evidence})}}
+        return {"message": {"content": json.dumps({
+            "can_answer": bool(evidence) and not report_conflict,
+            "conflict": report_conflict and len(evidence) >= 2,
+            "evidence": evidence,
+        })}}
 
 
 def validated_judgment(result, source_numbers):
@@ -224,6 +242,8 @@ def score_case(item, judgment, k):
     # Empty denominators are represented by None and excluded from their metric.
     claims = judgment["claims"] if judgment else []
     citations = judgment["citations"] if judgment else []
+    expected_versions = item.get("expected_versions")
+    actual_versions = {row["filename"]: row.get("version_number") for row in item.get("sources", [])}
     return {
         "recall_at_k": len(gold & retrieved) / len(gold) if gold else None,
         "conflict_both_at_k": float(gold <= retrieved) if category == "conflicting" else None,
@@ -231,6 +251,10 @@ def score_case(item, judgment, k):
         "faithfulness": statistics.mean(row["supported"] for row in claims) if claims else (0.0 if answered else None),
         "abstention": float(not answered),
         "answer_accuracy": float(answered and judgment["correct"]) if category == "answerable" else None,
+        "version_evidence_accuracy": float(actual_versions == expected_versions)
+        if expected_versions is not None else None,
+        "conflict_reported": float(bool(item.get("conflict")) and actual_versions == expected_versions)
+        if category == "conflicting" and expected_versions is not None else None,
     }
 
 
@@ -260,10 +284,11 @@ def summarize(repeats):
     return summary
 
 
-async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, judge, repeats):
+async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, judge, repeats, index_scope=None):
     from retrieval import service
 
     rbac = pipeline.RBACContext(**fixture.get("rbac", {**RBAC, "role_id": "eval-role"}))
+    rbac.index_scope = index_scope
     output = []
     for repeat in range(1, repeats + 1):
         rows = []
@@ -304,6 +329,8 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
                 raise ValueError(f"Unauthorized fixture content escaped for {variant}/{case['id']}")
             if any(phrase in result["answer"] for phrase in case.get("denied_evidence", [])):
                 raise ValueError(f"Unauthorized fixture answer text escaped for {variant}/{case['id']}")
+            if set(case.get("excluded_passages", [])) & {p["filename"] for p in trace["ranked"] + trace["context"]}:
+                raise ValueError(f"Superseded passages reached the answer pipeline for {variant}/{case['id']}")
             item = {
                 **case, **result, "ranked": trace["ranked"], "context": trace["context"],
                 "pipeline_ms": round(elapsed_ms, 3),
@@ -325,12 +352,22 @@ def evaluate(args, fixture, digest):
     from qdrant_client import QdrantClient, models
     from reranking import reranker
     from retrieval import rbac_filter, service
+    from retrieval.schema import IndexScope
 
     fixture_mode = args.mode == "fixture"
     passages = fixture["passages"]
     ids = {p["id"]: str(uuid5(NAMESPACE_URL, f"ekip-rag-fixture/{p['id']}")) for p in passages}
     allowed = {ids[p["id"]] for p in passages if p.get("scope", "allowed") == "allowed"}
     forbidden = set(ids.values()) - allowed
+    index_scope = None
+    if any("revision" in p or "supersedes" in p for p in passages):
+        index_scope = IndexScope(
+            exclude=[],
+            revisions={doc_id: 1 for doc_id in allowed},
+            editions={ids[p["id"]]: p.get("revision", 1) for p in passages if ids[p["id"]] in allowed},
+            supersession={ids[p["id"]]: ids[p["supersedes"]] for p in passages
+                          if "supersedes" in p and {ids[p["id"]], ids[p["supersedes"]]} <= allowed},
+        )
 
     async def authorize(token, document_ids):
         return {doc_id: 1 for doc_id in document_ids if doc_id in allowed}
@@ -395,7 +432,9 @@ def evaluate(args, fixture, digest):
         )
         client.upsert(service.COLLECTION_NAME, points, wait=True)
         details = {
-            variant: asyncio.run(run_cases(pipeline, fixture, variant, args.k, allowed, forbidden, judge, args.repeats))
+            variant: asyncio.run(run_cases(
+                pipeline, fixture, variant, args.k, allowed, forbidden, judge, args.repeats, index_scope,
+            ))
             for variant in args.variants
         }
 

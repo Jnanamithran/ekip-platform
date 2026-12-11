@@ -232,7 +232,7 @@ async function currentAskDocumentAccess(user, documentIds) {
         (!current.is_owner && (current.role_scope_review_required || !current.permissions.includes('documents:search')))) {
       return [];
     }
-    return getAuthorizedDocumentAccess(db, current, documentIds);
+    return getAuthorizedDocumentAccess(db, current, documentIds, { includeEdition: true });
   }, { isolationLevel: 'RepeatableRead' });
 }
 
@@ -317,8 +317,15 @@ async function ask(req, res) {
         error: 'Document access changed while the search was running. Please try again.',
       });
     }
+    const editionNumbers = new Map(authorizedDocuments.map(({ id, version_number }) => [id, version_number]));
+    for (const source of sources) {
+      const edition = editionNumbers.get(source.document_id);
+      if (edition) source.version_number = edition;
+    }
     const sourceDocumentCount = new Set(sources.map((source) => source.filename)).size;
-    const answerSummary = sources.length
+    const conflict = resp.data.conflict === true;
+    const answerSummary = conflict ? 'The cited versions disagree on the answer.'
+      : sources.length
       ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${sourceDocumentCount} document${sourceDocumentCount === 1 ? '' : 's'}.`
       : 'No supporting passages were found in the documents available to you.';
     failureMessage = 'Answer was generated but could not be saved to history';
@@ -342,6 +349,7 @@ async function ask(req, res) {
       sources,
       model: resp.data.model,
       has_answer: resp.data.has_answer,
+      ...(conflict && { conflict }),
       answer_summary: answerSummary,
     });
     if (auditEntry) {
@@ -398,7 +406,12 @@ async function documentIndexScope(req, res) {
   try {
     const documents = await prisma.document.findMany({
       where: documentAccessWhere(req.user),
-      select: { id: true, index_version: true, access_version: true },
+      select: {
+        id: true, index_version: true, access_version: true, version_number: true,
+        versions: {
+          orderBy: { number: 'desc' }, take: 1, select: { id: true, supersedes_id: true },
+        },
+      },
     });
     const legacy = documents.filter((document) => !document.index_version);
     const versioned = documents.filter((document) => document.index_version);
@@ -417,9 +430,18 @@ async function documentIndexScope(req, res) {
         must_not: [{ key: 'index_version', match: { any: versioned.map(({ index_version }) => index_version) } }],
       });
     }
+    const docByEdition = new Map(documents.flatMap(({ id, versions }) =>
+      versions.length ? [[versions[0].id, id]] : []
+    ));
+    const supersession = Object.fromEntries(documents.flatMap(({ id, versions }) => {
+      const target = docByEdition.get(versions[0]?.supersedes_id);
+      return target ? [[id, target]] : [];
+    }));
     return res.set('Cache-Control', 'no-store').json({
       exclude,
       revisions: Object.fromEntries(documents.map(({ id, access_version }) => [id, access_version])),
+      editions: Object.fromEntries(documents.map(({ id, version_number }) => [id, version_number])),
+      supersession,
     });
   } catch (err) {
     console.error('[ai] document index scope failed:', err.message);
@@ -465,6 +487,7 @@ async function listAnswerHistory(req, res) {
       entries: visibleEntries.reverse().map((entry) => {
         const sources = Array.isArray(entry.sources) ? entry.sources : [];
         const documentCount = new Set(sources.map((source) => source.filename)).size;
+        const conflict = !entry.has_answer && sources.length > 0;
         const result = {
           answer: entry.answer,
           sources,
@@ -475,7 +498,9 @@ async function listAnswerHistory(req, res) {
             summary: entry.answer,
             ...storedSqlResult(entry.sql_result),
           } : {
-            answer_summary: sources.length
+            ...(conflict && { conflict }),
+            answer_summary: conflict ? 'The cited versions disagree on the answer.'
+              : sources.length
               ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${documentCount} document${documentCount === 1 ? '' : 's'}.`
               : 'No supporting passages were found in the documents available to you.',
           }),
@@ -1277,7 +1302,10 @@ async function processIngestAttempt(job, { renew, complete }) {
   const version = job.lease_id;
   const document = await prisma.document.findUnique({
     where: { id },
-    include: { allowed_roles: true, department: { include: { workspace: true } } },
+    include: {
+      allowed_roles: true, department: { include: { workspace: true } },
+      versions: { orderBy: { number: 'desc' }, take: 1 },
+    },
   });
   const orgId = document.department.workspace.org_id;
   if (job.abandoned_version && job.abandoned_version !== document.index_version) {
@@ -1303,6 +1331,14 @@ async function processIngestAttempt(job, { renew, complete }) {
     if (expectedHash && expectedHash !== hash) {
       throw Object.assign(new Error('Stored file hash changed'), { retryable: false });
     }
+    const currentEdition = document.versions?.[0];
+    const nextNumber = currentEdition ? currentEdition.number + 1 : 1;
+    const edition = !currentEdition || (newSource && document.content_sha256 !== hash) ? {
+      document_id: id,
+      number: nextNumber,
+      content_sha256: hash,
+      supersedes_id: currentEdition?.supersedes_id ?? null,
+    } : null;
     const form = new FORM_DATA();
     form.append('rbac', JSON.stringify({
       org_id: orgId,
@@ -1335,12 +1371,13 @@ async function processIngestAttempt(job, { renew, complete }) {
       index_version: version,
       ...(newSource && { storage_key: newSource }),
       content_sha256: hash,
+      ...(edition && { version_number: edition.number }),
       ...(replacesIndex && { access_version: { increment: 1 } }),
     }, async () => {
       for (const collection of DOCUMENT_VECTOR_COLLECTIONS) {
         await writeDocumentVectorPayload(collection, id, orgId, { index_pending: false }, version);
       }
-    }, retired);
+    }, retired, edition);
   } catch (err) {
     const current = await prisma.document.findUnique({ where: { id }, select: { index_version: true } });
     if (current?.index_version !== version) {
@@ -1489,6 +1526,7 @@ async function listDocuments(req, res) {
           stage: true,
           progress: true,
           chunk_count: true,
+          version_number: true,
           storage_key: true,
           created_at: true,
           allowed_roles: { select: { role_id: true } },
@@ -1549,20 +1587,30 @@ async function listDocuments(req, res) {
   }
 }
 
+function previewEditionWhere(version) {
+  if (version === undefined) return {};
+  if (typeof version !== 'string' || !/^[1-9]\d{0,9}$/.test(version) || Number(version) > 2147483647) return null;
+  return { version_number: Number(version) };
+}
+
 async function previewDocument(req, res) {
   const resource = { type: 'document', id: req.params.id };
+  const edition = previewEditionWhere(req.query?.version);
+  if (!edition) return res.status(400).json({ error: 'Invalid document version' });
   try {
     const document = await prisma.document.findFirst({
       where: {
         id: req.params.id,
         ...documentAccessWhere(req.user),
         storage_key: { not: null },
+        ...edition,
       },
       select: { filename: true, file_type: true, storage_key: true },
     });
     if (!document) {
       return res.status(404).json({
-        error: 'Preview is unavailable. Re-upload this document to enable preview.',
+        error: edition.version_number ? 'This version is unavailable for preview.'
+          : 'Preview is unavailable. Re-upload this document to enable preview.',
       });
     }
 
@@ -1626,6 +1674,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 async function getDocumentPageImage(req, res) {
   const { id, page_num: pageParam } = req.params;
   const pageNum = Number(pageParam);
+  const edition = previewEditionWhere(req.query?.version);
+  if (!edition) return res.status(400).json({ error: 'Invalid document version' });
   if (!UUID_RE.test(id) || !Number.isInteger(pageNum) || pageNum < 1) {
     return res.status(400).json({ error: 'Invalid document id or page number' });
   }
@@ -1635,11 +1685,14 @@ async function getDocumentPageImage(req, res) {
       where: {
         id,
         ...documentAccessWhere(req.user),
+        ...edition,
       },
       select: { id: true, index_version: true },
     });
     if (!document) {
-      return res.status(404).json({ error: 'Document not found' });
+      return res.status(404).json({
+        error: edition.version_number ? 'This version is unavailable for preview.' : 'Document not found',
+      });
     }
 
     const version = document.index_version;
