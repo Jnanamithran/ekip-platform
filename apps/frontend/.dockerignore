@@ -1,3 +1,9 @@
 node_modules
 dist
 npm-debug.log
+
+# Belt-and-suspenders: never ship git metadata, env files, or logs.
+.git
+.env
+.env.*
+*.log

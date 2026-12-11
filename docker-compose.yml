@@ -11,17 +11,26 @@ services:
       - OLLAMA_URL=http://ollama:11434
       - BACKEND_URL=http://backend:5000
       - VISUAL_SERVICE_URL=http://ai-service-visual:8001
+      - VISUAL_INGEST_MIN_TIMEOUT=${VISUAL_INGEST_MIN_TIMEOUT:-120}
       - VISUAL_INGEST_SECONDS_PER_PAGE=${VISUAL_INGEST_SECONDS_PER_PAGE:-10}
       - VISUAL_INGEST_TIMEOUT=${VISUAL_INGEST_TIMEOUT:-600}
       - PDF_SCANNED_PAGE_RATIO_THRESHOLD=${PDF_SCANNED_PAGE_RATIO_THRESHOLD:-0.30}
       - SQL_FEW_SHOT_EXAMPLES=${SQL_FEW_SHOT_EXAMPLES:-}
       - SQL_MAX_ROWS=${SQL_MAX_ROWS:-1000}
       - AI_SERVICE_API_KEY=${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in the project root .env file}
+      - HF_HOME=/mnt/hf-cache
+    volumes:
+      - hf-cache:/mnt/hf-cache
     depends_on:
       - qdrant
       - ollama
     networks:
       - ekip-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   ai-service-visual:
     profiles:
@@ -34,8 +43,11 @@ services:
       - BACKEND_URL=http://backend:5000
       - VISUAL_MIN_SCORE=${VISUAL_MIN_SCORE:-0.5}
       - AI_SERVICE_API_KEY=${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in the project root .env file}
+      - HF_HOME=/mnt/hf-cache
+      - USE_HUB_KERNELS=NO
     volumes:
       - document_uploads:/app/uploads
+      - hf-cache:/mnt/hf-cache
     depends_on:
       - qdrant
     networks:
@@ -47,6 +59,11 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   backend:
     build: ./apps/backend
@@ -83,18 +100,29 @@ services:
       start_period: 15s
     networks:
       - ekip-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   frontend:
-    build: ./apps/frontend
+    build:
+      context: ./apps/frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:5000}
     ports:
       - "5173:5173"
-    environment:
-      - VITE_API_URL=http://localhost:5000
     depends_on:
       backend:
         condition: service_healthy
     networks:
       - ekip-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   qdrant:
     profiles:
@@ -135,6 +163,7 @@ volumes:
   postgres_data:
   ollama_data:
   document_uploads:
+  hf-cache:
 
 networks:
   ekip-net:

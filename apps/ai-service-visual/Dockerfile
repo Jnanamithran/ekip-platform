@@ -3,12 +3,17 @@ FROM python:3.11-slim
 WORKDIR /app
 
 COPY requirements.txt .
-# torch/torchvision are intentionally NOT pinned in requirements.txt —
-# install the CUDA build so ColPali/Qwen2-VL can use the GPU reservation.
-# Installed FIRST so requirements.txt (which pins python-multipart) wins
-# if torch's transitive deps pull in a different Starlette/FastAPI version.
-RUN pip install --no-cache-dir torch torchvision \
-    --index-url https://download.pytorch.org/whl/cu121
+# ColPali + Qwen2-VL require a GPU, so the CUDA torch build is intentional
+# here (compose reserves an NVIDIA device for this service). Pin torch/torchvision
+# to the versions resolved in the dev environment (torch 2.6.0, torchvision 0.21.0,
+# CUDA 12.4) and use the matching cu124 index so the multi-GB CUDA layer is
+# deterministic and is not re-downloaded on every build.
+# TODO: verify the cu124 index carries torch==2.6.0 / torchvision==0.21.0 before
+# building; adjust versions/index if the local venv changes.
+RUN pip install --no-cache-dir \
+    torch==2.6.0 \
+    torchvision==0.21.0 \
+    --index-url https://download.pytorch.org/whl/cu124
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .

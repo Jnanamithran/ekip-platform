@@ -6,7 +6,7 @@ COPY package.json .
 RUN npm install
 
 COPY . .
-RUN npx prisma generate --schema src/prisma/schema.prisma
+RUN npx prisma generate --schema src/prisma/schema.prisma && npm prune --production
 
 EXPOSE 5000
 CMD ["node", "src/index.js"]

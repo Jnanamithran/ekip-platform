@@ -58,3 +58,26 @@ test('lists only Qdrant documents with no corresponding database row as legacy',
     ],
   }));
 });
+
+test('treats a missing Qdrant collection as an empty legacy index', async () => {
+  document.findMany.mockReset().mockResolvedValue([]);
+  axios.post.mockReset().mockRejectedValue({
+    response: {
+      status: 404,
+      data: { status: { error: "Not found: Collection `ekip_documents` doesn't exist!" } },
+    },
+  });
+  const req = {
+    query: {},
+    user: { org_id: 'org-1', workspace_id: 'workspace-1', is_owner: true },
+  };
+  const res = { json: jest.fn(), status: jest.fn().mockReturnThis() };
+
+  await listDocuments(req, res);
+
+  expect(res.status).not.toHaveBeenCalled();
+  expect(res.json).toHaveBeenCalledWith({
+    documents: [],
+    nextCursor: null,
+  });
+});

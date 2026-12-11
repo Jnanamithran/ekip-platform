@@ -128,9 +128,13 @@ export default function DataSources() {
       }
       setEditingId(source.id);
       setPolicy(current);
-      setPolicyMode(current.authorization_mode === "LEGACY_TENANT_COLUMNS"
-        ? "LEGACY_TENANT_COLUMNS"
-        : current.authorization_mode || "DEDICATED_SOURCE");
+      const currentMode = current.authorization_mode;
+      setPolicyMode(
+        currentMode === "LEGACY_TENANT_COLUMNS" ||
+          policyModes.some(([value]) => value === currentMode)
+          ? currentMode
+          : "DEDICATED_SOURCE"
+      );
       setGrantDraft((current.table_grants || []).map((grant) => ({
         role_id: grant.role_id,
         schema_name: grant.schema_name,
