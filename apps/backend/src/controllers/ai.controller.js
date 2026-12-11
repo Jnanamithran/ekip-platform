@@ -1571,7 +1571,7 @@ async function deleteDocument(req, res) {
       await prisma.document.delete({ where: { id: document.id } });
     }
 
-    await audit.log(req, 'document.delete', { type: 'document', id });
+    await audit.log(req, 'document.delete', { type: 'document', id, label: document?.filename });
     res.json({ message: 'Document deleted', id });
   } catch (err) {
     console.error('[ai] /documents/:id delete failed:', err.message);

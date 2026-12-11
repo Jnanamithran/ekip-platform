@@ -70,14 +70,15 @@ async function deleteDataSource(req, res, next) {
   }
 
   try {
-    const { count } = await prisma.dataSource.deleteMany({
+    const { name } = await prisma.dataSource.delete({
       where: { id, workspace_id, workspace: { org_id } },
+      select: { name: true },
     });
-    if (!count) return res.status(404).json({ error: 'Data source not found' });
 
-    await audit.log(req, 'data_source.delete', { type: 'data_source', id });
+    await audit.log(req, 'data_source.delete', { type: 'data_source', id, label: name });
     return res.status(204).end();
   } catch (error) {
+    if (error.code === 'P2025') return res.status(404).json({ error: 'Data source not found' });
     return next(error);
   }
 }

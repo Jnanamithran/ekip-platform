@@ -15,7 +15,7 @@ async function log(req, action, resource, meta) {
         action,
         resource_type: resource?.type,
         resource_id: resource?.id,
-        metadata: meta ?? undefined,
+      metadata: resource?.label ? { ...meta, resource_label: resource.label } : meta ?? undefined,
         ip: req.ip ?? req.socket?.remoteAddress,
         user_agent: req.headers?.['user-agent'],
         request_id: req.id ?? req.requestId ?? req.headers?.['x-request-id'],
