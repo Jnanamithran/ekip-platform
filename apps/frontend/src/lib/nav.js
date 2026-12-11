@@ -7,6 +7,12 @@ export const NAV_ITEMS = [
     permissions: ["documents:search", "data:query"],
   },
   {
+    label: "RAG Playground",
+    path: "/app/playground",
+    permissions: ["documents:search", "roles:manage"],
+    requireAll: true,
+  },
+  {
     label: "Documents",
     path: "/app/upload",
     permissions: ["documents:upload", "documents:delete", "documents:reindex", "documents:manage_access"],
@@ -63,9 +69,9 @@ export function hasPermission(user, permission) {
 }
 
 export function navForUser(user) {
-  return NAV_ITEMS.filter(
-    (item) =>
-      !item.permissions.length ||
-      item.permissions.some((permission) => hasPermission(user, permission))
-  );
+  return NAV_ITEMS.filter((item) => {
+    if (!item.permissions.length) return true;
+    const allowed = (permission) => hasPermission(user, permission);
+    return item.requireAll ? item.permissions.every(allowed) : item.permissions.some(allowed);
+  });
 }

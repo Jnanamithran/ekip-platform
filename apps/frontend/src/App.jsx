@@ -13,6 +13,7 @@ import DashboardLayout from "./layouts/DashboardLayout";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import Ask from "./pages/Ask";
+import RagPlayground from "./pages/RagPlayground";
 import Upload from "./pages/Upload";
 import ManageUsers from "./pages/ManageUsers";
 import WorkspaceSettings from "./pages/WorkspaceSettings";
@@ -86,6 +87,15 @@ function AppRoutes() {
 
         <Route path="search" element={<Navigate to={ASK_PATH} replace />} />
         <Route path="query-data" element={<Navigate to={ASK_PATH} replace />} />
+
+        <Route
+          path="playground"
+          element={
+            <RequirePermission path="/app/playground">
+              <RagPlayground />
+            </RequirePermission>
+          }
+        />
 
         <Route
           path="upload"

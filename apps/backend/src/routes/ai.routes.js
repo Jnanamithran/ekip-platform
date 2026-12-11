@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const aiController = require('../controllers/ai.controller');
+const playground = require('../controllers/playground.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
 const {
   authenticate,
@@ -23,6 +24,10 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+const playgroundPermissions = [requirePermission('documents:search'), requirePermission('roles:manage')];
+router.get('/playground/options', ...playgroundPermissions, playground.options);
+router.post('/playground', ...playgroundPermissions, queryLimiter, playground.run);
+router.post('/playground/authorize-context', ...playgroundPermissions, playground.authorizeContext);
 router.post(
   '/authorize-context',
   requirePermission('documents:search'),
