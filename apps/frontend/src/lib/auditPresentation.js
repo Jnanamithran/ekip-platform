@@ -15,6 +15,7 @@ const actionLabels = {
   "document.page_image": "Document page image viewed",
   "document.preview": "Document preview opened",
   "document.reindex": "Document reindexed",
+  "document.supersession.update": "Document supersession updated",
   "document.upload": "Document uploaded",
   "document.view": "Document viewed",
   "drive.connect": "Google Drive connected",

@@ -18,6 +18,7 @@ const mockDb = {
   },
   documentIngestJob: { findFirst: jest.fn(), updateMany: jest.fn() },
   documentIndexCleanup: { findFirst: jest.fn() },
+  documentVersion: { create: jest.fn() },
   $queryRaw: jest.fn(),
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   aiAnswerHistory: { create: jest.fn() },

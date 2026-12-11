@@ -96,6 +96,7 @@ async function run(req, res) {
     const { stages, context_chunk_ids, prompt, answer, sources, model, settings, timings_ms } = response.data;
     return res.set('Cache-Control', 'no-store').json({
       stages, context_chunk_ids, prompt, answer, sources, model, settings, timings_ms,
+      ...(response.data.conflict === true && { conflict: true }),
     });
   } catch (error) {
     const status = error.response?.status;

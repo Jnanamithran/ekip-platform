@@ -162,6 +162,7 @@ class AskResponse(BaseModel):
     sources: list[CitationOut]
     model: str
     has_answer: bool
+    conflict: bool = False
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
 
@@ -443,12 +444,20 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
     await update_search('Ranking relevant passages')
     initial_versions = await authorize_chunks(chunks)
     chunks = [chunk for chunk in chunks if chunk.document_id in initial_versions]
+    supersession = rbac.index_scope.matched_supersession(initial_versions) if rbac.index_scope else {}
+    dependencies = {chunk.document_id: chunk for chunk in chunks if chunk.document_id in supersession}
+    if supersession:
+        replaced = set(supersession.values())
+        chunks = [chunk for chunk in chunks if chunk.document_id not in replaced]
 
     # --- Step 7: cross-encoder rerank ---
     # CPU-bound model inference — offload so the event loop stays free.
     reranked = await asyncio.to_thread(rerank, query=query, chunks=chunks, top_n=4)
+    reranked = [chunk for chunk in reranked if getattr(chunk, 'source', None) != 'reranked' or chunk.score >= 0]
     await update_search('Drafting an answer from the selected passages')
-    latest_versions = await authorize_chunks(reranked)
+    latest_versions = await authorize_chunks(reranked + list(dependencies.values()))
+    if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in dependencies):
+        raise HTTPException(409, 'Document supersession changed. Run the query again.')
     context_versions = {
         document_id: latest_versions[document_id]
         for document_id in {chunk.document_id for chunk in reranked}
@@ -459,6 +468,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         chunk for chunk in reranked
         if chunk.document_id in context_versions
     ]
+    context_versions.update({doc_id: latest_versions[doc_id] for doc_id in dependencies})
 
     # --- Step 8: Ollama LLM generation ---
     # Ollama chat is a blocking HTTP call — run off the event loop.
@@ -483,6 +493,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             'sheet_name': c.sheet_name,
             'excerpt': c.chunk_text,
             'type': 'text',
+            **({'version_number': rbac.index_scope.editions.get(c.document_id)} if rbac.index_scope else {}),
         }
         for c in cited.citations
     ]
@@ -492,6 +503,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         'sources': sources,
         'model': cited.model,
         'has_answer': cited.has_answer,
+        'conflict': getattr(cited, 'conflict', False),
         'pipeline': 'text',
         'context_document_versions': context_versions,
     }
@@ -523,8 +535,9 @@ async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dic
 
     answer = payload.get('answer') or ''
     normalized_answer = answer.strip().rstrip('.').casefold().replace('\u2019', "'")
-    has_answer = bool(normalized_answer) and normalized_answer not in VISUAL_NO_ANSWER_MESSAGES
-    visual_citations = payload.get('citations', []) if has_answer else []
+    conflict = payload.get('conflict') is True
+    has_answer = not conflict and bool(normalized_answer) and normalized_answer not in VISUAL_NO_ANSWER_MESSAGES
+    visual_citations = payload.get('citations', []) if has_answer or conflict else []
 
     citations = [
         {
@@ -544,6 +557,7 @@ async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dic
         'sources': citations,
         'model': payload.get('model', ''),
         'has_answer': has_answer,
+        'conflict': conflict,
         'pipeline': 'visual',
         'context_document_versions': payload.get('context_document_versions', {}),
     }
@@ -702,6 +716,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
                 sources=visual_result['sources'],
                 model=visual_result['model'],
                 has_answer=visual_result['has_answer'],
+                conflict=visual_result.get('conflict', False),
                 pipeline='visual',
                 context_document_versions=visual_result.get('context_document_versions', {}),
             )
@@ -714,6 +729,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
                     sources=text_result['sources'],
                     model=text_result['model'],
                     has_answer=text_result['has_answer'],
+                    conflict=text_result.get('conflict', False),
                     pipeline='text',
                     context_document_versions=text_result.get('context_document_versions', {}),
                 )
@@ -738,7 +754,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         # Prefer an answer, using citation count to rank results with the same status.
         primary = max(
             (text_result, visual_result),
-            key=lambda result: (result['has_answer'], len(result['sources'])),
+            key=lambda result: (result.get('conflict', False), result['has_answer'], len(result['sources'])),
         )
 
         return AskResponse(
@@ -746,6 +762,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
             sources=primary['sources'],
             model=primary['model'],
             has_answer=primary['has_answer'],
+            conflict=primary.get('conflict', False),
             pipeline='hybrid',
             context_document_versions=primary.get('context_document_versions', {}),
         )
@@ -757,6 +774,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         sources=text_result['sources'],
         model=text_result['model'],
         has_answer=text_result['has_answer'],
+        conflict=text_result.get('conflict', False),
         pipeline=text_result['pipeline'],
         context_document_versions=text_result.get('context_document_versions', {}),
     )

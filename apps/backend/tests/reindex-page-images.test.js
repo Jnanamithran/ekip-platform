@@ -88,6 +88,7 @@ test.each([
     file_type: 'pdf',
     status: 'Indexed',
     index_version: oldVersion,
+    versions: [{ number: 1 }],
     allowed_roles: [{ role_id: 'role-1' }],
     department: { workspace_id: 'workspace-1', workspace: { org_id: 'org-1' } },
   });

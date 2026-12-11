@@ -42,6 +42,17 @@ jobs:
         run: python evaluate.py --variants hybrid-rerank --details eval-details.json
       - name: Check for regressions
         run: python compare_metrics.py --baseline baseline-reference.json
+      - name: Test versioned evidence and conflicts
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}:baseline/versions-metrics.json" 2>/dev/null; then
+            git show "${BASE_SHA}:baseline/versions-metrics.json" > versions-baseline-reference.json
+          else
+            cp baseline/versions-metrics.json versions-baseline-reference.json
+          fi
+          python evaluate.py --fixture question_set_versions.json --variants hybrid-rerank --output versions-metrics.json --details versions-details.json
+          python compare_metrics.py --baseline versions-baseline-reference.json --current versions-metrics.json
       - name: Upload fixture scores and evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -50,4 +61,6 @@ jobs:
           path: |
             metrics.json
             eval-details.json
+            versions-metrics.json
+            versions-details.json
           if-no-files-found: ignore

@@ -4,6 +4,7 @@ const multer = require('multer');
 const aiController = require('../controllers/ai.controller');
 const playground = require('../controllers/playground.controller');
 const permissionSimulator = require('../controllers/permissionSimulator.controller');
+const documentVersions = require('../controllers/documentVersions.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
 const {
   authenticate,
@@ -28,6 +29,11 @@ router.use(authenticate, (req, res, next) => {
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
 router.get('/index-scope', requirePermission('documents:search'), aiController.documentIndexScope);
+router.get('/documents/:id/versions', requirePermission('documents:search'), documentVersions.list);
+router.patch(
+  '/documents/:id/supersedes', requirePermission('documents:search'),
+  requirePermission('documents:reindex'), documentVersions.setSupersedes
+);
 const playgroundPermissions = [requirePermission('documents:search'), requirePermission('roles:manage')];
 router.get('/playground/options', ...playgroundPermissions, playground.options);
 router.post('/playground', ...playgroundPermissions, queryLimiter, playground.run);

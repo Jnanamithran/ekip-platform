@@ -20,7 +20,7 @@ export default function PageImagePreview({ citation, onClose }) {
     let active = true;
     let objectUrl;
 
-    getPageImage(citation.document_id, pageNum)
+    getPageImage(citation.document_id, pageNum, citation.version_number)
       .then((blob) => {
         if (!active) return;
         objectUrl = URL.createObjectURL(blob);
@@ -38,7 +38,7 @@ export default function PageImagePreview({ citation, onClose }) {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [citation.document_id, pageNum]);
+  }, [citation.document_id, citation.version_number, pageNum]);
 
   useEffect(() => {
     function closeOnEscape(event) {

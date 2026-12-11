@@ -1,6 +1,9 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
+from citations.extractor import extract_citations
 from generation import generator
 
 
@@ -61,6 +64,50 @@ def test_generation_refuses_when_model_cannot_answer(monkeypatch):
     result = generator.generate_answer("What is the capital of France?", [chunk])
 
     assert result.answer == generator.NO_DOCUMENT_ANSWER
+
+
+@pytest.mark.parametrize("same_document, fabricated", [(False, False), (True, False), (False, True)])
+def test_conflict_requires_distinct_documents_with_verified_quotes(monkeypatch, same_document, fabricated):
+    earlier = make_chunk("Unused annual leave can be carried over.")
+    later = make_chunk("Unused leave expires each year.")
+    if not same_document:
+        later.document_id = "document-2"
+    client = FakeOllama(json.dumps({
+        "can_answer": False, "conflict": True, "evidence": [
+            {"source": 1, "quote": earlier.text},
+            {"source": 2, "quote": "Annual leave is unlimited." if fabricated else later.text},
+        ],
+    }))
+    monkeypatch.setattr(generator, "OLLAMA_CLIENT", client)
+    cited = extract_citations(generator.generate_answer("Can I carry over annual leave?", [earlier, later]), "Leave")
+    assert not cited.has_answer
+    if same_document or fabricated:
+        assert not cited.conflict
+        assert cited.answer == generator.NO_DOCUMENT_ANSWER
+        assert cited.citations == []
+    else:
+        assert cited.conflict
+        assert [citation.document_id for citation in cited.citations] == ["document-1", "document-2"]
+        assert earlier.text in cited.answer and later.text in cited.answer
+
+
+def test_comparable_quantity_conflict_is_detected_without_model(monkeypatch):
+    client = FakeOllama('{"can_answer": false, "evidence": []}')
+    monkeypatch.setattr(generator, "OLLAMA_CLIENT", client)
+    policy = make_chunk("The monthly bicycle parking fee is 15 credits.")
+    memo = make_chunk("The monthly bicycle parking fee is 35 credits.")
+    memo.document_id = "other-file"
+    annual = make_chunk("The annual bicycle parking fee is 150 credits.")
+    annual.document_id = "third-file"
+    result = generator.generate_answer("What is the monthly bicycle parking fee?", [policy, annual, memo])
+    assert result.conflict
+    assert "[SOURCE 1]" in result.answer and "[SOURCE 3]" in result.answer
+    assert "[SOURCE 2]" not in result.answer
+    assert client.request is None
+
+    result = generator.generate_answer("What is the laptop loan limit?", [policy, memo])
+    assert not result.conflict
+    assert client.request is not None
 
 
 def test_generation_refuses_when_no_authorized_chunks_exist():

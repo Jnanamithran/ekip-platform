@@ -98,6 +98,7 @@ model Document {
   progress      Int                  @default(100)
   chunk_count   Int                  @default(0)
   index_version String?
+  version_number Int                 @default(1)
   content_sha256 String?
   storage_key   String?
   uploaded_by   String
@@ -108,10 +109,26 @@ model Document {
   allowed_roles DocumentRoleAccess[]
   ingestion_job DocumentIngestJob?
   index_cleanups DocumentIndexCleanup[]
+  versions      DocumentVersion[]
 
   @@index([department_id])
   @@index([folder_id])
   @@index([department_id, folder_id, uploaded_by, filename])
+}
+
+model DocumentVersion {
+  id             String   @id @default(uuid())
+  document_id    String
+  number         Int
+  content_sha256 String?
+  published_at   DateTime @default(now())
+  supersedes_id  String?
+  document       Document @relation(fields: [document_id], references: [id], onDelete: Cascade)
+  supersedes     DocumentVersion? @relation("Supersession", fields: [supersedes_id], references: [id], onDelete: SetNull)
+  superseded_by  DocumentVersion[] @relation("Supersession")
+
+  @@unique([document_id, number])
+  @@index([supersedes_id])
 }
 
 model DocumentIngestJob {

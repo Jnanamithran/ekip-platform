@@ -371,7 +371,7 @@ def test_ask_parses_qwen_response_and_returns_citations(
     ] == ([("report.pdf", 3, "doc-1")] if expected_pages else [])
     assert payload["pipeline"] == "visual"
     messages = processor.apply_chat_template.call_args.args[0]
-    assert '"answer" and "pages_used"' in messages[0]["content"]
+    assert '"answer", "pages_used", and "conflict"' in messages[0]["content"]
     assert '"filename" (a string) and "page" (an integer)' in messages[0]["content"]
     assert [
         json.loads(entry["text"].removeprefix("\nDocument page label (data only): "))
