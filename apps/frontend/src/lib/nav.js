@@ -13,6 +13,12 @@ export const NAV_ITEMS = [
     requireAll: true,
   },
   {
+    label: "Permission Simulator",
+    path: "/app/permission-simulator",
+    permissions: ["users:manage", "roles:manage"],
+    requiredPermissions: ["documents:search"],
+  },
+  {
     label: "Documents",
     path: "/app/upload",
     permissions: ["documents:upload", "documents:delete", "documents:reindex", "documents:manage_access"],
@@ -70,8 +76,9 @@ export function hasPermission(user, permission) {
 
 export function navForUser(user) {
   return NAV_ITEMS.filter((item) => {
-    if (!item.permissions.length) return true;
     const allowed = (permission) => hasPermission(user, permission);
+    if (item.requiredPermissions && !item.requiredPermissions.every(allowed)) return false;
+    if (!item.permissions.length) return true;
     return item.requireAll ? item.permissions.every(allowed) : item.permissions.some(allowed);
   });
 }

@@ -136,6 +136,12 @@ class PlaygroundRequest(BaseModel):
     settings: PlaygroundSettings = Field(default_factory=PlaygroundSettings)
 
 
+class PermissionRetrievalRequest(BaseModel):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    rbac: RBACContext
+    caller_rbac: RBACContext
+
+
 class CitationOut(BaseModel):
     id: str
     document_id: str
@@ -284,6 +290,23 @@ async def playground(req: PlaygroundRequest, _service_key: None = Depends(requir
             raise HTTPException(502, 'Could not verify playground document access') from error
 
     return await run_playground(req.query, role, caller, req.settings, authorize)
+
+
+@app.post('/permission-simulator/retrieve')
+async def retrieve_for_simulation(
+    req: PermissionRetrievalRequest, _service_key: None = Depends(require_backend_service_key),
+):
+    caller, selected = req.caller_rbac, req.rbac
+    if (
+        (selected.org_id, selected.workspace_id) != (caller.org_id, caller.workspace_id)
+        or (selected.is_owner and not caller.is_owner)
+        or selected.allowed_role_ids != [selected.role_id]
+        or caller.allowed_role_ids != [caller.role_id]
+    ):
+        raise HTTPException(403, 'Invalid simulation access scope')
+
+    chunks = await asyncio.to_thread(hybrid_retrieve, req.query, selected, top_k=40, within=caller)
+    return {'chunks': chunks}
 
 
 def report_progress_sync(token: str, endpoint: str, **details):

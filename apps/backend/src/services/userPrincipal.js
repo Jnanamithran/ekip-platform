@@ -1,0 +1,56 @@
+const { OWNER_PERMISSIONS } = require('../utils/permissions');
+
+const principalSelect = {
+  id: true,
+  email: true,
+  active: true,
+  role_id: true,
+  department_id: true,
+  role: {
+    select: {
+      id: true, name: true, permissions: true, is_owner: true, scope: true,
+      department_id: true, scope_review_required: true,
+    },
+  },
+  department: {
+    select: {
+      name: true,
+      workspace_id: true,
+      workspace: { select: { org_id: true, organization: { select: { owner_user_id: true } } } },
+    },
+  },
+  authorized_departments: {
+    select: { department: { select: { id: true, workspace_id: true, workspace: { select: { org_id: true } } } } },
+  },
+};
+
+function principalFromUser(user) {
+  const workspaceId = user.department.workspace_id;
+  const orgId = user.department.workspace.org_id;
+  const isOwner = user.department.workspace.organization.owner_user_id === user.id;
+  const departmentIds = new Set([user.department_id]);
+  for (const { department } of user.authorized_departments || []) {
+    if (department && department.workspace_id === workspaceId && department.workspace?.org_id === orgId) {
+      departmentIds.add(department.id);
+    }
+  }
+  return {
+    user_id: user.id,
+    email: user.email,
+    org_id: orgId,
+    workspace_id: workspaceId,
+    department_id: user.department_id,
+    department: user.department.name,
+    department_ids: [...departmentIds],
+    authorized_department_ids: [...departmentIds].filter((id) => id !== user.department_id),
+    role_id: user.role_id,
+    role: isOwner ? 'Owner' : user.role.name,
+    role_scope: user.role.scope,
+    role_department_id: user.role.department_id,
+    role_scope_review_required: user.role.scope_review_required,
+    permissions: isOwner ? OWNER_PERMISSIONS : user.role.permissions,
+    is_owner: isOwner,
+  };
+}
+
+module.exports = { principalSelect, principalFromUser };
