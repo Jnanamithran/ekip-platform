@@ -261,6 +261,7 @@ export async function getPageImage(documentId, pageNum, versionNumber) {
     const path =
         '/ai/documents/' + encodeURIComponent(documentId) + '/page-image/' + page + version;
     const request = (token) => fetch(API_URL + path, {
+        cache: 'no-store',
         headers: token ? { Authorization: 'Bearer ' + token } : {},
     });
 

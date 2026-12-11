@@ -243,7 +243,10 @@ def search_visual(
         FieldCondition(key="org_id", match=MatchValue(value=rbac["org_id"])),
         FieldCondition(key="workspace_id", match=MatchValue(value=rbac["workspace_id"])),
     ]
-    if not rbac["is_owner"]:
+    authorized_ids = rbac.get("authorized_document_ids")
+    if authorized_ids is not None:
+        conditions.append(FieldCondition(key="document_id", match=MatchAny(any=authorized_ids)))
+    elif not rbac["is_owner"]:
         department_ids = rbac.get("department_ids") or [rbac["department_id"]]
         if not department_ids:
             return []

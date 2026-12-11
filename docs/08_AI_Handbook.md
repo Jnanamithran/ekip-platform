@@ -142,6 +142,23 @@ the caller's identity from its verified authentication token.
 
 Text and visual answering check PostgreSQL grants after retrieval and compare document access versions just before generation. Stale index grants and documents whose access changed stay out of model input. A failed authorization check stops that pipeline. Before releasing an answer, the backend reads the caller's current role and permissions again and checks the versions of every context document, including uncited sources. [PostgreSQL regression tests](../apps/backend/tests/document-context-postgres.test.js)
 
+Dense, BM25 and visual searches use the current PostgreSQL document scope
+before reading Qdrant. Direct and inherited grant changes save the new scope
+and a durable index operation together. A worker applies the latest grants
+to text, visual and MaxSim points. The ACL revision prevents a delayed update
+from restoring an earlier grant.
+
+Deletion removes the PostgreSQL record and queues cleanup in the same
+transaction. Cleanup covers all three Qdrant collections, rendered pages,
+and active, staged and retired source files. HTTP `202` means physical
+cleanup or ACL synchronization is pending and will retry automatically.
+Rendered-page responses disable browser caching so each preview checks
+current access.
+
+When the semantic cache in item 59 lands, invalidate affected entries on
+these committed grant changes and deletions. Check current permissions and
+document access versions on cache hits, including every context document.
+
 ## Qdrant collections
 
 | Collection | Content | Vectors per point |

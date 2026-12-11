@@ -161,6 +161,19 @@ model DocumentIndexCleanup {
   @@index([document_id])
 }
 
+model DocumentIndexOperation {
+  org_id       String
+  workspace_id String
+  document_id  String
+  revision     String
+  kind         String
+  storage_keys String[] @default([])
+  available_at DateTime @default(now())
+
+  @@id([org_id, workspace_id, document_id])
+  @@index([available_at])
+}
+
 model DocumentFolder {
   id                    String                    @id @default(uuid())
   workspace_id          String

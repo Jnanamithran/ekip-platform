@@ -12,9 +12,11 @@ jest.mock('@prisma/client', () => ({
       document: {
         create: jest.fn(async ({ data }) => data),
         update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findFirst: jest.fn().mockResolvedValue({ id: 'document', department_id: 'department' }),
       },
       documentRoleAccess: { deleteMany: jest.fn(), createMany: jest.fn() },
+      documentIndexOperation: { upsert: jest.fn(), findUnique: jest.fn() },
       $queryRaw: jest.fn(),
       $transaction: jest.fn(async (operation) => typeof operation === 'function' && operation(db)),
     };

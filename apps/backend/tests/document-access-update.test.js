@@ -1,27 +1,30 @@
 jest.mock('axios');
+jest.mock('../src/utils/audit');
 
 const mockPrisma = {
-  document: { findFirst: jest.fn(), update: jest.fn() },
+  document: { findFirst: jest.fn(), updateMany: jest.fn() },
   department: { findFirst: jest.fn() },
   organizationRole: { findMany: jest.fn() },
   documentRoleAccess: { deleteMany: jest.fn(), createMany: jest.fn() },
+  documentIndexOperation: {
+    upsert: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn(),
+    updateMany: jest.fn(), deleteMany: jest.fn(),
+  },
   $transaction: jest.fn(),
 };
-jest.mock('@prisma/client', () => ({
-  PrismaClient: jest.fn(() => mockPrisma),
-}));
+jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockPrisma) }));
 
 const axios = require('axios');
-const { updateDocumentAccess } = require('../src/controllers/ai.controller');
+const { updateDocumentAccess, nextDocumentIndexOperation } = require('../src/controllers/ai.controller');
 
-const oldAccess = { allowed_role_ids: ['old-role'], department_id: 'old-department' };
-const newAccess = { allowed_role_ids: ['new-role'], department_id: 'new-department' };
+const access = { allowed_role_ids: ['retained'], department_id: 'new-department' };
 const req = {
   params: { id: 'document-1' },
   user: { org_id: 'org-1', workspace_id: 'workspace-1', is_owner: true },
-  body: newAccess,
+  body: access,
 };
-const collections = ['ekip_documents', 'ekip_visual_documents', 'ekip_visual_documents_maxsim'];
+let job;
+let saved;
 
 async function requestUpdate() {
   const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
@@ -30,86 +33,75 @@ async function requestUpdate() {
 }
 
 beforeEach(() => {
+  job = null;
+  saved = { id: req.params.id, department_id: 'old-department', status: 'Indexed', access_version: 1 };
   jest.resetAllMocks();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   axios.get.mockResolvedValue({ data: { status: 'ok' } });
-  mockPrisma.department.findFirst.mockResolvedValue({ id: newAccess.department_id });
-  mockPrisma.organizationRole.findMany.mockResolvedValue([{ id: 'new-role' }]);
+  mockPrisma.department.findFirst.mockResolvedValue({ id: access.department_id });
+  mockPrisma.organizationRole.findMany.mockResolvedValue([{ id: 'retained' }]);
+  mockPrisma.document.findFirst.mockImplementation(async () => saved);
+  mockPrisma.$transaction.mockImplementation(async (run) => run(mockPrisma));
+  mockPrisma.document.updateMany.mockImplementation(async ({ data }) => {
+    saved = { ...saved, ...data, access_version: 2, allowed_roles: [{ role_id: 'retained' }] };
+    return { count: 1 };
+  });
+  const operations = mockPrisma.documentIndexOperation;
+  operations.upsert.mockImplementation(async ({ create }) => { job = create; });
+  operations.findUnique.mockImplementation(async () => job);
+  operations.findFirst.mockImplementation(async () => job);
+  operations.updateMany.mockImplementation(async ({ data }) => {
+    Object.assign(job, data);
+    return { count: 1 };
+  });
+  operations.deleteMany.mockImplementation(async () => { job = null; });
 });
 
 afterEach(() => {
   jest.restoreAllMocks();
 });
 
-function simulateAccessUpdate(failurePhase, failuresRemaining) {
-  let savedAccess = oldAccess;
-  const indexedAccess = new Map(collections.map((collection) => [collection, oldAccess]));
-  const failures = jest.fn();
-  const failIfNeeded = (phase) => {
-    if (failurePhase === phase && failuresRemaining > 0) {
-      failuresRemaining -= 1;
-      failures();
-      throw new Error(`Simulated ${phase} failure`);
-    }
-  };
-
-  mockPrisma.document.findFirst.mockImplementation(async () => ({
-    id: req.params.id,
-    department_id: savedAccess.department_id,
-    status: 'Indexed',
-  }));
-  mockPrisma.$transaction.mockImplementation(async () => {
-    expect([...indexedAccess.values()].map((access) => access.allowed_role_ids))
-      .toEqual([[], [], []]);
-    failIfNeeded('save');
-    savedAccess = newAccess;
-  });
+test('publishes only the saved access revision and retries a partial write in the worker', async () => {
+  let failVisual = true;
   axios.post.mockImplementation(async (url, { payload, filter }) => {
-    const [, collection] = url.match(/\/collections\/([^/]+)\/points\/payload/);
-    expect(filter.must).toEqual([
-      { key: 'document_id', match: { value: req.params.id } },
-      { key: 'org_id', match: { value: req.user.org_id } },
-    ]);
-    const publishing = payload.allowed_role_ids.length > 0;
-    if (publishing) expect(savedAccess).toEqual(newAccess);
-    if (collection === 'ekip_visual_documents') {
-      failIfNeeded(publishing ? 'publish' : 'revoke');
-    }
-    indexedAccess.set(collection, { ...indexedAccess.get(collection), ...payload });
+    expect(saved.access_version).toBe(2);
+    expect(payload).toEqual({ ...access, acl_revision: 2 });
+    expect(filter).toEqual({
+      must: [
+        { key: 'document_id', match: { value: req.params.id } },
+        { key: 'org_id', match: { value: req.user.org_id } },
+        { key: 'workspace_id', match: { value: req.user.workspace_id } },
+      ],
+      should: [
+        { is_empty: { key: 'acl_revision' } },
+        { key: 'acl_revision', range: { lte: 2 } },
+      ],
+    });
+    if (failVisual && url.includes('/ekip_visual_documents/')) throw new Error('Transient visual failure');
     return { data: { status: 'ok' } };
   });
 
-  return { failures, indexedAccess, savedAccess: () => savedAccess };
-}
-
-test.each(['revoke', 'save', 'publish'])('retries once after a transient %s failure', async (phase) => {
-  const state = simulateAccessUpdate(phase, 1);
-
   const res = await requestUpdate();
+  expect(res.status).toHaveBeenCalledWith(202);
+  expect(res.json).toHaveBeenCalledWith({ updated: true, ...access, index_sync_pending: true });
+  expect(axios.post).toHaveBeenCalledTimes(3);
+  expect(job).toMatchObject({ document_id: req.params.id, kind: 'Access' });
+  expect(job.available_at.getTime()).toBeGreaterThan(Date.now());
+  expect(await nextDocumentIndexOperation()).toBe(false);
+  expect(axios.post).toHaveBeenCalledTimes(3);
 
-  expect(state.failures).toHaveBeenCalledTimes(1);
-  expect(res.status).not.toHaveBeenCalled();
-  expect(res.json).toHaveBeenCalledWith({ updated: true, ...newAccess });
-  expect(state.savedAccess()).toEqual(newAccess);
-  expect([...state.indexedAccess.values()]).toEqual([newAccess, newAccess, newAccess]);
+  failVisual = false;
+  job.available_at = new Date(0);
+  expect(await nextDocumentIndexOperation()).toBe(true);
+  expect(axios.post).toHaveBeenCalledTimes(6);
+  expect(job).toBeNull();
 });
 
-test.each(['save', 'publish'])('reports repeated %s failure and allows a later save to recover', async (phase) => {
-  const state = simulateAccessUpdate(phase, 2);
-  const failed = await requestUpdate();
-
-  expect(state.failures).toHaveBeenCalledTimes(2);
-  expect(failed.status).toHaveBeenCalledWith(500);
-  expect(failed.json).toHaveBeenCalledWith({
-    code: 'DOCUMENT_ACCESS_SYNC_FAILED',
-    error: expect.stringMatching(/Save the access settings again.*re-index/),
-  });
-  expect(state.savedAccess()).toEqual(phase === 'save' ? oldAccess : newAccess);
-  expect(state.indexedAccess.get('ekip_visual_documents').allowed_role_ids).toEqual([]);
-
-  const recovered = await requestUpdate();
-
-  expect(recovered.status).not.toHaveBeenCalled();
-  expect(recovered.json).toHaveBeenCalledWith({ updated: true, ...newAccess });
-  expect([...state.indexedAccess.values()]).toEqual([newAccess, newAccess, newAccess]);
+test('does not write vectors when the database transaction fails', async () => {
+  mockPrisma.$transaction.mockRejectedValueOnce(new Error('PostgreSQL unavailable'));
+  const res = await requestUpdate();
+  expect(res.status).toHaveBeenCalledWith(500);
+  expect(axios.post).not.toHaveBeenCalled();
+  expect(job).toBeNull();
+  expect(saved.access_version).toBe(1);
 });

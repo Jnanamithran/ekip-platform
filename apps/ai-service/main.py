@@ -278,13 +278,14 @@ async def authorize_document_context(
     return documents
 
 
-async def load_index_scope(token: str) -> IndexScope:
+async def load_index_scope(token: str, *, for_selection: bool = False) -> IndexScope:
     backend_url = os.getenv('BACKEND_URL', 'http://localhost:5000').rstrip('/')
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             response = await client.get(
                 f'{backend_url}/ai/index-scope',
                 headers={'Authorization': f'Bearer {token}', 'x-ekip-service-key': AI_SERVICE_API_KEY},
+                params={'selected': '1'} if for_selection else None,
             )
             response.raise_for_status()
         return IndexScope.model_validate(response.json())
@@ -305,7 +306,7 @@ async def playground(req: PlaygroundRequest, _service_key: None = Depends(requir
 
     selection = {'role_id': role.role_id, 'department_id': None if role.is_owner else role.department_id}
     if req.versioned_search:
-        role = role.model_copy(update={'index_scope': await load_index_scope(req.token)})
+        role = role.model_copy(update={'index_scope': await load_index_scope(req.token, for_selection=True)})
 
     async def authorize(document_ids):
         try:
@@ -335,7 +336,7 @@ async def retrieve_for_simulation(
         raise HTTPException(403, 'Invalid simulation access scope')
 
     if req.versioned_search:
-        selected = selected.model_copy(update={'index_scope': await load_index_scope(req.token)})
+        selected = selected.model_copy(update={'index_scope': await load_index_scope(req.token, for_selection=True)})
     chunks = await asyncio.to_thread(hybrid_retrieve, req.query, selected, top_k=40, within=caller)
     if selected.index_scope is None:
         return {'chunks': chunks}
@@ -375,7 +376,10 @@ def has_visual_docs(rbac_dict: dict) -> bool:
         FieldCondition(key="org_id", match=MatchValue(value=rbac_dict["org_id"])),
         FieldCondition(key="workspace_id", match=MatchValue(value=rbac_dict["workspace_id"])),
     ]
-    if not rbac_dict["is_owner"]:
+    scope = rbac_dict.get("index_scope")
+    if scope is not None:
+        conditions.append(FieldCondition(key="document_id", match=MatchAny(any=list(scope.revisions))))
+    elif not rbac_dict["is_owner"]:
         department_ids = rbac_dict.get("department_ids") or [rbac_dict["department_id"]]
         if not department_ids:
             return False
@@ -393,7 +397,7 @@ def has_visual_docs(rbac_dict: dict) -> bool:
         must=conditions,
         must_not=[
             FieldCondition(key="index_pending", match=MatchValue(value=True)),
-            *(rbac_dict['index_scope'].exclude if rbac_dict.get('index_scope') else []),
+            *(scope.exclude if scope is not None else []),
         ],
     )
     for collection in VISUAL_COLLECTIONS:

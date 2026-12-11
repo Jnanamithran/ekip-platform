@@ -8,11 +8,17 @@ from pydantic import BaseModel, Field
 from qdrant_client.models import Filter
 
 
+class DocumentGrant(BaseModel):
+    department_id: str
+    role_ids: list[str]
+
+
 class IndexScope(BaseModel):
     exclude: list[Filter]
     revisions: dict[str, int]
     editions: dict[str, int] = Field(default_factory=dict)
     supersession: dict[str, str] = Field(default_factory=dict)
+    grants: dict[str, DocumentGrant] | None = None
 
     def current(self, documents: dict[str, int]) -> dict[str, int]:
         return {doc_id: revision for doc_id, revision in documents.items()

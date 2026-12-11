@@ -108,12 +108,12 @@ async function runDocumentJob(prisma, processJob, retryDetails) {
   return true;
 }
 
-function startDocumentWorker(run) {
+function startDocumentWorker(run, name = 'ingest-worker') {
   async function poll() {
     try {
       await run();
     } catch (error) {
-      console.error('[ingest-worker] poll failed:', error.message);
+      console.error(`[${name}] poll failed:`, error.message);
     } finally {
       setTimeout(poll, 1000).unref();
     }

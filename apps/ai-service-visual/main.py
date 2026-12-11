@@ -288,7 +288,10 @@ async def search(
             "department_ids": req.department_ids or [req.department_id],
             "role_id":       req.role_id,
             "is_owner":      req.is_owner,
-            **({"index_exclusions": req.index_scope.exclude} if req.index_scope else {}),
+            **({
+                "index_exclusions": req.index_scope.exclude,
+                "authorized_document_ids": list(req.index_scope.revisions),
+            } if req.index_scope else {}),
         }
 
         async with _visual_model_lock:
@@ -337,7 +340,10 @@ async def ask_visual(
             "department_ids": req.department_ids or [req.department_id],
             "role_id":       req.role_id,
             "is_owner":      req.is_owner,
-            **({"index_exclusions": req.index_scope.exclude} if req.index_scope else {}),
+            **({
+                "index_exclusions": req.index_scope.exclude,
+                "authorized_document_ids": list(req.index_scope.revisions),
+            } if req.index_scope else {}),
         }
 
         async with _visual_model_lock:
