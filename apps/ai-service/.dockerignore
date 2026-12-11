@@ -8,3 +8,8 @@ venv/
 tests/
 test_*.py
 *.pdf
+
+# Runtime artifacts and logs — never bake into the image.
+*.log
+data/
+uploads/

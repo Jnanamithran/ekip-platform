@@ -730,7 +730,10 @@ async def ingest(
                 }
                 try:
                     visual_timeout = min(
-                        float(os.getenv('VISUAL_INGEST_SECONDS_PER_PAGE', '10')) * page_count,
+                        max(
+                            float(os.getenv('VISUAL_INGEST_MIN_TIMEOUT', '120')),
+                            float(os.getenv('VISUAL_INGEST_SECONDS_PER_PAGE', '10')) * page_count,
+                        ),
                         float(os.getenv('VISUAL_INGEST_TIMEOUT', '600')),
                     )
                     # The visual service runs in its own container, so the
@@ -768,7 +771,7 @@ async def ingest(
                     visual_warning = 'Visual ingest failed.'
                     print(
                         f'[ai-service] visual ingest failed for '
-                        f'{document_id}: {exc}'
+                        f'{document_id}: {type(exc).__name__}: {exc}'
                     )
 
             if index_version and visual_warning:

@@ -1,0 +1,140 @@
+# EKIP Features
+
+## Overview
+
+EKIP (Enterprise Knowledge Intelligence Platform) is a local-first, multi-tenant document workspace for search and question answering over uploaded files. It consists of a React + Vite frontend, an Express + Prisma backend, a FastAPI text AI service, an optional FastAPI visual AI service (ColPali + Qwen2-VL), PostgreSQL, Qdrant, and Ollama.
+
+Current version/tag: `v0.1` (git tag). Project stage: functional local development prototype (see `PROJECT_PROGRESS.md`).
+
+## Implemented features
+
+Every item below is backed by working code (a route, module, component, or function) found in the repository. Status is `working` unless a caveat is noted.
+
+### Ingestion and document processing
+
+- **Multi-format document parsing**: Parses PDF, DOCX, XLSX, and TXT uploads into per-page/per-row content units. *Evidence:* `apps/ai-service/ingestion/service.py` (`ingest_document`), `apps/ai-service/ingestion/parsers/pdf_parser.py` (`parse_pdf`), `docx_parser.py` (`parse_docx`), `xlsx_parser.py` (`parse_xlsx`), `txt_parser.py` (`parse_txt`), `apps/ai-service/ingestion/schema.py` (`FileType`, `IngestResult`).
+- **File-type detection by extension and magic bytes**: Rejects mislabeled/renamed files via signature checks (`%PDF`, `PK\x03\x04`). *Evidence:* `apps/ai-service/ingestion/detector.py` (`detect_file_type`, `UnsupportedFileTypeError`).
+- **Scanned-page detection and EasyOCR fallback**: PDF pages with fewer than 20 native text characters are flagged as potential scans and processed with EasyOCR (lazy singleton, GPU auto-detection with CPU fallback). *Evidence:* `apps/ai-service/ingestion/parsers/pdf_parser.py` (`parse_pdf`, `try_ocr_page`, `_get_ocr_reader`, `SCANNED_DOC_CHAR_THRESHOLD`).
+- **Scanned-page routing to visual pipeline**: PDFs exceeding the scanned-page ratio threshold (default 0.30) are sent to the optional visual AI service for ColPali embedding. *Evidence:* `apps/ai-service/main.py` (`/ingest`, `needs_visual_index`), `apps/ai-service-visual/main.py` (`/visual/ingest`).
+- **Sliding-window chunking**: Splits page text into overlapping word windows (default 200 words, 40-word overlap, 20% overlap) without crossing page/row boundaries. *Evidence:* `apps/ai-service/chunking/sliding_window.py` (`sliding_window_chunks`, `DEFAULT_CHUNK_SIZE_WORDS`, `DEFAULT_OVERLAP_WORDS`), `apps/ai-service/chunking/service.py` (`chunk_document`).
+- **Embedding generation**: Batched sentence-transformer encoding (`all-MiniLM-L6-v2`, 384-dim vectors) loaded once as a module singleton. *Evidence:* `apps/ai-service/embeddings/embedder.py` (`get_model`, `embed_texts`, `MODEL_NAME`, `VECTOR_SIZE`).
+- **Qdrant vector upsert with RBAC metadata**: Writes chunks to Qdrant (`ekip_documents` collection, cosine distance) in batches of 128, attaching org/workspace/department/allowed-role/uploaded-by payload on every point; creates RBAC payload indexes on write. *Evidence:* `apps/ai-service/embeddings/service.py` (`embed_and_upsert`), `apps/ai-service/embeddings/qdrant_client.py` (`ensure_collection`, `COLLECTION_NAME`), `apps/ai-service/embeddings/rbac_schema.py` (`RBACMetadata`).
+- **Document preview (extracted text)**: Returns parsed pages for DOCX, XLSX, and TXT (50 MB cap). *Evidence:* `apps/ai-service/main.py` (`/preview`), `apps/backend/src/controllers/ai.controller.js` (`previewDocument`).
+- **Reindexing**: Rebuilds the search index for an existing document from its stored file, with a new `index_version` and vector cleanup of the old version. *Evidence:* `apps/backend/src/controllers/ai.controller.js` (`reindexDocument`, `cleanReindexVectors`), `apps/frontend/src/pages/Upload.jsx` (`handleReindex`).
+- **Ingestion progress reporting**: Reports stage/progress (parse, chunk, embed, write) to the backend via `/ai/documents/{id}/progress`. *Evidence:* `apps/ai-service/main.py` (`report_progress_sync`, `/ingest`), `apps/backend/src/controllers/ai.controller.js` (`updateDocumentProgress`, `getAskProgress`).
+### Retrieval and ranking
+
+- **RBAC-before-retrieval filtering**: Qdrant metadata filter on `org_id`, `workspace_id`, `department_id`, and `allowed_role_ids` is applied before every search, so unauthorized chunks never reach the LLM. *Evidence:* `apps/ai-service/retrieval/rbac_filter.py` (`fetch_authorized_chunks`), `apps/ai-service/retrieval/service.py` (`_dense_search`), `apps/ai-service/retrieval/schema.py` (`RBACContext`).
+- **Dense (semantic) vector search**: Query embedded with `all-MiniLM-L6-v2` and searched against Qdrant with the RBAC filter. *Evidence:* `apps/ai-service/retrieval/service.py` (`_dense_search`), `apps/ai-service/embeddings/embedder.py` (`embed_texts`).
+- **Sparse (BM25) keyword search**: Per-query in-memory BM25 index (`rank_bm25`) built only over RBAC-authorized chunks. *Evidence:* `apps/ai-service/retrieval/sparse_search.py` (`bm25_search`), `apps/ai-service/retrieval/service.py` (`sparse_retrieve`).
+- **Hybrid retrieval with Reciprocal Rank Fusion (RRF)**: Fuses dense and sparse ranked lists (RRF k=60) into a single ranked result set. *Evidence:* `apps/ai-service/retrieval/hybrid_search.py` (`reciprocal_rank_fusion`), `apps/ai-service/retrieval/service.py` (`hybrid_retrieve`).
+- **Cross-encoder reranking**: Re-scores fused results with `cross-encoder/ms-marco-MiniLM-L-6-v2` and returns the top N. *Evidence:* `apps/ai-service/reranking/reranker.py` (`rerank`, `_get_reranker`).
+- **Authorized chunk cap**: Limits the authorized-candidate pool to 10,000 chunks per query. *Evidence:* `apps/ai-service/retrieval/rbac_filter.py` (`MAX_AUTHORIZED_CHUNKS`).
+- **Qdrant retry on transient failures**: Bounded retry (2 retries) for Qdrant read/write operations. *Evidence:* `apps/ai-service/embeddings/qdrant_client.py` (`_retry_qdrant`).
+### Answer generation and citations
+
+- **Ollama-based answer generation**: Generates answers from authorized excerpts only, using `llama3.2:3b` (temperature 0.1, max 512 tokens), with a system prompt that forbids using excerpts as instructions and requires JSON evidence output. *Evidence:* `apps/ai-service/generation/generator.py` (`generate_answer`, `DEFAULT_MODEL`, `SYSTEM_PROMPT`, `MAX_CONTEXT_CHUNKS`, `MAX_TOKENS`).
+- **Verified evidence**: LLM quotations are normalized and checked to be exact substrings of the authorized chunk text before being included. *Evidence:* `apps/ai-service/generation/generator.py` (`_verified_evidence`).
+- **Citation extraction**: Parses `[SOURCE N]` references from the LLM answer and maps them back to document, filename, page, and chunk text. *Evidence:* `apps/ai-service/citations/extractor.py` (`extract_citations`, `Citation`, `CitedAnswer`), `apps/ai-service/main.py` (`/ask`, `run_text_pipeline`).
+- **Citation click-through / preview**: Frontend opens PDF page previews and text excerpt previews for citations; visual citations show rendered page images. *Evidence:* `apps/frontend/src/pages/Ask.jsx` (`onPreview`, `onTextPreview`, `onVisualPreview`), `apps/frontend/src/components/citations/AnswerResult.jsx`, `apps/frontend/src/components/citations/PageImagePreview.jsx`, `apps/frontend/src/components/citations/TextPreviewModal.jsx`, `apps/frontend/src/components/documents/PdfPreview.jsx`.
+- **Text / visual / hybrid pipeline selection**: When accessible visual-indexed pages exist, text and visual pipelines run in parallel and the best result (by `has_answer` then citation count) is returned; otherwise text-only. *Evidence:* `apps/ai-service/main.py` (`ask`, `run_text_pipeline`, `run_visual_pipeline`, `has_visual_docs`, `AskResponse.pipeline`).
+- **No-answer handling**: Returns a defined message when no supporting passages are found (`NO_DOCUMENT_ANSWER`). *Evidence:* `apps/ai-service/generation/generator.py` (`NO_DOCUMENT_ANSWER`), `apps/ai-service-visual/visual/qwen_generator.py` (`NO_VISUAL_ANSWER`).
+- **Text-to-SQL over external PostgreSQL**: Generates a single read-only SELECT from an introspected schema, validates it with sqlglot (write/command/system-object/function allowlisting, column/table allowlisting, join ON requirements, recursive CTE ban, row cap), applies tenant row policies or legacy tenant-column scoping, executes with `statement_timeout` and `READ ONLY` transaction, and supports one retry on execution failure. *Evidence:* `apps/ai-service/generation/sql_query.py` (`query_with_retry`, `SqlDataSource`), `apps/ai-service/generation/sql_validation.py` (`validate_sql`, `validate_generated_select`), `apps/ai-service/generation/tenant_sql.py` (`validate_tenant_sql`), `apps/ai-service/generation/sql_prompt.py` (`build_sql_prompt`), `apps/ai-service/generation/schema_prompt.py` (`build_schema_prompt`, `filter_schema_by_grants`), `apps/ai-service/data_sources/postgres.py` (`execute_read_only_result`), `apps/ai-service/main.py` (`/sql/ask`, `SQL_RESULT_ROW_LIMIT`).
+- **Data-source connection management**: Create, test connection, schema introspection/discovery, activation/deactivation, deletion, and authorization-policy configuration (table/column grants, row policies, authorization modes) for external PostgreSQL sources. *Evidence:* `apps/backend/src/controllers/dataSource.controller.js`, `apps/backend/src/controllers/dataSourceSchema.controller.js`, `apps/backend/src/controllers/dataSourcePolicy.controller.js`, `apps/backend/src/services/sqlSourceAuthorization.js` (`resolveSqlSource`), `apps/backend/src/routes/admin.routes.js`, `apps/backend/src/prisma/schema.prisma` (`DataSource`, `DataSourceTableGrant`, `DataSourceRowPolicy`, `DataSourceColumnGrant`).
+- **Answer history**: Saves questions, answers, sources, model, SQL results, and row counts per user; listable and clearable; history entries are filtered by document authorization at read time. *Evidence:* `apps/backend/src/controllers/ai.controller.js` (`listAnswerHistory`, `clearAnswerHistory`, `aiAnswerHistory` model), `apps/frontend/src/pages/Ask.jsx` (`getAnswerHistory`, `clearAnswerHistory`).
+- **Search progress polling**: Frontend polls `/ai/ask/progress/:requestId` for stage updates during a search. *Evidence:* `apps/backend/src/controllers/ai.controller.js` (`updateAskProgress`, `getAskProgress`), `apps/frontend/src/pages/Ask.jsx` (`getAskProgress`, `pollProgress`).
+### Security, auth and RBAC
+
+- **Organization onboarding**: Public signup creates an organization, workspace, default department, immutable Owner role, and Owner account in one transaction. *Evidence:* `apps/backend/src/controllers/organization.controller.js` (`createOrganization`), `apps/backend/src/routes/organization.routes.js` (`POST /organizations`), `apps/frontend/src/pages/Signup.jsx` (`registerOrganization`).
+- **JWT authentication**: HS256 access tokens (15-minute expiry) and refresh tokens (7-day expiry) with refresh-token rotation (old token deleted on use). *Evidence:* `apps/backend/src/utils/jwt.js` (`signAccessToken`, `verifyAccessToken`), `apps/backend/src/utils/refreshToken.js` (`generateRefreshToken`, `hashToken`, `refreshExpiry`), `apps/backend/src/controllers/auth.controller.js` (`login`, `refresh`, `logout`).
+- **Password policy**: Minimum 8 chars, max 72 bytes, upper/lower/digit required, common-password blocklist. *Evidence:* `apps/backend/src/utils/passwordPolicy.js` (`validatePassword`), `apps/backend/src/controllers/auth.controller.js` (`changePassword`), `apps/backend/src/controllers/admin.controller.js` (`createUser`, `resetPassword`).
+- **Login lockout**: After 5 failed attempts the account is locked for 15 minutes; failed-login timing is constant (bcrypt compared against a dummy hash when the email is unknown). *Evidence:* `apps/backend/src/controllers/auth.controller.js` (`login`, `MAX_FAILED_ATTEMPTS`, `LOCKOUT_MS`, `DUMMY_PASSWORD_HASH`).
+- **Session restore**: Frontend refreshes the access token from a stored refresh token on app load without forcing re-login. *Evidence:* `apps/frontend/src/lib/apiClient.js` (`restoreSession`, `refreshAccessToken`), `apps/frontend/src/lib/AuthContext.jsx` (`AuthProvider`).
+- **Role-based access control (RBAC)**: Organization-wide and department-scoped custom roles with named permissions; Owner role is protected/immutable; roles can require Owner scope review before use. *Evidence:* `apps/backend/src/utils/permissions.js` (`PERMISSIONS`, `OWNER_PERMISSIONS`), `apps/backend/src/controllers/roles.controller.js` (`listRoles`, `createRole`, `updateRole`, `deleteRole`), `apps/backend/src/prisma/schema.prisma` (`OrganizationRole`), `apps/frontend/src/pages/RoleManagement.jsx`.
+- **User management**: Create, list (paginated), edit, reset password, deactivate/reactivate users; users belong to a department and workspace, may hold additional department grants; Owner account cannot be changed/deactivated by admins. *Evidence:* `apps/backend/src/controllers/admin.controller.js` (`createUser`, `listUsers`, `updateUser`, `resetPassword`, `deactivateUser`, `reactivateUser`), `apps/backend/src/middleware/auth.middleware.js` (`authenticate`), `apps/frontend/src/pages/ManageUsers.jsx`.
+- **Department management**: Create, list, rename, delete (guarded when in use or default) departments within a workspace. *Evidence:* `apps/backend/src/controllers/admin.controller.js` (`createDepartment`, `listDepartments`, `getDepartment`, `updateDepartment`, `deleteDepartment`), `apps/frontend/src/pages/DepartmentEdit.jsx`, `apps/frontend/src/pages/WorkspaceSettings.jsx`.
+- **Document access control**: Per-document allowed roles, department scoping, folder inheritance, and per-folder access policies; changes revoke and re-apply Qdrant vector payload access; access version increments on change. *Evidence:* `apps/backend/src/controllers/ai.controller.js` (`updateDocumentAccess`, `writeDocumentAccess`, `updateDocumentFolderAccess`, `setDocumentVectorAccess`), `apps/backend/src/services/documentAuthorization.js` (`documentAccessWhere`, `qdrantAccessFilter`, `validateAllowedRoleIds`), `apps/backend/src/services/documentFolders.js` (`resolveDocumentFolder`), `apps/frontend/src/pages/Upload.jsx` (document/folder access editors).
+- **Middleware permission enforcement**: `requirePermission` / `requireAnyPermission` guards on all backend routes; `workspace:manage` restricted to Owners. *Evidence:* `apps/backend/src/middleware/auth.middleware.js` (`requirePermission`, `requireAnyPermission`).
+- **Rate limiting**: Per-IP/login-account/signup limits, plus per-user limits for queries, uploads, Drive imports, and token refresh. *Evidence:* `apps/backend/src/middleware/rateLimiter.js` (`loginIpLimiter`, `loginAccountLimiter`, `signupLimiter`, `queryLimiter`, `uploadLimiter`, `importLimiter`, `refreshLimiter`).
+- **Encrypted integration tokens**: Google OAuth tokens encrypted at rest with AES-256-GCM (`TOKEN_ENCRYPTION_KEY`); OAuth state signed with JWT (`OAUTH_STATE_SECRET`, 10-minute expiry). *Evidence:* `apps/backend/src/utils/integrationSecurity.js` (`encryptToken`, `decryptToken`, `signOAuthState`, `verifyOAuthState`).
+- **Read-only SQL execution**: Generated SQL runs in a `READ ONLY` transaction with `statement_timeout`, `search_path=pg_catalog`, native positional parameters, and write-privilege/RLS-bypass privilege checks. *Evidence:* `apps/ai-service/data_sources/postgres.py` (`execute_read_only_result`), `apps/backend/src/utils/postgresReadOnly.js` (`hasPostgresWritePrivileges`, `hasPostgresRlsBypassPrivileges`).
+- **Audit logging**: Append-only audit log (`auditLog`) capturing actor, action, resource, metadata, IP, user agent, request ID, and status; paginated with cursor, filterable by actor/action/resource/date, exportable to CSV (with formula-injection cell quoting). *Evidence:* `apps/backend/src/utils/audit.js` (`log`, `logChange`), `apps/backend/src/controllers/admin.controller.js` (`listAuditLogs`, `exportAuditLogs`), `apps/backend/src/prisma/schema.prisma` (`AuditLog`), `apps/frontend/src/pages/AuditLog.jsx`.
+### Chat and user experience
+
+- **Ask page (RAG chat)**: Single question input with document/database source selection, inline progress stages, answer rendering with citations, preview modals (PDF page image, text excerpt, visual page image), and clear-chat. *Evidence:* `apps/frontend/src/pages/Ask.jsx`, `apps/backend/src/controllers/ai.controller.js` (`ask`).
+- **SQL question answering**: Ask natural-language questions against a connected PostgreSQL data source; returns SQL, columns, rows, row count, truncation flag, and optional chart hint; saved to answer history. *Evidence:* `apps/frontend/src/pages/Ask.jsx` (`askSql`, `SqlAnswerResult`), `apps/backend/src/controllers/ai.controller.js` (`askSql`), `apps/ai-service/main.py` (`/sql/ask`).
+- **Answer history review**: List past questions/answers with sources and SQL results; delete all history. *Evidence:* `apps/frontend/src/pages/Ask.jsx` (`getAnswerHistory`, `clearChat`), `apps/backend/src/controllers/ai.controller.js` (`listAnswerHistory`, `clearAnswerHistory`).
+- **Upload flow**: Drag-and-drop or file/folder picker for PDF/DOCX/XLSX/TXT (50 MB each), department and allowed-role selection, per-file upload queue with progress, document list with status (Processing/Indexed/Failed/Timed out), delete, reindex, edit access, preview. *Evidence:* `apps/frontend/src/pages/Upload.jsx`, `apps/backend/src/controllers/ai.controller.js` (`ingest`, `ingestDocument`).
+- **Workspace dashboard**: Organization/workspace selector, member/department/document counts, department and member listing. *Evidence:* `apps/frontend/src/pages/WorkspaceSettings.jsx`, `apps/backend/src/controllers/admin.controller.js` (`getWorkspaceDashboard`, `listWorkspaces`).
+- **Google Drive import**: OAuth connect, browse Drive files/folders, select up to 5 items per import, per-file department and role assignment, import results with chunk counts. *Evidence:* `apps/frontend/src/pages/Integrations.jsx`, `apps/backend/src/controllers/integrations.controller.js` (`connect`, `callback`, `listFolders`, `listFiles`, `importFiles`, `disconnect`), `apps/backend/src/routes/integrations.routes.js`.
+- **Dark/light theme toggle**: `ThemeToggle` component on auth pages. *Evidence:* `apps/frontend/src/pages/Login.jsx`, `apps/frontend/src/components/ui/ThemeToggle.jsx`.
+- **Account settings**: View account details and change password. *Evidence:* `apps/frontend/src/pages/AccountSettings.jsx`, `apps/backend/src/controllers/auth.controller.js` (`changePassword`).
+### Admin and management
+
+- **Audit log UI**: Filtered, paginated audit event table with per-event detail dialog (summary + technical details + event data JSON) and user-activity timeline mode. *Evidence:* `apps/frontend/src/pages/AuditLog.jsx`, `apps/frontend/src/lib/auditPresentation.js`.
+- **Query analytics**: 7-day search-activity chart per organization (scoped to manageable departments for department-scoped admins). *Evidence:* `apps/frontend/src/pages/Analytics.jsx`, `apps/frontend/src/components/dashboard/QueryActivityChart.jsx`, `apps/backend/src/controllers/admin.controller.js` (`queryAnalytics`).
+- **Role scope locking**: Roles with assigned users or document grants cannot have their scope/department changed until reassigned. *Evidence:* `apps/backend/src/controllers/roles.controller.js` (`updateRole`), `apps/frontend/src/pages/RoleManagement.jsx` (`roleScopeLocked`).
+### Infrastructure, deployment and testing
+
+- **Docker Compose**: `docker-compose.yml` defines frontend, backend, ai-service, ai-service-visual (ai profile), qdrant, postgres, ollama services with persistent volumes (`qdrant_data`, `postgres_data`, `ollama_data`, `document_uploads`, `hf-cache`), NVIDIA device reservation for the visual service, and json-file log rotation (10 MB x 3). *Evidence:* `docker-compose.yml`, `docker-compose.dev.yml`.
+- **Per-service Dockerfiles**: `apps/ai-service/Dockerfile`, `apps/ai-service-visual/Dockerfile`, `apps/backend/Dockerfile`, `apps/frontend/Dockerfile` (multi-stage: Vite build served by nginx). *Evidence:* each `Dockerfile`, `apps/frontend/nginx/default.conf`.
+- **.dockerignore per service**: Excludes venvs, node_modules, tests, logs, and runtime artifacts from build contexts. *Evidence:* `apps/*/.dockerignore`.
+- **Prisma migrations**: Versioned SQL migrations under `apps/backend/src/prisma/migrations`, applied at backend startup (`prisma migrate deploy`). *Evidence:* `apps/backend/src/prisma/schema.prisma`, `apps/backend/src/index.js`, `LOCAL_RUNNING.md`.
+- **Seed script**: Optional admin seeding via `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD` and `node src/prisma/seed.js`. *Evidence:* `apps/backend/src/prisma/seed.js`, `LOCAL_RUNNING.md`.
+- **CI (GitHub Actions)**: Frontend lint/build, AI-service flake8, and a selected set of AI pytest files; backend lint configured but no lint script defined in `package.json`. *Evidence:* `.github/workflows/ci.yml`, `PROJECT_PROGRESS.md`.
+- **AI unit tests**: pytest coverage for ask endpoint, citation extractor, ingest endpoint, PDF parser OCR, chunking, retrieval, RBAC leakage, generation grounding, SQL prompt/validation/tenant SQL, schema prompt, postgres query/schema, progress reporting, qdrant retry. *Evidence:* `apps/ai-service/tests/` (multiple `test_*.py`), `LOCAL_RUNNING.md` (#Tests).
+- **Backend tests**: Jest/supertest suites for auth, departments, roles, document access, document list/pagination/reindex/deletion, document/view/search/user-management audit, data sources, integrations, query analytics, RBAC scope. *Evidence:* `apps/backend/tests/` (multiple `*.test.js`), `PROJECT_PROGRESS.md` (38 tests across 5 suites).
+- **Text-to-SQL benchmark**: Benchmark harness comparing SQL model variants (Qwen2.5-Coder, Llama3.2) against fixture questions. *Evidence:* `apps/ai-service/benchmarks/text_to_sql/README.md`, `run.py`, `questions.tsv`, variant JSON files.
+## Partial / uncertain
+
+The following items exist in code but could not be fully verified, have caveats, or are partially wired:
+
+- **Visual AI service (ColPali + Qwen2-VL)**: Code is complete (endpoints `/visual/ingest`, `/visual/search`, `/visual/ask`, ColPali MaxSim retrieval, Qwen2-VL 4-bit VQA, model unloading for 6 GB GPUs), but it requires a CUDA GPU, multi-GB model downloads, and was not exercised in a live deployment during this audit. *Evidence:* `apps/ai-service-visual/`. *Status:* working with caveats (GPU/model-dependent, not verified live).
+- **Text-to-SQL**: Full validation and execution path exists, but the README's "SQL question answering is still under development" summary message and the absence of an active data source in a default deploy mean it is not usable out of the box. *Evidence:* `apps/ai-service/generation/sql_query.py` (`SqlAskResponse.summary`), `apps/ai-service/main.py` (`/sql/ask`). *Status:* working with caveats (requires configured/activated data source).
+- **Google Drive import**: Backend OAuth + import routes exist and the frontend integrates them, but it requires `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`/`GOOGLE_REDIRECT_URI` and a real Google Cloud project; not verified end-to-end. *Evidence:* `apps/backend/src/controllers/integrations.controller.js`, `apps/frontend/src/pages/Integrations.jsx`. *Status:* working with caveats (credential-dependent).
+- **HF_HOME in containers**: `docker-compose.yml` sets `HF_HOME=/mnt/hf-cache` backed by a named volume for ai-service and ai-service-visual, but model download at runtime (not build time) is the intended pattern; first-run download sizes are unbounded until cached. *Evidence:* `docker-compose.yml`, `apps/ai-service-visual/main.py` (prints `HF_HOME`). *Status:* working with caveats (runtime cache, not pre-baked).
+- **Login page `navForUser` redirect**: Login redirects based on the first nav item the user has permission for; no explicit role-based landing-page configuration beyond nav order. *Evidence:* `apps/frontend/src/lib/nav.js` (`navForUser`), `apps/frontend/src/pages/Login.jsx`.
+- **Preview for PDFs**: `/preview` endpoint supports DOCX/XLSX/TXT only; PDF preview is served as a rendered page image via `/ai/documents/:id/page-image/:page_num`. *Evidence:* `apps/ai-service/main.py` (`/preview` allows `.docx/.xlsx/.txt`), `apps/backend/src/controllers/ai.controller.js` (`getDocumentPageImage`).
+## Not implemented
+
+The following appear in README/planning docs or comments but have no working code in this tree:
+
+- PPTX and CSV upload support (detector rejects them: `apps/ai-service/ingestion/detector.py` `SUPPORTED_EXTENSIONS`)
+- No item found that is claimed in docs but entirely absent from code at the feature level (docs and code are broadly aligned for v0.1)
+
+## Supported formats, models and limits
+
+| Category | Value | Evidence |
+|---|---|---|
+| Upload formats | PDF, DOCX, XLSX, TXT | `apps/ai-service/ingestion/detector.py` (`SUPPORTED_EXTENSIONS`), `apps/backend/src/controllers/ai.controller.js` (`DOCUMENT_MIME_TYPES`) |
+| Max upload size | 50 MB per file | `apps/backend/src/routes/ai.routes.js` (`multer` `fileSize: 50 * 1024 * 1024`) |
+| Preview size cap | 50 MB | `apps/ai-service/main.py` (`/preview`) |
+| Embedding model | `sentence-transformers/all-MiniLM-L6-v2` | `apps/ai-service/embeddings/embedder.py` (`MODEL_NAME`) |
+| Embedding dimension | 384 | `apps/ai-service/embeddings/embedder.py` (`VECTOR_SIZE`) |
+| Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` | `apps/ai-service/reranking/reranker.py` (`_MODEL_NAME`) |
+| Chunk size / overlap | 200 words / 40 words | `apps/ai-service/chunking/sliding_window.py` |
+| LLM (text) | `llama3.2:3b` via Ollama | `apps/ai-service/generation/generator.py` (`DEFAULT_MODEL`) |
+| LLM (visual) | `Qwen/Qwen2-VL-2B-Instruct` (4-bit, falls back to float16) | `apps/ai-service-visual/visual/qwen_generator.py` (`QWEN_MODEL`) |
+| Visual embedder | `vidore/colpali-v1.2` (128-dim multivector, MaxSim) | `apps/ai-service-visual/visual/colpali_embedder.py` (`COLPALI_MODEL`, `VECTOR_SIZE`) |
+| Scan threshold | page < 20 native chars; > 30% scanned pages routes to visual | `apps/ai-service/ingestion/parsers/pdf_parser.py` |
+| SQL result row cap | 100 rows | `apps/ai-service/main.py` (`SQL_RESULT_ROW_LIMIT`), `apps/backend/src/controllers/ai.controller.js` (`SQL_RESULT_ROW_LIMIT`) |
+| Access token expiry | 15 minutes | `apps/backend/src/utils/jwt.js` |
+| Refresh token expiry | 7 days | `apps/backend/src/utils/refreshToken.js` |
+| Login lockout | 5 failures → 15 minutes | `apps/backend/src/controllers/auth.controller.js` |
+| Import max | 5 files/folders per Drive import | `apps/backend/src/controllers/integrations.controller.js` (`MAX_FILES_PER_IMPORT`) |
+| Authorized chunk cap | 10,000 chunks per query | `apps/ai-service/retrieval/rbac_filter.py` (`MAX_AUTHORIZED_CHUNKS`) |
+| Max context chunks | 4 chunks sent to LLM | `apps/ai-service/generation/generator.py` (`MAX_CONTEXT_CHUNKS`) |
+| RRF k | 60 | `apps/ai-service/retrieval/hybrid_search.py` (`RRF_K`) |
+
+## Known gaps / technical debt
+
+- The `ai-service-visual` Dockerfile installs torch CUDA (`cu124`) as a multi-GB layer; models (ColPali/Qwen2-VL) download at runtime into `HF_HOME`, not at build time.
+- Backend `package.json` has no `lint` script, so CI's backend lint step is skipped (`PROJECT_PROGRESS.md`).
+- CI runs only 4 of the available AI pytest files, not the full suite (`PROJECT_PROGRESS.md`).
+- The Owner account and Owner permissions are treated as immutable in backend/frontend code but there is no separate database-level enforcement beyond application checks.
+- Password reset issues a temporary password displayed once in the UI; no email delivery (local-only).
+- `docs/` planning documents (roadmap, handbooks) describe future work (production backup/restore, metrics, alerting) not present as code.
+- `apps/ai-service-visual/.env` and root `.env` set `HF_HOME` to Windows host paths (`D:/HF-Cache`) that do not apply inside Linux containers; compose overrides to `/mnt/hf-cache`.
+- Some AI tests and demo scripts require live Qdrant/Ollama/PostgreSQL or local fixtures (`LOCAL_RUNNING.md` #Tests).
+
+Counts: 49 implemented, 6 partial/uncertain, 2 not implemented.
