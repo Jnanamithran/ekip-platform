@@ -14,8 +14,9 @@ const mockDb = {
   organizationRole: { findMany: jest.fn() },
   document: {
     create: jest.fn(), update: jest.fn(), findFirst: jest.fn(),
-    delete: jest.fn(), findMany: jest.fn(),
+    delete: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn(),
   },
+  documentIngestJob: { findFirst: jest.fn(), updateMany: jest.fn() },
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   aiAnswerHistory: { create: jest.fn() },
   $transaction: jest.fn((read) => read(mockDb)),
@@ -23,6 +24,7 @@ const mockDb = {
 jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockDb) }));
 
 let app;
+let nextDocumentIngestion;
 let directory;
 let previousStorage;
 let previousJwtSecret;
@@ -33,6 +35,7 @@ beforeAll(async () => {
   process.env.UPLOAD_STORAGE_DIR = directory;
   process.env.JWT_SECRET = 'scanned-deletion-test-jwt-secret-32-characters';
   app = require('../src/app');
+  ({ nextDocumentIngestion } = require('../src/controllers/ai.controller'));
 });
 
 afterAll(async () => {
@@ -90,11 +93,23 @@ test('deleting an indexed scan leaves search working with the remaining evidence
     documents.set(scanId, data);
     return data;
   });
-  mockDb.document.update.mockImplementation(async ({ where, data }) => {
+  const updateDocument = async ({ where, data }) => {
     const updated = { ...documents.get(where.id), ...data };
     documents.set(where.id, updated);
     return updated;
+  };
+  mockDb.document.update.mockImplementation(updateDocument);
+  mockDb.document.updateMany.mockImplementation(async (args) => {
+    await updateDocument(args);
+    return { count: 1 };
   });
+  mockDb.document.findUnique.mockImplementation(async ({ where }) => ({
+    ...documents.get(where.id),
+    department: { workspace_id: 'workspace-1', workspace: { org_id: 'org-1' } },
+    allowed_roles: [{ role_id: 'role-owner' }],
+  }));
+  mockDb.documentIngestJob.findFirst.mockImplementation(async () => ({ document_id: scanId, attempts: 0 }));
+  mockDb.documentIngestJob.updateMany.mockResolvedValue({ count: 1 });
   mockDb.document.findFirst.mockImplementation(async ({ where }) => documents.get(where.id));
   mockDb.document.findMany.mockImplementation(async ({ where }) =>
     where.id.in.filter((id) => documents.has(id)).map((id) => ({
@@ -107,8 +122,8 @@ test('deleting an indexed scan leaves search working with the remaining evidence
   axios.get.mockResolvedValue({ data: { status: 'ok' } });
   axios.post.mockImplementation(async (url, body) => {
     if (url.endsWith('/ingest')) {
-      collections.get('ekip_visual_documents').add(scanId);
-      collections.get('ekip_visual_documents_maxsim').add(scanId);
+      markIngestStarted();
+      await resumeIngest;
       await fs.mkdir(path.join(directory, 'visual'));
       await fs.writeFile(path.join(directory, 'visual', scanId + '_page1.jpg'), 'mock rendered page');
       return { data: { status: 'Indexed', chunk_count: 0 } };
@@ -123,20 +138,39 @@ test('deleting an indexed scan leaves search working with the remaining evidence
         context_document_versions: { [id]: 1 },
       } };
     }
-    const [, collection, operation] = url.match(/collections\/([^/]+)\/points\/(scroll|delete)/);
+    const [, collection, operation] = url.match(/collections\/([^/]+)\/points\/(scroll|delete|payload)/);
     const points = collections.get(collection);
     const docId = body.filter.must.find(({ key }) => key === 'document_id').match.value;
     if (operation === 'scroll') return { data: { result: { points: points.has(docId) ? [{ id: docId }] : [] } } };
+    if (operation === 'payload') {
+      if (collection !== 'ekip_documents') points.add(docId);
+      return { data: { status: 'ok' } };
+    }
     points.delete(docId);
     return { data: { status: 'ok' } };
   });
 
   const authorization = 'Bearer ' + signAccessToken({ user_id: 'user-1' });
+  let releaseIngest;
+  let markIngestStarted;
+  const resumeIngest = new Promise((resolve) => { releaseIngest = resolve; });
+  const ingestStarted = new Promise((resolve) => { markIngestStarted = resolve; });
   const ask = (request_id) => request(app).post('/ai/ask').set('Authorization', authorization)
     .send({ query: 'What is the approved process?', request_id });
   const upload = await request(app).post('/ai/ingest').set('Authorization', authorization)
-    .field('department_id', 'department-1').attach('file', imageOnlyPdf(), 'scan.pdf').expect(200);
+    .field('department_id', 'department-1').attach('file', imageOnlyPdf(), 'scan.pdf').expect(202);
   expect(upload.body.document_id).toBe(scanId);
+  expect(documents.get(scanId)).toMatchObject({ status: 'Processing', ingestion_job: { create: {} } });
+  expect(axios.post).not.toHaveBeenCalled();
+  const worker = nextDocumentIngestion();
+  try {
+    await Promise.race([ingestStarted, worker]);
+    const during = await ask('during-ingest').expect(200);
+    expect(during.body.sources[0].document_id).toBe(remainingId);
+  } finally {
+    releaseIngest();
+    await worker;
+  }
   const before = await ask('before-delete').expect(200);
   expect(before.body.sources[0].document_id).toBe(scanId);
 

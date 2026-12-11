@@ -1,6 +1,10 @@
+import asyncio
+import json
 from io import BytesIO
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 from zipfile import ZipFile
 
 import httpx
@@ -18,6 +22,100 @@ from embeddings import service as embeddings_service
 from embeddings.rbac_schema import RBACMetadata
 from ingestion import ingest_document
 from ingestion.parsers import pdf_parser
+from retrieval.rbac_filter import fetch_authorized_chunks
+from retrieval.schema import RBACContext
+
+
+def test_search_stays_responsive_during_staged_ingestion(monkeypatch):
+    release_parser = Event()
+    scope = {
+        "org_id": "org",
+        "workspace_id": "workspace",
+        "department_id": "department",
+        "role_id": "role",
+        "is_owner": False,
+    }
+    document_id, attempt = str(uuid4()), str(uuid4())
+    service_key = "ingestion-worker-test-key-32-characters"
+    client = QdrantClient(":memory:")
+    client.create_collection(qdrant_client.COLLECTION_NAME, vectors_config={"size": 1, "distance": "Cosine"})
+    monkeypatch.setattr(qdrant_client, "_client", client)
+    monkeypatch.setattr(embeddings_service, "ensure_collection", lambda: None)
+    monkeypatch.setattr(embeddings_service, "get_write_client", lambda: client)
+    monkeypatch.setattr(embeddings_service, "embed_texts", lambda texts: [[1.0] for _ in texts])
+    monkeypatch.setattr(main, "has_visual_docs", lambda _rbac: False)
+    monkeypatch.setattr(main, "AI_SERVICE_API_KEY", service_key)
+    seed = SimpleNamespace(
+        document_id=str(uuid4()), filename="published.txt", file_type="txt", page_num=1,
+        chunk_index=0, text="Published search result", sheet_name=None, chunk_id=str(uuid4()),
+    )
+    embeddings_service.embed_and_upsert(
+        [seed], RBACMetadata(
+            org_id="org", workspace_id="workspace", department_id="department",
+            allowed_role_ids=["role"], uploaded_by="uploader",
+        ),
+    )
+
+    async def run_requests():
+        parser_started = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        reports = []
+
+        def blocking_parser(file_path, filename):
+            loop.call_soon_threadsafe(parser_started.set)
+            assert release_parser.wait(5), "Search blocked behind the parser"
+            return ingest_document(file_path, filename)
+
+        def progress(token, endpoint, **details):
+            assert token == ""
+            assert endpoint == f"/ai/ingestion-jobs/{document_id}/progress"
+            assert details["attempt"] == attempt
+            assert main.progress_headers(token, details) == {"x-ekip-service-key": service_key}
+            reports.append(details["progress"])
+
+        async def async_progress(token, endpoint, **details):
+            progress(token, endpoint, **details)
+
+        async def search(_query, rbac, _token, _request_id):
+            chunks = await asyncio.to_thread(fetch_authorized_chunks, rbac)
+            return {"answer": chunks[0]["text"], "sources": [], "model": "fixture",
+                    "has_answer": True, "pipeline": "text"}
+
+        monkeypatch.setattr(main, "ingest_document", blocking_parser)
+        monkeypatch.setattr(main, "report_progress", async_progress)
+        monkeypatch.setattr(main, "report_progress_sync", progress)
+        monkeypatch.setattr(main, "run_text_pipeline", search)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=main.app), base_url="http://test",
+            headers={"x-ekip-service-key": service_key},
+        ) as api:
+            upload = asyncio.create_task(api.post(
+                "/ingest",
+                data={"rbac": json.dumps(scope), "document_id": document_id,
+                      "index_version": attempt, "staged": "true"},
+                files={"file": ("staged.txt", b"A new document waiting for publication.", "text/plain")},
+            ))
+            try:
+                await asyncio.wait_for(parser_started.wait(), 5)
+                answer = await asyncio.wait_for(
+                    api.post("/ask", json={"query": "What is published?", "rbac": scope,
+                                           "token": "user", "request_id": str(uuid4())}),
+                    3,
+                )
+                assert answer.status_code == 200, answer.text
+                assert answer.json()["answer"] == seed.text
+                assert not upload.done()
+            finally:
+                release_parser.set()
+                response = await upload
+        assert response.status_code == 200, response.text
+        assert reports[0] == 10 and reports[-1] == 90
+        points, _ = client.scroll(qdrant_client.COLLECTION_NAME)
+        assert [p.payload["index_version"] for p in points if p.payload.get("index_pending")] == [attempt]
+        visible = fetch_authorized_chunks(RBACContext(**scope, allowed_role_ids=["role"]))
+        assert [point["document_id"] for point in visible] == [seed.document_id]
+
+    asyncio.run(run_requests())
 
 
 def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypatch):

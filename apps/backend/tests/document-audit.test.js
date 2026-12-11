@@ -31,7 +31,7 @@ beforeEach(() => {
   axios.post.mockResolvedValue({ data: { status: 'ok' } });
 });
 
-test('records the uploaded document ID even if indexing fails after the row is created', async () => {
+test('records the uploaded document ID when saving the durable job', async () => {
   const req = {
     user,
     file: { originalname: 'document.txt', buffer: Buffer.from('content'), mimetype: 'text/plain' },
@@ -39,16 +39,12 @@ test('records the uploaded document ID even if indexing fails after the row is c
     headers: {},
   };
   const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-  axios.post.mockRejectedValueOnce(new Error('Index failed'));
-  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    await ingest(req, res);
-  } finally {
-    log.mockRestore();
-  }
+  await ingest(req, res);
 
-  const { id } = document.create.mock.calls[0][0].data;
-  expect(res.status).toHaveBeenCalledWith(500);
+  const { id, ingestion_job } = document.create.mock.calls[0][0].data;
+  expect(ingestion_job).toEqual({ create: {} });
+  expect(res.status).toHaveBeenCalledWith(202);
+  expect(axios.post).not.toHaveBeenCalled();
   expect(audit.log).toHaveBeenCalledTimes(1);
   expect(audit.log).toHaveBeenCalledWith(req, 'document.upload', { type: 'document', id });
 });

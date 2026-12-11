@@ -219,15 +219,21 @@ class SqlAskResponse(BaseModel):
         return f"{result} {row_label} shows {' and '.join(fields)}."
 
 
+def progress_headers(token: str, details: dict) -> dict:
+    if 'attempt' in details:
+        return {'x-ekip-service-key': AI_SERVICE_API_KEY}
+    return {'Authorization': f'Bearer {token}'}
+
+
 async def report_progress(token: str, endpoint: str, **details):
     backend_url = os.getenv('BACKEND_URL', 'http://localhost:5000').rstrip('/')
     async with httpx.AsyncClient(timeout=10) as client:
         response = await client.post(
             f'{backend_url}{endpoint}',
             json=details,
-            headers={'Authorization': f'Bearer {token}'},
+            headers=progress_headers(token, details),
         )
-        if response.status_code == 401:
+        if response.status_code == 401 and 'attempt' not in details:
             print(
                 f'[ai-service] progress update skipped for {endpoint}: '
                 'the user access token expired or was rejected'
@@ -316,9 +322,9 @@ def report_progress_sync(token: str, endpoint: str, **details):
         response = client.post(
             f'{backend_url}{endpoint}',
             json=details,
-            headers={'Authorization': f'Bearer {token}'},
+            headers=progress_headers(token, details),
         )
-        if response.status_code == 401:
+        if response.status_code == 401 and 'attempt' not in details:
             print(
                 f'[ai-service] progress update skipped for {endpoint}: '
                 'the user access token expired or was rejected'
@@ -352,7 +358,10 @@ def has_visual_docs(rbac_dict: dict) -> bool:
                 match=MatchAny(any=department_ids),
             ),
         ])
-    rbac_filter = Filter(must=conditions)
+    rbac_filter = Filter(
+        must=conditions,
+        must_not=[FieldCondition(key="index_pending", match=MatchValue(value=True))],
+    )
     for collection in VISUAL_COLLECTIONS:
         try:
             points, _ = client.scroll(
@@ -719,9 +728,11 @@ async def ingest(
     _service_key: None = Depends(require_backend_service_key),
     rbac: str = Form(...),
     document_id: str = Form(...),
-    token: str = Form(...),
+    token: str = Form(''),
     file: UploadFile = File(...),
     index_version: uuid.UUID | None = Form(None),
+    staged: bool = Form(False),
+    allow_visual_fallback: bool = Form(False),
 ):
     '''
     Document ingestion pipeline:
@@ -729,8 +740,8 @@ async def ingest(
       ingest_document  ->  chunk_document  ->  embed_and_upsert
 
     The file is parsed, chunked, embedded, and upserted into Qdrant with the
-    user's RBAC metadata attached. Once this call returns, the document is
-    immediately searchable via /ask.
+    user's RBAC metadata attached. Staged points become searchable when the
+    background worker publishes the completed attempt.
     '''
     try:
         rbac_info = RBACInfo.model_validate_json(rbac)
@@ -739,8 +750,15 @@ async def ingest(
         raise HTTPException(status_code=422, detail='Invalid RBAC metadata') from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail='Invalid document ID') from exc
+    if staged and not index_version:
+        raise HTTPException(status_code=422, detail='Staged ingestion requires an index version')
 
     filename = os.path.basename((file.filename or 'upload').replace('\\', '/'))
+    progress_endpoint = (
+        f'/ai/ingestion-jobs/{document_id}/progress'
+        if staged else f'/ai/documents/{document_id}/progress'
+    )
+    attempt = {'attempt': str(index_version)} if staged else {}
 
     try:
         visual_indexed = False
@@ -752,18 +770,19 @@ async def ingest(
                 details['chunk_count'] = chunk_count
             await report_progress(
                 token,
-                f'/ai/documents/{document_id}/progress',
+                progress_endpoint,
+                **attempt,
                 **details,
             )
 
         await update_document('Saving uploaded file', 10)
         with tempfile.TemporaryDirectory() as temp_dir:
             file_path = Path(temp_dir) / f'{uuid.uuid4()}{Path(filename).suffix}'
-            file_path.write_bytes(await file.read())
+            await asyncio.to_thread(file_path.write_bytes, await file.read())
 
             # --- Step 1: parse the uploaded file into pages ---
             await update_document('Parsing document pages', 20)
-            ingest_result = ingest_document(str(file_path), filename=filename)
+            ingest_result = await asyncio.to_thread(ingest_document, str(file_path), filename=filename)
             page_count = len(ingest_result.pages)
             needs_visual_index = (
                 ingest_result.file_type == FileType.PDF
@@ -815,11 +834,12 @@ async def ingest(
                                 'rbac':        json.dumps(visual_rbac),
                                 'document_id': document_id,
                                 **({'index_version': str(index_version)} if index_version else {}),
+                                **({'staged': 'true'} if staged else {}),
                             },
                             files={
                                 'file': (
                                     filename,
-                                    file_path.read_bytes(),
+                                    await asyncio.to_thread(file_path.read_bytes),
                                     'application/pdf',
                                 ),
                             },
@@ -841,7 +861,11 @@ async def ingest(
                         f'{document_id}: {type(exc).__name__}: {exc}'
                     )
 
-            if index_version and visual_warning:
+            visual_required = (
+                (index_version is not None and not allow_visual_fallback)
+                or (staged and ingest_result.is_scanned_or_empty)
+            )
+            if visual_warning and visual_required:
                 raise HTTPException(status_code=502, detail=visual_warning)
 
             # The backend saves warnings on the document even when text indexing succeeds.
@@ -861,7 +885,7 @@ async def ingest(
             )
 
             await update_document('Splitting pages into searchable chunks', 45)
-            chunks = chunk_document(ingest_result, document_id=document_id)
+            chunks = await asyncio.to_thread(chunk_document, ingest_result, document_id=document_id)
             await update_document(
                 f'Created {len(chunks)} chunk(s)',
                 60,
@@ -877,17 +901,20 @@ async def ingest(
                 70,
                 chunk_count=len(chunks),
             )
-            embed_and_upsert(
+            await asyncio.to_thread(
+                embed_and_upsert,
                 chunks,
                 rbac_metadata,
                 progress_callback=lambda stage: report_progress_sync(
                     token,
-                    f'/ai/documents/{document_id}/progress',
+                    progress_endpoint,
                     stage=stage,
                     progress=90,
                     chunk_count=len(chunks),
+                    **attempt,
                 ),
                 **({'index_version': str(index_version)} if index_version else {}),
+                **({'index_pending': True} if staged else {}),
             )
 
             return {

@@ -17,6 +17,8 @@ const upload = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
 });
 
+router.post('/ingestion-jobs/:id/progress', aiController.updateIngestionProgress);
+
 router.use(authenticate, (req, res, next) => {
   const [, token] = req.headers.authorization.split(' ');
   req.headers['x-ai-token'] = token;

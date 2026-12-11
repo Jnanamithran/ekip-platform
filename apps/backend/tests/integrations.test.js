@@ -121,7 +121,7 @@ describe('Google Drive audit events', () => {
         ? Readable.from(['contents'])
         : { id: fileId, name: `${fileId}.pdf`, mimeType: 'application/pdf' },
     }));
-    ingestDocument.mockResolvedValueOnce({ status: 200, body: { document_id: 'document-1' } })
+    ingestDocument.mockResolvedValueOnce({ status: 202, body: { document_id: 'document-1' } })
       .mockResolvedValueOnce({ status: 500, body: { error: 'Import failed' } });
     const res = { json: jest.fn() };
 
