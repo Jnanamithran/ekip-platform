@@ -240,7 +240,7 @@ def test_demo_roles_keep_restricted_documents_out_of_text_pipeline(
     model_calls = []
 
     def answer_from_prompt(*, messages, **kwargs):
-        passages = json.loads(messages[-1]["content"].rsplit("\n", 1)[1])
+        passages = json.loads(messages[-1]["content"])["retrieved_passages"]
         model_calls.append((messages, passages))
         evidence = [{"source": row["source"], "quote": row["text"]} for row in passages]
         return {"message": {"content": json.dumps({"can_answer": True, "evidence": evidence})}}

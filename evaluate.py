@@ -112,10 +112,10 @@ class FixtureGenerator:
         self.text_by_id = {p["id"]: p["text"] for p in fixture["passages"]}
 
     def chat(self, *, messages, **_):
-        question, context = messages[-1]["content"].split("\n\nAuthorized document excerpts", 1)
-        case = self.cases[json.loads(question.removeprefix("Question:\n"))]
+        prompt = json.loads(messages[-1]["content"])
+        case = self.cases[prompt["question"]]
         gold = {self.text_by_id[p] for p in case["gold_passages"]}
-        context_rows = json.loads(context.split("\n", 1)[1])
+        context_rows = prompt["retrieved_passages"]
         evidence = [
             {"source": item["source"], "quote": item["text"]}
             for item in context_rows

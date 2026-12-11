@@ -7,6 +7,7 @@ pipeline (chunking, embeddings) should import from ingestion.
 
 from .detector import detect_file_type, UnsupportedFileTypeError
 from .schema import IngestResult, FileType
+from .sanitization import omit_model_directions
 
 
 def ingest_document(file_path: str, filename: str) -> IngestResult:
@@ -36,5 +37,16 @@ def ingest_document(file_path: str, filename: str) -> IngestResult:
         parser_fn = parse_txt
 
     result = parser_fn(file_path, filename)
-
+    omitted = False
+    for page in result.pages:
+        cleaned, found = omit_model_directions(page.text)
+        if found:
+            page.text = cleaned
+            page.char_count = len(cleaned)
+            omitted = True
+    if omitted:
+        result.warning = " ".join(filter(None, (
+            result.warning, "Model-directed instructions were omitted from searchable text.",
+        )))
+        result.is_scanned_or_empty |= not any(page.text.strip() for page in result.pages)
     return result
