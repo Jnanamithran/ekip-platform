@@ -185,7 +185,7 @@ def llm_judge(client, model, item, repeat):
 
 
 def fixture_judge(item, _repeat):
-    quotes = re.findall(r"?([^?]+)? \[SOURCE (\d+)\]", item["answer"])
+    quotes = re.findall(r"“([^”]+)” \[SOURCE (\d+)\]", item["answer"])
     quotes_by_source = {int(source): quote for quote, source in quotes}
     return {
         "claims": [
