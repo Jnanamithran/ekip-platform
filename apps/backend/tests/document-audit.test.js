@@ -7,14 +7,18 @@ jest.mock('../src/services/documentAuthorization', () => ({
   validateAllowedRoleIds: jest.fn().mockResolvedValue({ roleIds: ['role'] }),
 }));
 jest.mock('@prisma/client', () => ({
-  PrismaClient: jest.fn().mockReturnValue({
-    document: {
-      create: jest.fn(),
-      update: jest.fn(),
-      findFirst: jest.fn().mockResolvedValue({ id: 'document', department_id: 'department' }),
-    },
-    documentRoleAccess: { deleteMany: jest.fn(), createMany: jest.fn() },
-    $transaction: jest.fn(),
+  PrismaClient: jest.fn(() => {
+    const db = {
+      document: {
+        create: jest.fn(async ({ data }) => data),
+        update: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue({ id: 'document', department_id: 'department' }),
+      },
+      documentRoleAccess: { deleteMany: jest.fn(), createMany: jest.fn() },
+      $queryRaw: jest.fn(),
+      $transaction: jest.fn(async (operation) => typeof operation === 'function' && operation(db)),
+    };
+    return db;
   }),
 }));
 
@@ -32,6 +36,7 @@ beforeEach(() => {
 });
 
 test('records the uploaded document ID when saving the durable job', async () => {
+  document.findFirst.mockResolvedValueOnce(null);
   const req = {
     user,
     file: { originalname: 'document.txt', buffer: Buffer.from('content'), mimetype: 'text/plain' },

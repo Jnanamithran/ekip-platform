@@ -78,6 +78,7 @@ async function run(req, res) {
     if (!selected) return res.status(403).json({ error: 'Role or department is outside your playground access' });
     const response = await axios.post(`${AI_SERVICE_URL}/playground`, {
       query, rbac: toRbac(selected), caller_rbac: toRbac(req.user),
+      versioned_search: true,
       token: req.headers['x-ai-token'], settings: req.body.settings ?? {},
     }, {
       headers: { 'x-ekip-service-key': process.env.AI_SERVICE_API_KEY || '' },

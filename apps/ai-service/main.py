@@ -28,7 +28,7 @@ from typing import Annotated, List, Optional
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field
 
-from retrieval.schema import RBACContext
+from retrieval.schema import IndexScope, RBACContext
 from retrieval.playground import PlaygroundSettings, run_playground
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
@@ -126,6 +126,7 @@ class AskRequest(BaseModel):
     rbac: RBACInfo
     token: Optional[str] = None
     request_id: str
+    versioned_search: bool = False
 
 
 class PlaygroundRequest(BaseModel):
@@ -134,12 +135,15 @@ class PlaygroundRequest(BaseModel):
     rbac: RBACContext
     caller_rbac: RBACContext
     settings: PlaygroundSettings = Field(default_factory=PlaygroundSettings)
+    versioned_search: bool = False
 
 
 class PermissionRetrievalRequest(BaseModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     rbac: RBACContext
     caller_rbac: RBACContext
+    token: str = ''
+    versioned_search: bool = False
 
 
 class CitationOut(BaseModel):
@@ -273,6 +277,20 @@ async def authorize_document_context(
     return documents
 
 
+async def load_index_scope(token: str) -> IndexScope:
+    backend_url = os.getenv('BACKEND_URL', 'http://localhost:5000').rstrip('/')
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(
+                f'{backend_url}/ai/index-scope',
+                headers={'Authorization': f'Bearer {token}', 'x-ekip-service-key': AI_SERVICE_API_KEY},
+            )
+            response.raise_for_status()
+        return IndexScope.model_validate(response.json())
+    except (httpx.HTTPError, ValueError) as error:
+        raise HTTPException(503, 'Active document versions are unavailable') from error
+
+
 @app.post('/playground')
 async def playground(req: PlaygroundRequest, _service_key: None = Depends(require_backend_service_key)):
     caller, role = req.caller_rbac, req.rbac
@@ -285,10 +303,13 @@ async def playground(req: PlaygroundRequest, _service_key: None = Depends(requir
         raise HTTPException(403, 'Invalid playground access scope')
 
     selection = {'role_id': role.role_id, 'department_id': None if role.is_owner else role.department_id}
+    if req.versioned_search:
+        role = role.model_copy(update={'index_scope': await load_index_scope(req.token)})
 
     async def authorize(document_ids):
         try:
-            return await authorize_document_context(req.token, document_ids, playground=selection)
+            documents = await authorize_document_context(req.token, document_ids, playground=selection)
+            return role.index_scope.current(documents) if role.index_scope else documents
         except httpx.HTTPStatusError as error:
             if error.response.status_code in (401, 403, 404):
                 raise HTTPException(403, 'Playground access changed while the query was running') from error
@@ -312,8 +333,17 @@ async def retrieve_for_simulation(
     ):
         raise HTTPException(403, 'Invalid simulation access scope')
 
+    if req.versioned_search:
+        selected = selected.model_copy(update={'index_scope': await load_index_scope(req.token)})
     chunks = await asyncio.to_thread(hybrid_retrieve, req.query, selected, top_k=40, within=caller)
-    return {'chunks': chunks}
+    if selected.index_scope is None:
+        return {'chunks': chunks}
+    revisions = selected.index_scope.revisions
+    chunks = [chunk for chunk in chunks if chunk.document_id in revisions]
+    return {
+        'chunks': chunks,
+        'document_revisions': {chunk.document_id: revisions[chunk.document_id] for chunk in chunks},
+    }
 
 
 def report_progress_sync(token: str, endpoint: str, **details):
@@ -360,7 +390,10 @@ def has_visual_docs(rbac_dict: dict) -> bool:
         ])
     rbac_filter = Filter(
         must=conditions,
-        must_not=[FieldCondition(key="index_pending", match=MatchValue(value=True))],
+        must_not=[
+            FieldCondition(key="index_pending", match=MatchValue(value=True)),
+            *(rbac_dict['index_scope'].exclude if rbac_dict.get('index_scope') else []),
+        ],
     )
     for collection in VISUAL_COLLECTIONS:
         try:
@@ -396,7 +429,8 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
     async def authorize_chunks(candidates):
         ids = sorted({chunk.document_id for chunk in candidates if chunk.document_id})
         try:
-            return await authorize_document_context(token, ids)
+            documents = await authorize_document_context(token, ids)
+            return rbac.index_scope.current(documents) if rbac.index_scope else documents
         except (httpx.HTTPError, ValueError) as error:
             raise HTTPException(503, 'Document authorization is unavailable') from error
 
@@ -480,6 +514,8 @@ async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dic
                 'is_owner': rbac_dict['is_owner'],
                 'allowed_role_ids': rbac_dict.get('allowed_role_ids') or [rbac_dict['role_id']],
                 'token': token,
+                **({'index_scope': rbac_dict['index_scope'].model_dump(mode='json', exclude_none=True)}
+                   if rbac_dict.get('index_scope') else {}),
             },
         )
         response.raise_for_status()
@@ -605,6 +641,10 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
     text and visual pipelines run in parallel. The response uses the selected
     pipeline's answer and citations.
     '''
+    if not req.token:
+        raise HTTPException(status_code=401, detail='Authentication token is required')
+    index_scope = await load_index_scope(req.token) if req.versioned_search else None
+
     # Normalize the incoming RBAC shape into the retrieval-layer contract
     allowed_role_ids = req.rbac.allowed_role_ids or [req.rbac.role_id]
     department_ids = req.rbac.department_ids or [req.rbac.department_id]
@@ -616,10 +656,8 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         role_id       = req.rbac.role_id,
         is_owner      = req.rbac.is_owner,
         allowed_role_ids = allowed_role_ids,
+        index_scope = index_scope,
     )
-
-    if not req.token:
-        raise HTTPException(status_code=401, detail='Authentication token is required')
 
     rbac_dict = {
         'org_id':        req.rbac.org_id,
@@ -629,6 +667,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         'role_id':       req.rbac.role_id,
         'is_owner':      req.rbac.is_owner,
         'allowed_role_ids': allowed_role_ids,
+        **({'index_scope': index_scope} if index_scope else {}),
     }
 
     visual_available = await asyncio.to_thread(has_visual_docs, rbac_dict)

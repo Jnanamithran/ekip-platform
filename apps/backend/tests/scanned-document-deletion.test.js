@@ -17,6 +17,8 @@ const mockDb = {
     delete: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn(),
   },
   documentIngestJob: { findFirst: jest.fn(), updateMany: jest.fn() },
+  documentIndexCleanup: { findFirst: jest.fn() },
+  $queryRaw: jest.fn(),
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   aiAnswerHistory: { create: jest.fn() },
   $transaction: jest.fn((read) => read(mockDb)),

@@ -215,4 +215,111 @@ integration('document authorization against PostgreSQL', () => {
     await post(liveAttempt).expect(409);
     expect(publish).toHaveBeenCalledTimes(3);
   });
+
+  test('deduplicates scoped uploads and switches the original only after a complete replacement', async () => {
+    const { owner, department, reader, readerRole } = fixture;
+    const upload = (text, role = owner.role_id) => request(app).post('/ai/ingest')
+      .set('Authorization', bearer(owner)).field('department_id', department.id)
+      .field('allowed_role_ids', JSON.stringify([role])).attach('file', Buffer.from(text), 'replacement.txt');
+    const indexScope = (user = owner) => request(app).get('/ai/index-scope')
+      .set('Authorization', bearer(user)).set('x-ekip-service-key', serviceKey).expect(200);
+
+    const initial = await Promise.all([upload('original').expect(202), upload('original').expect(202)]);
+    const id = initial[0].body.document_id;
+    fixture.docs.replacement = { id };
+    expect(initial.map(({ body }) => body.document_id)).toEqual([id, id]);
+    expect(initial.map(({ body }) => body.disposition).sort()).toEqual(['already_queued', 'queued']);
+    const where = { id };
+    const jobWhere = { document_id: id };
+    const staged = new Map();
+    let original;
+    let rejectReplacement = false;
+    let blockCleanup = false;
+    axios.post.mockImplementation(async (url, body) => {
+      if (url.endsWith('/ingest')) {
+        const multipart = body.getBuffer().toString();
+        const version = multipart.match(/name="index_version"\r\n\r\n([^\r]+)/)[1];
+        staged.set(version, 'pending');
+        if (rejectReplacement) throw Object.assign(new Error('Invalid content'), { response: { status: 422 } });
+        return { data: { status: 'Indexed', chunk_count: 1 } };
+      }
+      const version = body.filter?.must.find(({ key }) => key === 'index_version')?.match.value;
+      if (url.includes('/points/payload')) {
+        if (original) {
+          expect(await db.document.findUnique({ where })).toMatchObject({
+            index_version: original.index_version, storage_key: original.storage_key,
+          });
+        }
+        staged.set(version, 'ready');
+      }
+      if (url.includes('/points/delete')) {
+        if (blockCleanup && version === original.index_version) throw new Error('Qdrant cleanup unavailable');
+        staged.delete(version);
+      }
+      return { data: { status: 'ok' } };
+    });
+    await nextDocumentIngestion();
+    original = await db.document.findUnique({ where });
+    expect(original.status).toBe('Indexed');
+    expect(original.content_sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(await fs.readFile(path.join(uploadDir, original.storage_key), 'utf8')).toBe('original');
+
+    const calls = axios.post.mock.calls.length;
+    await upload('original').expect(200).expect(({ body }) => {
+      expect(body).toMatchObject({ disposition: 'unchanged', document_id: id });
+    });
+    expect(await nextDocumentIngestion()).toBe(false);
+    expect(axios.post.mock.calls).toHaveLength(calls);
+
+    await upload('replacement').expect(202).expect(({ body }) => {
+      expect(body).toMatchObject({ disposition: 'replacement_queued', document_id: id });
+    });
+    await upload('competing content').expect(409);
+    rejectReplacement = true;
+    await nextDocumentIngestion();
+    expect(await db.documentIngestJob.findUnique({ where: jobWhere })).toMatchObject({ status: 'Failed' });
+    expect(await db.document.findUnique({ where })).toMatchObject({
+      status: 'Indexed', index_version: original.index_version, storage_key: original.storage_key,
+      content_sha256: original.content_sha256, access_version: original.access_version,
+    });
+    expect([...staged.entries()]).toEqual([[original.index_version, 'ready']]);
+
+    rejectReplacement = false;
+    const retried = await Promise.all([upload('replacement').expect(202), upload('replacement').expect(202)]);
+    expect(retried.map(({ body }) => body.disposition).sort()).toEqual(['already_queued', 'replacement_queued']);
+    blockCleanup = true;
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await nextDocumentIngestion();
+    } finally {
+      log.mockRestore();
+    }
+    const active = await db.document.findUnique({ where });
+    expect(active.index_version).not.toBe(original.index_version);
+    expect(active.content_sha256).not.toBe(original.content_sha256);
+    expect(active.access_version).toBe(original.access_version + 1);
+    expect(await fs.readFile(path.join(uploadDir, active.storage_key), 'utf8')).toBe('replacement');
+    expect([...staged.keys()]).toEqual([original.index_version, active.index_version]);
+    const scope = (await indexScope()).body;
+    expect(scope.revisions[id]).toBe(active.access_version);
+    expect(scope.exclude).toContainEqual({
+      must: [{ key: 'document_id', match: { any: expect.arrayContaining([id]) } }],
+      must_not: [{ key: 'index_version', match: { any: expect.arrayContaining([active.index_version]) } }],
+    });
+    expect((await indexScope(reader)).body.revisions).not.toHaveProperty(id);
+    await request(app).get('/ai/index-scope').set('Authorization', bearer(owner)).expect(401);
+
+    blockCleanup = false;
+    const retirement = await db.documentIndexCleanup.findFirst({ where: jobWhere });
+    expect(retirement).toMatchObject({ index_version: original.index_version, storage_key: original.storage_key });
+    await db.documentIndexCleanup.update({ where: { id: retirement.id }, data: { available_at: new Date(0) } });
+    await nextDocumentIngestion();
+    expect([...staged.entries()]).toEqual([[active.index_version, 'ready']]);
+    await expect(fs.access(path.join(uploadDir, original.storage_key))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await db.documentIndexCleanup.count({ where: jobWhere })).toBe(0);
+
+    const otherScope = await upload('replacement', readerRole.id).expect(202);
+    fixture.docs.otherUpload = { id: otherScope.body.document_id };
+    expect(otherScope.body.document_id).not.toBe(id);
+  });
 });

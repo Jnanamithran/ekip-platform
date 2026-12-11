@@ -12,7 +12,7 @@ from qdrant_client import QdrantClient, models
 import main
 from generation import generator
 from retrieval import rbac_filter, service
-from retrieval.schema import RBACContext, RetrievedChunk
+from retrieval.schema import IndexScope, RBACContext, RetrievedChunk
 
 
 def chunk(document_id):
@@ -90,6 +90,88 @@ def test_changed_document_policy_is_excluded_before_generation(monkeypatch):
 
     assert generated_context == []
     assert result["context_document_versions"] == {}
+
+
+def test_replaced_document_revision_is_excluded_before_reranking(monkeypatch):
+    generated, rbac = setup_pipeline(monkeypatch, [chunk("replaced")], [{"replaced": 2}, {}])
+    rbac.index_scope = IndexScope(exclude=[], revisions={"replaced": 1})
+    ranked = Mock(return_value=[])
+    monkeypatch.setattr(main, "rerank", ranked)
+    asyncio.run(main.run_text_pipeline("question", rbac, "token", "request"))
+    assert generated == []
+    assert ranked.call_args.kwargs["chunks"] == []
+
+
+@pytest.mark.parametrize("version", [None, "next"])
+def test_versioned_search_only_ranks_the_active_copy(monkeypatch, version):
+    key = "replacement-test-service-key-long-enough"
+    scope = {
+        "org_id": "org", "workspace_id": "workspace", "department_id": "dept",
+        "role_id": "reader", "allowed_role_ids": ["reader"],
+    }
+    revision = 2 if version else 1
+    allowed = [{"key": "index_version", "match": {"any": [version or "doc"]}}]
+    if version is None:
+        allowed.append({"is_empty": {"key": "index_version"}})
+
+    def backend(request):
+        if request.url.path == "/ai/index-scope":
+            assert request.headers["x-ekip-service-key"] == key
+            assert request.headers["authorization"] == "Bearer user-token"
+            return httpx.Response(200, json={
+                "exclude": [{
+                    "must": [{"key": "document_id", "match": {"any": ["doc"]}}],
+                    "must_not": allowed,
+                }],
+                "revisions": {"doc": revision},
+            })
+        assert request.url.path == "/ai/authorize-context"
+        return httpx.Response(200, json={"documents": {"doc": revision}})
+
+    client_factory = httpx.AsyncClient
+    monkeypatch.setattr(main.httpx, "AsyncClient", lambda **kw: client_factory(
+        transport=httpx.MockTransport(backend), **kw,
+    ))
+    monkeypatch.setattr(main, "AI_SERVICE_API_KEY", key)
+    monkeypatch.setattr(main, "has_visual_docs", lambda _: False)
+    monkeypatch.setattr(main, "report_progress", lambda *args, **kwargs: asyncio.sleep(0))
+    ranked = Mock(return_value=[])
+    monkeypatch.setattr(main, "rerank", ranked)
+    monkeypatch.setattr(main, "generate_answer", Mock(return_value=SimpleNamespace(answer="answer")))
+    monkeypatch.setattr(main, "extract_citations", lambda *_: SimpleNamespace(
+        answer="answer", citations=[], model="fixture", has_answer=False,
+    ))
+
+    db = QdrantClient(":memory:")
+    try:
+        monkeypatch.setattr(service, "get_client", lambda: db)
+        monkeypatch.setattr(rbac_filter, "get_client", lambda: db)
+        monkeypatch.setattr(service, "embed_texts", lambda _: [[1.0]])
+        db.create_collection(service.COLLECTION_NAME, vectors_config=models.VectorParams(
+            size=1, distance=models.Distance.COSINE,
+        ))
+        db.upsert(service.COLLECTION_NAME, [
+            models.PointStruct(id=str(uuid4()), vector=[1.0], payload={
+                **scope, "document_id": "doc", "filename": "policy.txt", "page_num": 1, "text": text,
+                **({"index_version": index_version} if index_version else {}),
+                **({"index_pending": True} if index_pending else {}),
+            }) for index_version, text, index_pending in [
+                (None, "original content", False),
+                ("next", "replacement content", False),
+                ("failed", "failed attempt content", False),
+                ("pending", "pending attempt content", True),
+            ]
+        ])
+        response = TestClient(main.app).post("/ask", headers={"x-ekip-service-key": key}, json={
+            "query": "What is active?", "rbac": scope, "token": "user-token", "request_id": "replacement",
+            "versioned_search": True,
+        })
+        assert response.status_code == 200, response.text
+        assert [c.text for c in ranked.call_args.kwargs["chunks"]] == [
+            "replacement content" if version else "original content",
+        ]
+    finally:
+        db.close()
 
 
 @pytest.mark.parametrize("failure", [None, "before-rerank", "before-generation", "unexpected-document"])

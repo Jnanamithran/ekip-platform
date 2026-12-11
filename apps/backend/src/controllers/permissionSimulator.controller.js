@@ -78,7 +78,7 @@ function stableScope(user) {
 }
 
 function indexed(doc) {
-  return doc.status === 'Indexed' && doc.chunk_count > 0;
+  return ['Indexed', 'Processing'].includes(doc.status) && doc.chunk_count > 0;
 }
 
 function exclusion(doc, block, targetDepartments, granted) {
@@ -97,19 +97,21 @@ function validCandidate(row) {
     typeof row.text === 'string' && Number.isFinite(row.score);
 }
 
-async function retrieve(query, selected, caller) {
+async function retrieve(query, selected, caller, token) {
   const { data } = await axios.post(`${AI_SERVICE_URL}/permission-simulator/retrieve`, {
     query, rbac: toRbac(selected), caller_rbac: toRbac(caller),
+    token, versioned_search: true,
   }, {
     headers: { 'x-ekip-service-key': process.env.AI_SERVICE_API_KEY || '' }, timeout: 30_000,
   });
   if (!Array.isArray(data?.chunks) || data.chunks.length > MAX_CANDIDATES || !data.chunks.every(validCandidate)) {
     throw new Error('Invalid simulator retrieval result');
   }
-  return data.chunks;
+  return data;
 }
 
-async function visibleResults(db, caller, selected, candidates, after) {
+async function visibleResults(db, caller, selected, retrieval, after) {
+  const { chunks: candidates, document_revisions: revisions } = retrieval;
   const block = searchBlock(selected);
   const callerPolicy = documentAccessWhere(caller);
   const targetPolicy = documentAccessWhere(selected.principal);
@@ -125,7 +127,7 @@ async function visibleResults(db, caller, selected, candidates, after) {
   const ids = [...new Set([...page.map(({ id }) => id), ...candidates.map((row) => row.document_id)])];
   const allowedDocuments = block || !ids.length ? [] : await db.document.findMany({
     where: { id: { in: ids }, AND: [callerPolicy, targetPolicy] },
-    select: { id: true, filename: true, status: true, chunk_count: true },
+    select: { id: true, filename: true, status: true, chunk_count: true, access_version: true },
   });
   const granted = new Map(allowedDocuments.map((row) => [row.id, row]));
 
@@ -135,7 +137,7 @@ async function visibleResults(db, caller, selected, candidates, after) {
   });
   const chunks = candidates.filter(({ document_id }) => {
     const doc = granted.get(document_id);
-    return doc && indexed(doc);
+    return doc && indexed(doc) && (!revisions || revisions[document_id] === doc.access_version);
   }).slice(0, MAX_CHUNKS).map(({ chunk_id, document_id, page_num, sheet_name, text, score }) => ({
     chunk_id, document_id, filename: granted.get(document_id).filename, page_num, sheet_name, text, score,
   }));
@@ -154,7 +156,8 @@ async function run(req, res) {
   try {
     const selected = await subject(prisma, req.user, selection);
     if (!selected) return res.status(403).json({ error: 'The selected subject is outside your simulator access' });
-    const candidates = searchBlock(selected) ? [] : await retrieve(query, selected.principal, req.user);
+    const retrieval = searchBlock(selected) ? { chunks: [] }
+      : await retrieve(query, selected.principal, req.user, req.headers?.['x-ai-token']);
 
     const result = await prisma.$transaction(async (db) => {
       const record = await db.user.findUnique({ where: { id: req.user.user_id }, select: principalSelect });
@@ -165,7 +168,7 @@ async function run(req, res) {
       const current = await subject(db, caller, selection);
       if (!current || searchBlock(current) !== searchBlock(selected) ||
           stableScope(current.principal) !== stableScope(selected.principal)) return null;
-      return visibleResults(db, caller, current, candidates, after);
+      return visibleResults(db, caller, current, retrieval, after);
     }, { isolationLevel: 'RepeatableRead' });
     if (!result) return res.status(409).json({ error: 'Access changed during the simulation. Run it again.' });
     return res.set('Cache-Control', 'no-store').json(result);

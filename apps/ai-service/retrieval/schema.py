@@ -5,6 +5,16 @@ to embeddings.RBACMetadata, which is attached to every vector at write time.
 
 from typing import List
 from pydantic import BaseModel
+from qdrant_client.models import Filter
+
+
+class IndexScope(BaseModel):
+    exclude: list[Filter]
+    revisions: dict[str, int]
+
+    def current(self, documents: dict[str, int]) -> dict[str, int]:
+        return {doc_id: revision for doc_id, revision in documents.items()
+                if self.revisions.get(doc_id) == revision}
 
 
 class RBACContext(BaseModel):
@@ -20,6 +30,7 @@ class RBACContext(BaseModel):
     role_id: str
     is_owner: bool = False
     allowed_role_ids: List[str]
+    index_scope: IndexScope | None = None
 
 
 class RetrievedChunk(BaseModel):

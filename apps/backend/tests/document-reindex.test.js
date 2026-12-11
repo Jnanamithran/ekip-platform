@@ -15,7 +15,13 @@ jest.mock('@prisma/client', () => {
   const documentIngestJob = {
     upsert: jest.fn(), findFirst: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   };
-  const db = { document, documentIngestJob, $transaction: jest.fn((callback) => callback(db)) };
+  let cleanup;
+  const documentIndexCleanup = {
+    create: jest.fn(({ data }) => { cleanup = { id: 'cleanup', ...data }; return cleanup; }),
+    findFirst: jest.fn(() => cleanup),
+    deleteMany: jest.fn(() => { cleanup = null; }),
+  };
+  const db = { document, documentIngestJob, documentIndexCleanup, $transaction: jest.fn((callback) => callback(db)) };
   return { PrismaClient: jest.fn(() => db) };
 });
 

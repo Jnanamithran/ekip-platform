@@ -50,7 +50,10 @@ def build_access_filter(rbac: RBACContext, within: RBACContext | None = None) ->
         conditions.extend(_scope_conditions(within))
     return Filter(
         must=conditions,
-        must_not=[FieldCondition(key="index_pending", match=MatchValue(value=True))],
+        must_not=[
+            FieldCondition(key="index_pending", match=MatchValue(value=True)),
+            *(rbac.index_scope.exclude if rbac.index_scope else []),
+        ],
     )
 
 

@@ -34,6 +34,17 @@ status. Transient failures get up to three attempts. A worker can reclaim a job
 whose lease expires. Use **Retry indexing** after a terminal failure. A
 re-index keeps the previous searchable version until publication succeeds.
 
+Re-upload a file with the same name, uploader, department, folder and role
+grants to replace it. EKIP compares SHA-256 hashes in that scope. An unchanged
+indexed upload returns HTTP `200` and reuses the document. An identical
+pending upload reuses the queued job. A different upload queues a replacement
+and keeps the active source available for preview and retrieval. A failed
+replacement can be retried from the Upload page or by uploading the file again.
+
+Search uses the active version from PostgreSQL before ranking text or images.
+After switching versions, the worker deletes the retired vectors, page images
+and replaced source file. Cleanup is retried independently if it fails.
+
 Retrieval skips staged text and visual points. Uploads and text queries can run
 while an indexing attempt parses and embeds a document. Visual queries share
 the accelerator with indexing and can acquire it between page embeddings.
