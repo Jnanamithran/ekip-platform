@@ -4,3 +4,8 @@ npm-debug.log
 .env.*
 !.env.example
 uploads/
+
+# Belt-and-suspenders: never ship git metadata, build output, or logs.
+.git
+dist
+*.log

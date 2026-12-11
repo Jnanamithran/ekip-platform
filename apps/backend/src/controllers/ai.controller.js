@@ -1210,16 +1210,26 @@ async function listLegacyDocuments(user, afterId) {
   let offset;
 
   do {
-    const response = await axios.post(
-      `${QDRANT_URL}/collections/ekip_documents/points/scroll`,
-      {
-        filter: qdrantAccessFilter(user, { manageAccess: true }),
-        limit: 5000,
-        offset,
-        with_payload: ['document_id', 'filename', 'file_type'],
-        with_vector: false,
-      }
-    );
+    let response;
+    try {
+      response = await axios.post(
+        `${QDRANT_URL}/collections/ekip_documents/points/scroll`,
+        {
+          filter: qdrantAccessFilter(user, { manageAccess: true }),
+          limit: 5000,
+          offset,
+          with_payload: ['document_id', 'filename', 'file_type'],
+          with_vector: false,
+        }
+      );
+    } catch (err) {
+      if (
+        err.response?.status === 404 &&
+        err.response.data?.status?.error ===
+          "Not found: Collection `ekip_documents` doesn't exist!"
+      ) return [];
+      throw err;
+    }
     const result = response.data.result;
 
     for (const point of result.points) {

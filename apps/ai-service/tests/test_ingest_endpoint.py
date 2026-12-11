@@ -365,11 +365,17 @@ def test_ingest_routes_pdf_by_scanned_page_ratio(
 
 
 @pytest.mark.parametrize(
-    ('page_count', 'seconds_per_page', 'cap', 'expected_timeout'),
-    [(1, None, None, 10), (50, None, None, 500), (75, None, None, 600), (5, '4.5', '20', 20)],
+    ('page_count', 'seconds_per_page', 'min_timeout', 'cap', 'expected_timeout'),
+    [
+        (1, None, None, None, 120),
+        (50, None, None, None, 500),
+        (75, None, None, None, 600),
+        (5, '4.5', None, '20', 20),
+        (1, '10', '75', '600', 75),
+    ],
 )
 def test_ingest_scanned_pdf_scales_visual_timeout(
-    monkeypatch, page_count, seconds_per_page, cap, expected_timeout,
+    monkeypatch, page_count, seconds_per_page, min_timeout, cap, expected_timeout,
 ):
     service_key = 'test-service-key-12345678901234567890'
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
@@ -380,6 +386,10 @@ def test_ingest_scanned_pdf_scales_visual_timeout(
     else:
         monkeypatch.setenv('VISUAL_INGEST_SECONDS_PER_PAGE', seconds_per_page)
         monkeypatch.setenv('VISUAL_INGEST_TIMEOUT', cap)
+    if min_timeout is None:
+        monkeypatch.delenv('VISUAL_INGEST_MIN_TIMEOUT', raising=False)
+    else:
+        monkeypatch.setenv('VISUAL_INGEST_MIN_TIMEOUT', min_timeout)
 
     with pymupdf.open() as pdf:
         image = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 48, 48))
