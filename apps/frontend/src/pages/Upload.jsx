@@ -268,7 +268,7 @@ export default function Upload() {
     // Process files sequentially
     for (const item of newItems) {
       try {
-        await uploadDocument(
+        const result = await uploadDocument(
           item.file,
           (pct) => {
             setUploadQueue((q) =>
@@ -279,10 +279,15 @@ export default function Upload() {
           selectedDeptId || undefined,
           item.folderPath
         );
+        const status = {
+          unchanged: "Already indexed",
+          replacement_queued: "Replacement queued",
+          already_queued: "Already queued for indexing",
+        }[result?.disposition] || "Queued for indexing";
         setUploadQueue((q) =>
           q.map((x) =>
             x.key === item.key
-              ? { ...x, status: "Queued for indexing", progress: 100 }
+              ? { ...x, status, progress: 100 }
               : x
           )
         );

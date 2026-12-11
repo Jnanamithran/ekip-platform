@@ -88,6 +88,7 @@ test('simulates effective user grants and reveals exclusions only for caller-rea
     query: 'Which report is available?',
     rbac: expect.objectContaining({ org_id: 'org', workspace_id: 'workspace', department_ids: ['ops', 'finance'], role_id: 'reader-role' }),
     caller_rbac: expect.objectContaining({ role_id: 'admin-role', is_owner: false }),
+    token: expect.any(String), versioned_search: true,
   }, expect.any(Object));
   const [list, grant] = mockPrisma.document.findMany.mock.calls.map(([query]) => query.where);
   expect(list.department.workspace).toEqual({ id: 'workspace', org_id: 'org' });

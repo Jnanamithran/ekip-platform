@@ -841,8 +841,29 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
         assert {result["document_id"] for result in search_response.json()["results"]} == {
             "authorized", "partial-match", "legacy",
         }
+        qdrant.upsert(colpali_embedder.VISUAL_COLLECTION, [PointStruct(
+            id=str(uuid4()), vector=vector, payload={
+                **RBAC_INFO, "department_id": "department-2",
+                "document_id": "authorized", "index_version": "replacement",
+                "filename": "allowed.pdf", "page_num": 1, "image_path": "replacement.jpg",
+            },
+        )])
+        active = client.post("/visual/search", json={
+            **request_data,
+            "index_scope": {
+                "exclude": [{
+                    "must": [{"key": "document_id", "match": {"any": ["authorized"]}}],
+                    "must_not": [{"key": "index_version", "match": {"any": ["replacement"]}}],
+                }],
+                "revisions": {"authorized": 2},
+            },
+        }, headers=AUTH_HEADERS)
+        assert active.status_code == 200, active.text
+        assert [row["image_path"] for row in active.json()["results"] if row["document_id"] == "authorized"] == [
+            "replacement.jpg",
+        ]
         assert colpali_embedder.delete_visual_document("legacy") == 1
-        assert colpali_embedder.delete_visual_document("authorized") == 1
+        assert colpali_embedder.delete_visual_document("authorized") == 2
     finally:
         qdrant.close()
 

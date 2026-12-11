@@ -259,7 +259,10 @@ def search_visual(
         ])
     rbac_filter = Filter(
         must=conditions,
-        must_not=[FieldCondition(key="index_pending", match=MatchValue(value=True))],
+        must_not=[
+            FieldCondition(key="index_pending", match=MatchValue(value=True)),
+            *rbac.get("index_exclusions", []),
+        ],
     )
 
     client = get_qdrant()

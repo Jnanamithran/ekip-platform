@@ -44,6 +44,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field, ValidationError
+from qdrant_client.models import Filter
 
 from visual.colpali_embedder import (
     embed_and_upsert_visual,
@@ -82,6 +83,11 @@ class RBACInfo(BaseModel):
     uploaded_by:   str
 
 
+class IndexScope(BaseModel):
+    exclude: list[Filter]
+    revisions: dict[str, int]
+
+
 class VisualSearchRequest(BaseModel):
     query:       str
     org_id:      str
@@ -91,6 +97,7 @@ class VisualSearchRequest(BaseModel):
     role_id:     str
     is_owner:    bool = False
     top_k:       int = 4
+    index_scope: IndexScope | None = None
 
 
 class VisualSearchResult(BaseModel):
@@ -124,6 +131,7 @@ class VisualQARequest(BaseModel):
     is_owner:     bool = False
     top_k:        int = 4
     token:        str
+    index_scope:  IndexScope | None = None
 
 
 class VisualCitation(BaseModel):
@@ -278,6 +286,7 @@ async def search(
             "department_ids": req.department_ids or [req.department_id],
             "role_id":       req.role_id,
             "is_owner":      req.is_owner,
+            **({"index_exclusions": req.index_scope.exclude} if req.index_scope else {}),
         }
 
         async with _visual_model_lock:
@@ -326,6 +335,7 @@ async def ask_visual(
             "department_ids": req.department_ids or [req.department_id],
             "role_id":       req.role_id,
             "is_owner":      req.is_owner,
+            **({"index_exclusions": req.index_scope.exclude} if req.index_scope else {}),
         }
 
         async with _visual_model_lock:
@@ -343,6 +353,11 @@ async def ask_visual(
                     req.token,
                     sorted({page["document_id"] for page in top_pages if page.get("document_id")}),
                 )
+                if req.index_scope:
+                    initial_versions = {
+                        doc_id: revision for doc_id, revision in initial_versions.items()
+                        if req.index_scope.revisions.get(doc_id) == revision
+                    }
                 top_pages = [
                     page for page in top_pages
                     if page.get("document_id") in initial_versions

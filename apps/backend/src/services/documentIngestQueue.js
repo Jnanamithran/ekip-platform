@@ -56,18 +56,25 @@ async function runDocumentJob(prisma, processJob, retryDetails) {
   }, HEARTBEAT_MS);
   heartbeat.unref();
 
-  async function complete(document, indexed, publish) {
+  async function complete(document, indexed, publish, retired) {
     await prisma.$transaction(async (db) => {
       const changed = await db.documentIngestJob.updateMany({
-        where: where(), data: { status: 'Complete', lease_id: null, lease_expires_at: null },
+        where: where(), data: {
+          status: 'Complete', lease_id: null, lease_expires_at: null,
+          replacement_storage_key: null, replacement_sha256: null,
+        },
       });
       if (!changed.count) throw new IngestLeaseLost();
       const published = await db.document.updateMany({
-        where: { id: document.id, status: 'Processing', access_version: document.access_version },
+        where: {
+          id: document.id, status: 'Processing',
+          access_version: document.access_version, index_version: document.index_version,
+        },
         data: indexed,
       });
       if (!published.count) throw new Error('Document access changed while indexing');
       await publish();
+      if (retired) await db.documentIndexCleanup.create({ data: retired });
     }, { timeout: 20_000 });
   }
 

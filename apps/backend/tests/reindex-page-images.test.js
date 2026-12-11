@@ -7,9 +7,15 @@ const mockDocument = {
   update: jest.fn(),
 };
 jest.mock('@prisma/client', () => {
+  let cleanup;
   const db = {
     document: mockDocument,
     documentIngestJob: { upsert: jest.fn(), findFirst: jest.fn(), updateMany: jest.fn() },
+    documentIndexCleanup: {
+      create: jest.fn(({ data }) => { cleanup = { id: 'cleanup', ...data }; return cleanup; }),
+      findFirst: jest.fn(() => cleanup),
+      deleteMany: jest.fn(() => { cleanup = null; }),
+    },
     $transaction: jest.fn(),
   };
   return { PrismaClient: jest.fn(() => db) };
