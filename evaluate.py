@@ -20,6 +20,7 @@ import httpx
 
 
 ROOT = Path(__file__).resolve().parent
+SERVICE_ROOT = str(ROOT / "apps" / "ai-service")
 VARIANTS = ("hybrid-rerank", "hybrid", "bm25")
 CATEGORIES = ("answerable", "unanswerable", "conflicting")
 SCOPES = ("allowed", "tenant", "workspace", "department", "role")
@@ -47,7 +48,14 @@ Do not count headings or citation markers as claims. Use the specified field nam
 
 
 def load_fixture(path):
-    fixture = json.loads(path.read_text(encoding="utf-8"))
+    if path.is_dir():
+        if SERVICE_ROOT not in sys.path:
+            sys.path.insert(0, SERVICE_ROOT)
+        from benchmarks.demo_corpus import load_evaluation_fixture
+
+        fixture = load_evaluation_fixture(path)
+    else:
+        fixture = json.loads(path.read_text(encoding="utf-8"))
     passages = fixture["passages"]
     cases = fixture["questions"]
     passage_ids = {p["id"] for p in passages}
@@ -186,20 +194,24 @@ def llm_judge(client, model, item, repeat):
 
 def fixture_judge(item, _repeat):
     quotes = re.findall(r"“([^”]+)” \[SOURCE (\d+)\]", item["answer"])
-    quotes_by_source = {int(source): quote for quote, source in quotes}
+    context = [" ".join(passage["text"].split()) for passage in item["context"]]
+    quotes_by_source = {}
+    for quote, source in quotes:
+        quotes_by_source.setdefault(int(source), []).append(quote)
+    citations = []
+    for row in item["sources"]:
+        attributed = quotes_by_source.get(row["source_num"], [])
+        excerpt = " ".join(row["excerpt"].split())
+        citations.append({
+            "source_num": row["source_num"],
+            "supported": bool(attributed) and all(quote in excerpt for quote in attributed),
+        })
     return {
         "claims": [
-            {"claim": quote, "supported": any(quote in p["text"] for p in item["context"])}
+            {"claim": quote, "supported": any(quote in passage for passage in context)}
             for quote, _ in quotes
         ],
-        "citations": [
-            {
-                "source_num": row["source_num"],
-                "supported": bool(quotes_by_source.get(row["source_num"]))
-                and quotes_by_source[row["source_num"]] in row["excerpt"],
-            }
-            for row in item["sources"]
-        ],
+        "citations": citations,
         "correct": set(item["gold_passages"]) <= {row["filename"] for row in item["sources"]},
     }
 
@@ -251,6 +263,7 @@ def summarize(repeats):
 async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, judge, repeats):
     from retrieval import service
 
+    rbac = pipeline.RBACContext(**fixture.get("rbac", {**RBAC, "role_id": "eval-role"}))
     output = []
     for repeat in range(1, repeats + 1):
         rows = []
@@ -279,7 +292,7 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
             ), patch.object(pipeline, "generate_answer", generate):
                 started = perf_counter()
                 result = await pipeline.run_text_pipeline(
-                    case["question"], pipeline.RBACContext(**RBAC, role_id="eval-role"),
+                    case["question"], rbac,
                     token="fixture-token", request_id=f"{variant}-{repeat}-{case['id']}",
                 )
                 elapsed_ms = (perf_counter() - started) * 1000
@@ -289,6 +302,8 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
             )
             if leaked:
                 raise ValueError(f"Unauthorized fixture content escaped for {variant}/{case['id']}")
+            if any(phrase in result["answer"] for phrase in case.get("denied_evidence", [])):
+                raise ValueError(f"Unauthorized fixture answer text escaped for {variant}/{case['id']}")
             item = {
                 **case, **result, "ranked": trace["ranked"], "context": trace["context"],
                 "pipeline_ms": round(elapsed_ms, 3),
@@ -301,7 +316,8 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
 
 
 def evaluate(args, fixture, digest):
-    sys.path.insert(0, str(ROOT / "apps" / "ai-service"))
+    if SERVICE_ROOT not in sys.path:
+        sys.path.insert(0, SERVICE_ROOT)
     import main as pipeline
     from embeddings import embedder
     from generation import generator
@@ -364,10 +380,12 @@ def evaluate(args, fixture, digest):
         for passage, vector in zip(passages, vectors, strict=True):
             pid = passage["id"]
             payload = {
-                **RBAC, "document_id": ids[pid], "filename": pid, "page_num": 1, "text": passage["text"],
+                **passage.get("rbac", RBAC), "document_id": ids[pid], "filename": pid,
+                "page_num": passage.get("page_num", 1), "text": passage["text"],
             }
-            field = SCOPE_FIELDS.get(passage.get("scope"))
-            if field:
+            if passage.get("sheet_name") is not None:
+                payload["sheet_name"] = passage["sheet_name"]
+            if "rbac" not in passage and (field := SCOPE_FIELDS.get(passage.get("scope"))):
                 payload[field] = ["denied"] if field == "allowed_role_ids" else "denied"
             points.append(models.PointStruct(id=ids[pid], vector=vector, payload=payload))
         client.create_collection(
@@ -392,7 +410,8 @@ def evaluate(args, fixture, digest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("fixture", "live"), default="fixture")
-    parser.add_argument("--fixture", type=Path, default=ROOT / "question_set.json")
+    parser.add_argument("--fixture", type=Path, default=ROOT / "question_set.json",
+                        help="Question set JSON or mixed-format demo corpus directory")
     parser.add_argument("--output", type=Path, default=ROOT / "metrics.json")
     parser.add_argument("--details", type=Path)
     parser.add_argument("--variants", choices=VARIANTS, nargs="+", default=VARIANTS)

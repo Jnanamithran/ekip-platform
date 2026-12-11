@@ -1,0 +1,110 @@
+const axios = require('axios');
+const { timingSafeEqual } = require('node:crypto');
+const { PrismaClient } = require('@prisma/client');
+const { documentAccessWhere } = require('../services/documentAuthorization');
+const { roleOptions, validId, validRoleSelection, resolveRole, toRbac } = require('../services/adminRetrievalScope');
+
+const prisma = new PrismaClient();
+const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+const STAGES = ['dense', 'bm25', 'rrf', 'reranker'];
+const MAX_TRACE_DOCS = 80;
+
+async function options(req, res) {
+  try {
+    res.set('Cache-Control', 'no-store').json(await roleOptions(prisma, req.user));
+  } catch (error) {
+    console.error('[playground] options failed:', error.message);
+    res.status(500).json({ error: 'Could not load playground access options' });
+  }
+}
+
+async function documentVersions(caller, selected, ids) {
+  if (!ids.length) return {};
+  const rows = await prisma.document.findMany({
+    where: {
+      id: { in: ids }, AND: [documentAccessWhere(caller), documentAccessWhere(selected)],
+    },
+    select: { id: true, access_version: true },
+  });
+  return Object.fromEntries(rows.map((row) => [row.id, row.access_version]));
+}
+
+function hasServiceKey(header) {
+  const configured = Buffer.from(process.env.AI_SERVICE_API_KEY || '');
+  const supplied = Buffer.from(header || '');
+  return configured.length >= 32 && supplied.length === configured.length && timingSafeEqual(supplied, configured);
+}
+
+async function authorizeContext(req, res) {
+  if (!hasServiceKey(req.get('x-ekip-service-key'))) {
+    return res.status(401).json({ error: 'Invalid service credentials' });
+  }
+  const ids = req.body?.document_ids;
+  if (!validRoleSelection(req.body) || !Array.isArray(ids) || ids.length > MAX_TRACE_DOCS ||
+      !ids.every(validId) || new Set(ids).size !== ids.length) {
+    return res.status(400).json({ error: 'Invalid playground authorization request' });
+  }
+  try {
+    const selected = await resolveRole(prisma, req.user, req.body);
+    if (!selected) return res.status(403).json({ error: 'Role or department is outside your playground access' });
+    return res.set('Cache-Control', 'no-store').json({ documents: await documentVersions(req.user, selected, ids) });
+  } catch (error) {
+    console.error('[playground] authorization failed:', error.message);
+    return res.status(500).json({ error: 'Could not verify playground document access' });
+  }
+}
+
+function traceVersions(trace) {
+  const versions = trace?.context_document_versions;
+  if (!versions || typeof versions !== 'object' || Array.isArray(versions)) return null;
+  const ids = Object.keys(versions);
+  if (ids.length > MAX_TRACE_DOCS || ids.some((id) => !validId(id) ||
+    !Number.isInteger(versions[id]) || versions[id] < 1)) return null;
+  const allowed = new Set(ids);
+  const validRows = (rows, limit) => Array.isArray(rows) && rows.length <= limit &&
+    rows.every((row) => allowed.has(row?.document_id));
+  if (!trace.stages || Object.keys(trace.stages).length !== STAGES.length ||
+      !STAGES.every((stage) => validRows(trace.stages[stage], 40)) || !validRows(trace.sources, 4)) return null;
+  return versions;
+}
+
+async function run(req, res) {
+  const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+  if (!validRoleSelection(req.body) || !query || query.length > 2000) {
+    return res.status(400).json({ error: 'Choose a role and enter a query of up to 2000 characters' });
+  }
+  try {
+    const selected = await resolveRole(prisma, req.user, req.body);
+    if (!selected) return res.status(403).json({ error: 'Role or department is outside your playground access' });
+    const response = await axios.post(`${AI_SERVICE_URL}/playground`, {
+      query, rbac: toRbac(selected), caller_rbac: toRbac(req.user),
+      token: req.headers['x-ai-token'], settings: req.body.settings ?? {},
+    }, {
+      headers: { 'x-ekip-service-key': process.env.AI_SERVICE_API_KEY || '' },
+      timeout: 180_000,
+    });
+    const versions = traceVersions(response.data);
+    if (!versions) return res.status(502).json({ error: 'AI service returned an invalid playground trace' });
+
+    const currentSelection = await resolveRole(prisma, req.user, req.body);
+    const ids = Object.keys(versions);
+    const current = currentSelection && await documentVersions(req.user, currentSelection, ids);
+    if (!current || ids.some((id) => current[id] !== versions[id])) {
+      return res.status(409).json({ error: 'Access changed while the playground was running. Run the query again.' });
+    }
+    const { stages, context_chunk_ids, prompt, answer, sources, model, settings, timings_ms } = response.data;
+    return res.set('Cache-Control', 'no-store').json({
+      stages, context_chunk_ids, prompt, answer, sources, model, settings, timings_ms,
+    });
+  } catch (error) {
+    const status = error.response?.status;
+    if (status === 422) return res.status(400).json({ error: 'Check the playground tuning limits' });
+    if (status === 403 || status === 409) {
+      return res.status(409).json({ error: 'Access changed while the playground was running. Run the query again.' });
+    }
+    console.error('[playground] run failed:', error.message);
+    return res.status(502).json({ error: 'Could not complete the playground query' });
+  }
+}
+
+module.exports = { options, authorizeContext, run };
