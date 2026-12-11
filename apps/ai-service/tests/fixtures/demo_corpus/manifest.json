@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "tenants": ["north", "south"],
+  "workspaces": ["main", "field"],
+  "roles": {
+    "role-owner": {"departments": ["operations"], "is_owner": true},
+    "role-admin": {"departments": ["operations"]},
+    "role-manager": {"departments": ["operations", "support"]},
+    "role-employee": {"departments": ["operations"]},
+    "role-intern": {"departments": ["operations"]},
+    "role-org-auditor": {"departments": ["operations", "finance"]},
+    "role-dept-analyst": {"departments": ["operations"]}
+  },
+  "role_sets": {
+    "operations-readers": ["role-admin", "role-manager", "role-employee", "role-intern", "role-org-auditor", "role-dept-analyst"]
+  },
+  "documents": [
+    {"id": "library-hours", "file": "library-hours.pdf", "tenant": "north", "workspace": "main", "department": "operations", "role_set": "operations-readers"},
+    {"id": "remote-v1", "file": "remote-work-v1.docx", "tenant": "north", "workspace": "main", "department": "operations", "role_set": "operations-readers", "series": "remote-work", "revision": 1, "status": "superseded"},
+    {"id": "remote-v2", "file": "remote-work-v2.docx", "tenant": "north", "workspace": "main", "department": "operations", "role_set": "operations-readers", "series": "remote-work", "revision": 2, "status": "current", "supersedes": "remote-v1"},
+    {"id": "parking-memo", "file": "parking-memo.pdf", "tenant": "north", "workspace": "main", "department": "operations", "role_set": "operations-readers"},
+    {"id": "parking-desk", "file": "parking-desk.txt", "tenant": "north", "workspace": "main", "department": "operations", "role_set": "operations-readers"},
+    {"id": "crate-checklist", "file": "launch-checklist.xlsx", "tenant": "north", "workspace": "main", "department": "operations", "role_set": "operations-readers", "sheet": "Crates", "row": 2},
+    {"id": "booking-guide", "file": "training-bookings.txt", "tenant": "north", "workspace": "main", "department": "operations", "role_set": "operations-readers"},
+    {"id": "staff-award", "file": "staff-award-register.xlsx", "tenant": "north", "workspace": "main", "department": "operations", "roles": ["role-manager"], "sheet": "Awards", "row": 2},
+    {"id": "governance", "file": "owner-governance.pdf", "tenant": "north", "workspace": "main", "department": "operations", "roles": ["role-owner"]},
+    {"id": "stockroom", "file": "admin-stockroom.txt", "tenant": "north", "workspace": "main", "department": "operations", "roles": ["role-admin"]},
+    {"id": "intern-desk", "file": "intern-desk.txt", "tenant": "north", "workspace": "main", "department": "operations", "roles": ["role-intern"]},
+    {"id": "analyst-board", "file": "analyst-board.docx", "tenant": "north", "workspace": "main", "department": "operations", "roles": ["role-dept-analyst"]},
+    {"id": "audit-batches", "file": "audit-batches.xlsx", "tenant": "north", "workspace": "main", "department": "finance", "roles": ["role-org-auditor"], "sheet": "Audit", "row": 2},
+    {"id": "support-hours", "file": "support-weekend.txt", "tenant": "north", "workspace": "main", "department": "support", "roles": ["role-manager", "role-employee"]},
+    {"id": "field-courier", "file": "field-courier.txt", "tenant": "north", "workspace": "field", "department": "operations", "role_set": "operations-readers"},
+    {"id": "refund-guide", "file": "south-refund-guide.pdf", "tenant": "south", "workspace": "main", "department": "operations", "role_set": "operations-readers"},
+    {"id": "field-handover", "file": "field-handover.docx", "tenant": "south", "workspace": "field", "department": "operations", "role_set": "operations-readers"}
+  ],
+  "expected_access": {
+    "north": {
+      "main": {
+        "common": ["library-hours", "remote-v1", "remote-v2", "parking-memo", "parking-desk", "crate-checklist", "booking-guide"],
+        "additional": {
+          "role-owner": ["staff-award", "governance", "stockroom", "intern-desk", "analyst-board", "audit-batches", "support-hours"],
+          "role-admin": ["stockroom"],
+          "role-manager": ["staff-award", "support-hours"],
+          "role-intern": ["intern-desk"],
+          "role-org-auditor": ["audit-batches"],
+          "role-dept-analyst": ["analyst-board"]
+        }
+      },
+      "field": {"common": ["field-courier"]}
+    },
+    "south": {
+      "main": {"common": ["refund-guide"]},
+      "field": {"common": ["field-handover"]}
+    }
+  }
+}

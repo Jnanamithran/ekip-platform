@@ -1,0 +1,3 @@
+North Main Stockroom Inventory
+The synthetic stockroom tally reference is CEDAR-ADMIN-26.
+The stockroom inventory cycle begins on the first Monday of the month.

@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from compare_metrics import compare, load
-from evaluate import llm_judge, score_case, summarize
+from evaluate import fixture_judge, llm_judge, score_case, summarize
 
 
 def test_recall_counts_gold_passages_only_within_the_rank_cutoff():
@@ -34,6 +34,18 @@ def test_citation_precision_and_claim_faithfulness_have_separate_denominators():
     assert scores["citation_precision"] == 0.5
     assert scores["faithfulness"] == pytest.approx(1 / 3)
     assert scores["abstention"] == 0
+
+
+def test_fixture_judge_accepts_quotes_with_normalized_document_whitespace():
+    item = {
+        "answer": "“Open Monday through Thursday.” [SOURCE 1]",
+        "context": [{"text": "Open Monday through\n\nThursday."}],
+        "sources": [{"source_num": 1, "filename": "hours.pdf", "excerpt": "Open Monday through\n\nThursday."}],
+        "gold_passages": ["hours.pdf"],
+    }
+    verdict = fixture_judge(item, 1)
+    assert verdict["claims"] == [{"claim": "Open Monday through Thursday.", "supported": True}]
+    assert verdict["citations"] == [{"source_num": 1, "supported": True}]
 
 
 def test_report_spread_uses_per_repeat_means():
