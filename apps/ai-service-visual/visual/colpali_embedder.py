@@ -132,12 +132,6 @@ def ensure_visual_collection() -> None:
 
 # ── Core embedding helpers ────────────────────────────────────────────────────
 
-def render_page(pdf_path: str, page_num: int) -> Image.Image:
-    """Render one PDF page (1-based) as a PIL RGB image."""
-    with pymupdf.open(pdf_path) as doc:
-        return _render_document_page(doc, page_num)
-
-
 def _render_document_page(doc: pymupdf.Document, page_num: int) -> Image.Image:
     pix = doc[page_num - 1].get_pixmap(dpi=RENDER_DPI)
     return Image.frombytes("RGB", [pix.width, pix.height], pix.samples)

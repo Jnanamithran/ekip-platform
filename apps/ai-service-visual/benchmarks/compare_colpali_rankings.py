@@ -1,6 +1,6 @@
 """Compare retrieval on the first ten distinct pages of ViDoRe InfoVQA test.
 
-Run with the visual service's Python dependencies. COLPALI_MODEL selects the
+Run as a module from the visual service directory. COLPALI_MODEL selects the
 checkpoint and can point to a local copy of the weights.
 """
 

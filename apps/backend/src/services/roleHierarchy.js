@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const audit = require('../utils/audit');
 const { principalSelect, principalFromUser } = require('./userPrincipal');
 
@@ -69,7 +70,7 @@ function hierarchyMutation(prisma, { permission, action, type, conflict }, mutat
       return res.json(result.body);
     } catch (error) {
       const status = error.hierarchyStatus ?? (error.code === 'P2002' && conflict ? 409 : 500);
-      if (status === 500) console.error('[role-hierarchy] mutation failed:', error.message);
+      if (status === 500) logInternalError('[role-hierarchy] mutation failed', error);
       const message = error.hierarchyStatus ? error.message
         : status === 409 ? conflict : 'Could not complete the request';
       await audit.log(req, attempt.action, attempt.resource, {

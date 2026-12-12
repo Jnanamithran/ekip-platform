@@ -17,7 +17,7 @@
 
 **Enterprise Knowledge Intelligence Platform** is a local-first workspace for document search and question answering. Upload team files, ask a question in plain language, and open the cited source to verify the answer. EKIP applies workspace, department, and role permissions when deciding which documents a signed-in user can access.
 
-> **Project status** · Development prototype for local evaluation with sample data.
+> **Deployment** · EKIP is a self-hosted platform. Complete the [production deployment checks](docs/10_Deployment_Handbook.md#production-deployment-checks) before admitting tenant data.
 
 ## What you can do
 
@@ -25,7 +25,7 @@
 | --- | --- |
 | **Document Q&A** | Upload PDF, DOCX, XLSX, and TXT files into durable indexing jobs with SHA-256 deduplication, clean version replacement, edition tracking, and conflict-aware citations. |
 | **Natural-language SQL** | Ask plain-language questions against authorized external PostgreSQL sources with table, column, and row-level policies, read-only execution, charts, and CSV export. |
-| **Workspace & RBAC administration** | Manage users, departments, document folders, custom organization-wide or department-scoped roles, query analytics, and an append-only audit log. |
+| **Workspace & RBAC administration** | Manage users, department document libraries, ranked organization-wide or department-scoped roles, query analytics, and an append-only audit log. |
 | **RAG debugging & simulation** | Inspect retrieval/reranking traces in the **RAG Playground** and test document eligibility without LLM calls in the **Permission Simulator**. |
 | **Google Drive import** | Bring supported files into EKIP with Google OAuth. Imported copies use the access rules you assign in EKIP. |
 | **Scanned PDFs** | Add the optional visual service (`ColPali` + `Qwen2-VL`) to index scanned pages and answer questions about retrieved page images. |
@@ -92,7 +92,7 @@ fi
 
 Keep `.env` local. For an existing setup, add any missing values from `.env.example`. Keep your existing `TOKEN_ENCRYPTION_KEY` to preserve access to saved credentials. If you already have a Compose database volume, use the password configured for that database. To change it, update the PostgreSQL role password before restarting with the new value.
 
-Start the frontend and text AI service along with their dependencies. The backend applies the database migrations at startup.
+Start the frontend and text AI service along with their dependencies. Compose runs the one-shot `migrate` service before the backend starts.
 
 ```sh
 docker compose up --build -d frontend ai-service
@@ -104,7 +104,7 @@ Open **[http://localhost:5173](http://localhost:5173)** when the services are re
 
 - **Without Docker** · Follow the [local Windows setup](LOCAL_RUNNING.md).
 - **With scanned-page support** · On a host with Docker NVIDIA GPU support, add `ai-service-visual` to the `up` command. See the [deployment handbook](docs/10_Deployment_Handbook.md#gpu-limitation-and-text-only-development).
-- **Local development ports** · PostgreSQL, Qdrant, and Ollama are internal by default. For loopback access from host tools, run `docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile ai up -d`.
+- **Local development ports** · PostgreSQL, Qdrant, and Ollama are internal by default. To expose only the data services you need on loopback, run `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres qdrant` from the same project directory.
 - **To stop** · Run `docker compose --profile ai down` to stop the services and keep the stored data.
 
 ## Try it
@@ -139,13 +139,13 @@ Explore the RAG evaluation harness in [`baseline/README.md`](baseline/README.md)
 
 ## Checks
 
-Run these commands from the repository root with Node.js 20.19+ on the 20.x line or Node.js 22.12+.
+Run these commands from the repository root with Node.js 22.
 
 ```sh
 npm --prefix apps/frontend ci
 npm --prefix apps/frontend run lint
 npm --prefix apps/frontend run build
-node --test apps/frontend/tests/*.test.js
+npm --prefix apps/frontend test
 npm --prefix apps/backend ci
 npm --prefix apps/backend run lint
 npm --prefix apps/backend test
@@ -157,12 +157,12 @@ The [local test guide](LOCAL_RUNNING.md#tests) has commands for Python unit test
 
 | Start here | Covers |
 | --- | --- |
-| [Features](FEATURES.md) · [Project progress](PROJECT_PROGRESS.md) | Implemented capability inventory and verification status |
+| [Features](FEATURES.md) | Current capability inventory and verification scope |
 | [Local setup](LOCAL_RUNNING.md) · [Deployment](docs/10_Deployment_Handbook.md) | Services, configuration, and troubleshooting |
 | [Project handbook](docs/01_Project_Handbook.md) · [Architecture](docs/05_System_Architecture.md) | Project goals and system design |
 | [Backend](docs/06_Backend_Handbook.md) · [AI](docs/08_AI_Handbook.md) | APIs, Google Drive setup, RAG pipeline, and NL-to-SQL |
-| [Roadmap](docs/11_Project_Roadmap.md) · [Update plan](docs/EKIP_Documentation_and_Update_Plan.md) | Completed Phase 1 work and upcoming milestones |
-| [Contributing](CONTRIBUTING.md) | Development checks and pull requests |
+| [Roadmap](docs/11_Project_Roadmap.md) | Delivered capabilities and pending milestones |
+| [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | Pull requests, development checks, and vulnerability reporting |
 
 ## License
 

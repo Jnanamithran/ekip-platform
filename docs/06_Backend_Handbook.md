@@ -23,14 +23,15 @@ From the backend directory:
 
 ```powershell
 npm ci
-npx prisma generate --schema src/prisma/schema.prisma
-npx prisma migrate deploy --schema src/prisma/schema.prisma
+npm exec --offline -- prisma generate
+npm exec --offline -- prisma migrate deploy
 npm run dev
 ```
 
 The package scripts are `dev` (nodemon), `start` (Node), `test` (Jest),
-`lint` (oxlint), and `migrate:qdrant-roles` (Qdrant ACL backfill script). Compose
-applies migrations before starting the backend container.
+`lint` (oxlint), and `migrate:qdrant-roles` (Qdrant ACL backfill script).
+The separate Compose `migrate` service applies migrations before starting the
+backend. [Deployment guide](10_Deployment_Handbook.md#upgrades)
 
 ## Authentication and roles
 
@@ -127,9 +128,10 @@ for internal AI-service job callbacks):
 | `POST /ai/documents/:id/reindex` | Queue a durable reindex job (`202`), preserving active version until publish |
 | `GET /ai/documents/:id/versions`, `PATCH /ai/documents/:id/supersedes` | List publication editions and set **Supersedes** target |
 | `PATCH /ai/documents/:id/access` | Update document role grants and enqueue ACL-revision sync |
-| `GET /ai/folders`, `PATCH /ai/folders/:id/access` | List document folders and update inherited folder access |
+| `GET /ai/folders`, `PATCH /ai/folders/:id/access` | List accessible document folders and update inherited folder access |
+| `DELETE /ai/folders/:id` | Delete a folder and descendants after checking access to the whole tree. Queues file and Qdrant cleanup for contained documents. |
 | `POST /ai/documents/:id/progress` | Update document indexing progress |
-| `GET /ai/documents` | List documents visible to the current user (`limit` 1-100, `cursor` pagination) |
+| `GET /ai/documents` | List visible documents by `q` (filename or folder), `status`, and `sort` (`newest`, `oldest`, `name`). Use `limit` (1–100) and `cursor` with the same filters and sort. |
 | `GET /ai/documents/:id/preview` | Stream an authorized retained original (edition-checked) |
 | `GET /ai/documents/:id/page-image/:page_num` | Stream a rendered visual-page image (`Cache-Control` disabled) |
 | `DELETE /ai/documents/:id` | Delete document record and queue cleanup across Qdrant/files/images (`202` if async cleanup pending) |

@@ -22,9 +22,14 @@ uploads/
 # Local tooling / secrets
 .env
 .env.*
-!.env.example
 .vscode/
 .idea/
 tests/
 test_*.py
+benchmarks/
+visual-benchmark-cache/
+secrets/
+*.key
+*.p12
+*.pfx
 *.log

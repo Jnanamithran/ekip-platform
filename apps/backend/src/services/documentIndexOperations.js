@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const { randomUUID } = require('node:crypto');
 
 function documentIndexScopeKey(user, id) {
@@ -42,7 +43,7 @@ async function runDocumentIndexOperation(prisma, apply, scope) {
     try {
       await apply(db, job);
     } catch (error) {
-      console.error('[document-index] propagation will retry:', error.message);
+      logInternalError('[document-index] propagation will retry', error);
       await db.documentIndexOperation.updateMany({
         where, data: { available_at: new Date(Date.now() + 10000) },
       });

@@ -27,6 +27,8 @@ coverage.
 ## Administration and integrations — implemented, continue improving
 
 - [x] Workspace, department, and document-folder administration APIs and UI
+- [x] Ranked role administration and separately grantable Playground and Simulator access
+- [x] Searchable department document library with status filters and authorized folder deletion
 - [x] User lifecycle APIs and department-grouped management UI
 - [x] **RAG Playground** (role-scoped trace and per-run tuning) and **Permission Simulator** (zero-LLM eligibility check)
 - [x] Append-only Audit Log UI/CSV export and 7-day Query Analytics
@@ -46,17 +48,24 @@ coverage.
 
 ## Reliability and production readiness — future work
 
-See [EKIP_Documentation_and_Update_Plan.md](EKIP_Documentation_and_Update_Plan.md) for the full 68-item milestone breakdown (Phase 1 items 1–11 are complete; Phase 2 and Phase 3 remain):
-
 - [x] Add a repeatable retrieval and answer-quality evaluation benchmark and PR gate (`evaluate.py`, `ci_eval.yml`)
 - [x] Test tenant and role isolation across mixed-format demo corpus fixtures (`test_rbac_leakage.py`, `test_demo_corpus.py`)
+- [x] Lockfile-based web and backend image builds, a dedicated migration job, npm advisory checks, and a Compose startup test in CI
+- [x] Publish [deployment and security checks](10_Deployment_Handbook.md#production-deployment-checks)
 - [ ] Phase 2 retrieval, trust, chat threads/streaming, and unified routing upgrades (items 12–36)
-- [ ] Document deployment, secrets management, backup, and restore for a chosen
-  production environment
+- [ ] Validate backups, restore, shared rate limiting, connector egress, and
+  inference capacity on the intended production infrastructure
 - [ ] Add structured logging, metrics, and operational alerting
 - [ ] Review security controls and operational limits before production use
 - [ ] Improve graceful startup and text-only configuration when GPU resources
   are unavailable
+
+## Archive
+
+The [milestone plan](archive/EKIP_Documentation_and_Update_Plan.md) preserves
+historical item numbers. The [progress snapshot](archive/PROJECT_PROGRESS.md)
+and [project report](archive/EKIP_PROJECT_REPORT_SOURCE.md) record earlier
+delivery and evaluation evidence.
 
 ## How to contribute
 

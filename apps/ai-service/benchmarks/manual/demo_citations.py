@@ -1,12 +1,11 @@
 """
 EKIP v0.2 — Full Pipeline Demo
 Runs the complete pipeline: hybrid retrieval → reranker → Ollama → citations
-Usage: python test_citations.py "<your question>"
-Example: python test_citations.py "What is Retrieval-Augmented Generation?"
+Usage: python -m benchmarks.manual.demo_citations "<your question>"
+Example: python -m benchmarks.manual.demo_citations "What is Retrieval-Augmented Generation?"
 """
 
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sys
 
 from retrieval.service import hybrid_retrieve
 from retrieval.schema import RBACContext

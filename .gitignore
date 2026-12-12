@@ -6,21 +6,52 @@ __pycache__/
 venv/
 env/
 *.egg-info/
-dist/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage/
+htmlcov/
 
 # Node
 node_modules/
 dist/
-.env
 *.local
 
 # Environment files
 .env
 .env.*
 !.env.example
+/secrets/
+*.key
+*.p12
+*.pfx
+
+# Local data and backups
 /uploads/
 /apps/backend/uploads/
+/storage/
+/qdrant-storage/
+/qdrant-backups/
+/snapshots/
+/backups/
+*.dump
+*.pgdump
+
+# Generated evaluation outputs. Reviewed baselines live in baseline/.
+/metrics.json
+/eval-details.json
+/versions-metrics.json
+/versions-details.json
+/baseline-reference.json
+/versions-baseline-reference.json
+/model-metrics.json
+/model-details.json
+/sql-benchmark-results/
+/results/
+/apps/ai-service/results/
+/apps/ai-service-visual/visual-benchmark-cache/
 
 # Docker
 *.log
@@ -42,6 +73,8 @@ apps/ai-service/tests/fixtures/*.xlsx
 # Local Git worktrees
 /.worktrees/
 /.*-worktree/
+/.archify/
+/.agents/skills/archify/
 
-docs/learn-site
-docs/study-site
+/docs/learn-site/
+/docs/study-site/

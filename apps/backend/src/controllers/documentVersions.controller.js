@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const { documentAccessWhere } = require('../services/documentAuthorization');
@@ -37,7 +38,7 @@ async function list(req, res) {
       })),
     });
   } catch (error) {
-    console.error('[document-versions] list failed:', error.message);
+    logInternalError('[document-versions] list failed', error);
     return res.status(500).json({ error: 'Could not load document versions' });
   }
 }
@@ -105,7 +106,7 @@ async function setSupersedes(req, res) {
     return res.json({ updated: true });
   } catch (error) {
     if (error.status === 409) return res.status(409).json({ error: 'Document changed. Retry the request.' });
-    console.error('[document-versions] supersession update failed:', error.message);
+    logInternalError('[document-versions] supersession update failed', error);
     return res.status(500).json({ error: 'Could not update supersession' });
   }
 }

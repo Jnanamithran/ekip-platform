@@ -4,8 +4,21 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const { MulterError } = require('multer');
+const { isIP } = require('node:net');
+const { logInternalError } = require('./utils/logging');
 
 const app = express();
+const trustedProxies = (process.env.TRUST_PROXY || '').split(',').map((entry) => entry.trim()).filter(Boolean);
+for (const proxy of trustedProxies) {
+  const [address, prefix, ...rest] = proxy.split('/');
+  const version = isIP(address);
+  if (!version || rest.length || (prefix !== undefined && (
+    !/^\d+$/.test(prefix) || Number(prefix) < 1 || Number(prefix) > (version === 4 ? 32 : 128)
+  ))) {
+    throw new Error('TRUST_PROXY must contain specific proxy IP addresses or CIDR ranges');
+  }
+}
+if (trustedProxies.length) app.set('trust proxy', trustedProxies);
 const frontendOrigins = (
   process.env.FRONTEND_ORIGINS ||
   process.env.FRONTEND_ORIGIN ||
@@ -48,7 +61,7 @@ app.use((err, req, res, next) => {
   const status = Number.isInteger(errorStatus) && errorStatus >= 400 && errorStatus < 600
     ? errorStatus
     : 500;
-  if (status >= 500) console.error('[backend] Unhandled request error', err);
+  if (status >= 500) logInternalError('[backend] Unhandled request error', err, status);
 
   return res.status(status).json({ error: STATUS_CODES[status] || 'Request failed' });
 });

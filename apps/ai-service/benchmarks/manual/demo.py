@@ -1,8 +1,8 @@
 """
 EKIP v0.1 — Live Demo Script
 Runs the full pipeline: ingest → chunk → embed → retrieve (dense + sparse)
-Usage: python demo.py <path-to-document> "<your question>"
-Example: python demo.py test.pdf "What is the leave policy?"
+Usage: python -m benchmarks.manual.demo <path-to-document> "<your question>"
+Example: python -m benchmarks.manual.demo test.pdf "What is the leave policy?"
 """
 
 import sys
@@ -11,7 +11,6 @@ import uuid
 import textwrap
 
 # ── make sure all sibling packages resolve ──────────────────────────────────
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────

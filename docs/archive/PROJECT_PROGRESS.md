@@ -1,9 +1,11 @@
 # EKIP Project Progress
 
+> Historical reference. Use the [current roadmap](../11_Project_Roadmap.md) for release status and the [deployment handbook](../10_Deployment_Handbook.md) for setup.
+
 > Last reviewed: 2026-12-12
 > Project stage: functional local development prototype
 > Current branch at review: `roadmap/11-document-deletion-revocation` (`2a4b38a`)
-> For setup and usage, start with the [README](README.md) and [FEATURES.md](FEATURES.md).
+> For setup and usage, start with the [README](../../README.md) and [FEATURES.md](../../FEATURES.md).
 
 ## Overview
 
@@ -76,25 +78,25 @@ The repository includes backend Jest/supertest suites (`apps/backend/tests/`), f
 
 Configured CI workflows cover:
 
-- **Core CI** ([`ci.yml`](.github/workflows/ci.yml)): text AI `flake8` lint and full `pytest tests`; PostgreSQL schema and query integration tests; backend `oxlint` lint and Jest suite against PostgreSQL with Prisma migrations; and frontend `oxlint` lint and Vite build.
-- **RAG Evaluation** ([`ci_eval.yml`](.github/workflows/ci_eval.yml)): `test_evaluate.py`, `evaluate.py` baseline regression checks (`question_set.json`), and versioned/conflict citation checks (`question_set_versions.json`).
-- **NL-to-SQL CI** ([`nl-to-sql-ci.yml`](.github/workflows/nl-to-sql-ci.yml)): mock-model SQL scoring against PostgreSQL fixtures and SQL ask tests.
-- **Visual AI CI** ([`visual-ci.yml`](.github/workflows/visual-ci.yml)): CPU-installed pytest suite for `apps/ai-service-visual/tests`.
+- **Core CI** ([`ci.yml`](../../.github/workflows/ci.yml)): text AI `flake8` lint and full `pytest tests`; PostgreSQL schema and query integration tests; backend `oxlint` lint and Jest suite against PostgreSQL with Prisma migrations; and frontend `oxlint` lint and Vite build.
+- **RAG Evaluation** ([`ci_eval.yml`](../../.github/workflows/ci_eval.yml)): `test_evaluate.py`, `evaluate.py` baseline regression checks (`question_set.json`), and versioned/conflict citation checks (`question_set_versions.json`).
+- **NL-to-SQL CI** ([`nl-to-sql-ci.yml`](../../.github/workflows/nl-to-sql-ci.yml)): mock-model SQL scoring against PostgreSQL fixtures and SQL ask tests.
+- **Visual AI CI** ([`visual-ci.yml`](../../.github/workflows/visual-ci.yml)): CPU-installed pytest suite for `apps/ai-service-visual/tests`.
 
-Some AI tests or demo scripts require live Qdrant/Ollama services or additional setup. Consult the [LOCAL_RUNNING test guide](LOCAL_RUNNING.md#tests) and [AI Handbook](docs/08_AI_Handbook.md) before running live integration suites. This progress update is based on repository inspection of commit `2a4b38a`; no live test execution is claimed in this document.
+Some AI tests or demo scripts require live Qdrant/Ollama services or additional setup. Consult the [LOCAL_RUNNING test guide](../../LOCAL_RUNNING.md#tests) and [AI Handbook](../08_AI_Handbook.md) before running live integration suites. This progress update is based on repository inspection of commit `2a4b38a`; no live test execution is claimed in this document.
 
 ## Known limitations and remaining work
 
-Phase 1 (trustworthy foundation: evaluation harness, RBAC isolation, demo corpus, RAG Playground, Permission Simulator, pre-release access rechecks, ingest/prompt sanitization, durable indexing queue, deduplication/replacement, editions/conflicts, and deletion/revocation propagation) is implemented in this branch. Remaining work is tracked in [EKIP_Documentation_and_Update_Plan.md](docs/EKIP_Documentation_and_Update_Plan.md) and [11_Project_Roadmap.md](docs/11_Project_Roadmap.md):
+Phase 1 (trustworthy foundation: evaluation harness, RBAC isolation, demo corpus, RAG Playground, Permission Simulator, pre-release access rechecks, ingest/prompt sanitization, durable indexing queue, deduplication/replacement, editions/conflicts, and deletion/revocation propagation) is implemented in this branch. Remaining work is tracked in [EKIP_Documentation_and_Update_Plan.md](EKIP_Documentation_and_Update_Plan.md) and [11_Project_Roadmap.md](../11_Project_Roadmap.md):
 
 1. **Retrieval & answer upgrades (Phase 2):** contextual retrieval, structure-aware/parent-child chunking, table-aware extraction, persistent sparse indexes, confidence/retry, claim verification, region highlights, multi-thread chat with streaming/sharing, and unified document+SQL routing.
 2. **Governance & connectors (Phase 3):** PII masking, SSO/SCIM, request access, document approval workflows, scheduled Drive sync with permission mirroring, and additional connectors.
 3. **Production operations (Phase 3):** backup/restore drills, structured metrics/alerting, air-gapped packaging with no-egress verification, scoped public REST API, and head-to-head benchmarks.
 4. **Visual pipeline validation:** validate GPU/runtime memory and latency profiles on 6 GB targets and add durable live integration coverage.
 
-For setup, known limitations, and service requirements, see the [README](README.md).
-Related references: [system architecture](docs/05_System_Architecture.md),
-[backend handbook](docs/06_Backend_Handbook.md),
-[AI handbook](docs/08_AI_Handbook.md),
-[deployment handbook](docs/10_Deployment_Handbook.md), and
-[project roadmap](docs/11_Project_Roadmap.md).
+For setup, known limitations, and service requirements, see the [README](../../README.md).
+Related references: [system architecture](../05_System_Architecture.md),
+[backend handbook](../06_Backend_Handbook.md),
+[AI handbook](../08_AI_Handbook.md),
+[deployment handbook](../10_Deployment_Handbook.md), and
+[project roadmap](../11_Project_Roadmap.md).

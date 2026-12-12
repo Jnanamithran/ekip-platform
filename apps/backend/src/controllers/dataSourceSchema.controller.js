@@ -1,6 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
 const axios = require('axios');
 const { decryptToken } = require('../utils/integrationSecurity');
+const { isSqlSourceHostAllowed } = require('../utils/sqlSourceConnection');
 
 const prisma = new PrismaClient();
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
@@ -13,6 +14,9 @@ async function serveSchema(req, res, next, refresh) {
   try {
     const source = await prisma.dataSource.findFirst({ where });
     if (!source) return res.status(404).json({ error: 'Data source not found' });
+    if (!isSqlSourceHostAllowed(source.host)) {
+      return res.status(403).json({ error: 'This data source host is not allowed' });
+    }
 
     if (!refresh && source.schema_cache !== null) {
       return res.json({ schema: source.schema_cache, refreshed_at: source.schema_refreshed_at });

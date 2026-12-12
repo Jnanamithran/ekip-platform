@@ -1,6 +1,12 @@
 node_modules
 dist
 npm-debug.log
+tests/
+coverage/
+secrets/
+*.key
+*.p12
+*.pfx
 
 # Belt-and-suspenders: never ship git metadata, env files, or logs.
 .git

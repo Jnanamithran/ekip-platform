@@ -5,6 +5,7 @@ const path = require('path');
 const { createHash, randomUUID, timingSafeEqual } = require('crypto');
 const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
+const { logInternalError } = require('../utils/logging');
 const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
 const { resolveDocumentFolder, lockDocumentFolders } = require('../services/documentFolders');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
@@ -74,8 +75,8 @@ async function health(req, res) {
     const resp = await axios.get(`${AI_SERVICE_URL}/health`);
     res.json(resp.data);
   } catch (err) {
-    console.error('[ai] health check failed:', err.message);
-    res.status(503).json({ error: 'AI service unavailable', details: err.message });
+    logInternalError('[ai] health check failed', err, 503);
+    res.status(503).json({ error: 'AI service unavailable' });
   }
 }
 
@@ -361,13 +362,14 @@ async function ask(req, res) {
       auditEntry.has_answer = resp.data.has_answer === true;
     }
   } catch (err) {
-    console.error('[ai] /ask failed:', err.message);
+    logInternalError('[ai] /ask failed', err, err.response?.status);
     if (err.response) {
       const responseData = err.response.data;
-      const errorMessage = typeof responseData === 'string'
-        ? responseData
-        : responseData?.detail || responseData?.error || failureMessage;
-      res.status(err.response.status).json({ error: errorMessage });
+      const { status } = err.response;
+      const errorMessage = status >= 400 && status < 500 && typeof responseData?.detail === 'string'
+        ? responseData.detail
+        : failureMessage;
+      res.status(status).json({ error: errorMessage });
     } else {
       res.status(500).json({ error: failureMessage });
     }
@@ -394,7 +396,7 @@ async function authorizeDocumentContext(req, res) {
       documents: Object.fromEntries(documents.map(({ id, access_version }) => [id, access_version])),
     });
   } catch (err) {
-    console.error('[ai] document context authorization failed:', err.message);
+    logInternalError('[ai] document context authorization failed', err);
     return res.status(500).json({ error: 'Could not authorize document context' });
   }
 }
@@ -461,7 +463,7 @@ async function documentIndexScope(req, res) {
       }),
     });
   } catch (err) {
-    console.error('[ai] document index scope failed:', err.message);
+    logInternalError('[ai] document index scope failed', err);
     return res.status(500).json({ error: 'Could not read active document versions' });
   }
 }
@@ -531,7 +533,7 @@ async function listAnswerHistory(req, res) {
       }),
     });
   } catch (err) {
-    console.error('[ai] answer history lookup failed:', err.message);
+    logInternalError('[ai] answer history lookup failed', err);
     res.status(500).json({ error: 'Failed to load question history' });
   }
 }
@@ -544,7 +546,7 @@ async function clearAnswerHistory(req, res) {
     });
     res.json({ deleted: result.count });
   } catch (err) {
-    console.error('[ai] answer history clear failed:', err.message);
+    logInternalError('[ai] answer history clear failed', err);
     res.status(500).json({ error: 'Failed to clear question history' });
   }
 }
@@ -565,7 +567,7 @@ async function updateAskProgress(req, res) {
     }
     res.json({ updated: true });
   } catch (err) {
-    console.error('[ai] search progress update failed:', err.message);
+    logInternalError('[ai] search progress update failed', err);
     res.status(500).json({ error: 'Failed to update search progress' });
   }
 }
@@ -581,7 +583,7 @@ async function getAskProgress(req, res) {
     });
     res.json({ stage: progress?.stage || 'Starting your search' });
   } catch (err) {
-    console.error('[ai] search progress lookup failed:', err.message);
+    logInternalError('[ai] search progress lookup failed', err);
     res.status(500).json({ error: 'Failed to load search progress' });
   }
 }
@@ -776,7 +778,7 @@ async function ingestDocument({
       return { status: 409, body: { error: 'A version is already queued for this document. Retry after indexing finishes.' } };
     }
     await removeDocumentSource(result.discardedSource).catch((error) => {
-      console.error('[ai] could not remove superseded upload:', error.message);
+      logInternalError('[ai] could not remove superseded upload', error);
     });
     const { document, disposition } = result;
     if (disposition === 'queued' || disposition === 'replacement_queued') {
@@ -811,10 +813,10 @@ async function ingestDocument({
         });
         if (!referenced && !deleting) await removeDocumentSource(storageKey);
       } catch (cleanupError) {
-        console.error('[ai] could not verify saved source after upload error:', cleanupError.message);
+        logInternalError('[ai] could not verify saved source after upload error', cleanupError);
       }
     }
-    console.error('[ai] /ingest failed:', err.message);
+    logInternalError('[ai] /ingest failed', err);
     return { status: 500, body: { error: 'Could not save the document for indexing' } };
   }
 }
@@ -983,7 +985,7 @@ async function syncDocumentIndex(scope) {
   try {
     return await nextDocumentIndexOperation(scope);
   } catch (error) {
-    console.error('[document-index] deferred propagation:', error.message);
+    logInternalError('[document-index] deferred propagation', error);
     return false;
   }
 }
@@ -1048,7 +1050,7 @@ async function listDocumentFolders(req, res) {
       })),
     });
   } catch (err) {
-    console.error('[ai] document folder lookup failed:', err.message);
+    logInternalError('[ai] document folder lookup failed', err);
     return res.status(500).json({ error: 'Failed to load document folders' });
   }
 }
@@ -1141,7 +1143,7 @@ async function deleteDocumentFolder(req, res) {
     if (err.status === 409 || err.code === 'P2034') {
       return res.status(409).json({ error: 'Folder contents changed. Refresh and try again.' });
     }
-    console.error('[ai] folder deletion failed:', err.message);
+    logInternalError('[ai] folder deletion failed', err);
     return res.status(500).json({ error: 'Failed to delete folder' });
   }
 }
@@ -1218,7 +1220,7 @@ async function updateDocumentFolderAccess(req, res) {
     if (err.status === 409 || err.code === 'P2034') {
       return res.status(409).json({ error: 'Folder access changed. Reload the folder and try again.' });
     }
-    console.error('[ai] document folder access update failed:', err.message);
+    logInternalError('[ai] document folder access update failed', err);
     return res.status(500).json({ error: 'Could not save folder access.' });
   }
 }
@@ -1270,7 +1272,7 @@ async function updateDocumentAccess(req, res) {
       ...(!synced && { index_sync_pending: true }),
     });
   } catch (err) {
-    console.error('[ai] document access update failed:', err.message);
+    logInternalError('[ai] document access update failed', err);
     return res.status(500).json({ error: 'Could not save document access.' });
   }
 }
@@ -1326,7 +1328,7 @@ async function reindexDocument(req, res) {
     await audit.log(req, 'document.reindex', { type: 'document', id });
     return res.status(202).json({ message: 'Re-index queued.', id });
   } catch (err) {
-    console.error('[ai] /documents/:id/reindex failed:', err.message);
+    logInternalError('[ai] /documents/:id/reindex failed', err);
     return res.status(500).json({ error: 'Failed to re-index document' });
   }
 }
@@ -1337,7 +1339,7 @@ async function discardIngestAttempt(id, orgId, version) {
     cleanReindexPageImages(id, version),
   ]);
   for (const result of results) {
-    if (result.status === 'rejected') console.error('[ai] could not remove failed index:', result.reason.message);
+    if (result.status === 'rejected') logInternalError('[ai] could not remove failed index', result.reason);
   }
 }
 
@@ -1354,7 +1356,7 @@ async function nextDocumentCleanup() {
     await removeDocumentSource(cleanup.storage_key);
     await prisma.documentIndexCleanup.deleteMany({ where });
   } catch (error) {
-    console.error('[ai] retired index cleanup will retry:', error.message);
+    logInternalError('[ai] retired index cleanup will retry', error);
     await prisma.documentIndexCleanup.updateMany({
       where, data: { available_at: new Date(Date.now() + 30_000) },
     });
@@ -1678,7 +1680,7 @@ async function listDocuments(req, res) {
         );
         documents.push(...legacyDocuments.slice(0, limit + 1 - documents.length));
       } catch (err) {
-        console.error('[ai] indexed document history unavailable:', err.message);
+        logInternalError('[ai] indexed document history unavailable', err);
         warning = 'Previously indexed documents could not be loaded from the AI index';
       }
     }
@@ -1695,7 +1697,7 @@ async function listDocuments(req, res) {
       ...(warning && { warning }),
     });
   } catch (err) {
-    console.error('[ai] /documents failed:', err.message);
+    logInternalError('[ai] /documents failed', err);
     return res.status(500).json({ error: 'Failed to load documents' });
   }
 }
@@ -1759,7 +1761,7 @@ async function previewDocument(req, res) {
       if (!err) {
         void audit.log(req, 'document.preview', resource, { page: null });
       } else {
-        console.error('[ai] PDF preview transfer failed:', err.message);
+        logInternalError('[ai] PDF preview transfer failed', err);
         if (!res.headersSent) {
           res.status(err.statusCode === 404 ? 404 : 500).json({
             error: 'Failed to load PDF preview',
@@ -1773,7 +1775,7 @@ async function previewDocument(req, res) {
         error: 'Preview is unavailable. Re-upload this document to enable preview.',
       });
     }
-    console.error('[ai] document preview failed:', err.message);
+    logInternalError('[ai] document preview failed', err);
     res.status(err.response ? 422 : 502).json({ error: 'Failed to generate document preview' });
   }
 }
@@ -1837,7 +1839,7 @@ async function getDocumentPageImage(req, res) {
           'No rendered page image for this document/page. Page images only exist for scanned PDFs processed by the visual pipeline.',
       });
     }
-    console.error('[ai] page image failed:', err.message);
+    logInternalError('[ai] page image failed', err);
     res.status(500).json({ error: 'Failed to load page image' });
   }
 }
@@ -1930,7 +1932,7 @@ async function deleteDocument(req, res) {
       message: 'Document deleted', id, ...(!synced && { index_sync_pending: true }),
     });
   } catch (err) {
-    console.error('[ai] /documents/:id delete failed:', err.message);
+    logInternalError('[ai] /documents/:id delete failed', err);
     return res.status(500).json({ error: 'Failed to delete document' });
   }
 }
@@ -1966,7 +1968,7 @@ async function updateDocumentProgress(req, res) {
     }
     res.json({ updated: true });
   } catch (err) {
-    console.error('[ai] document progress update failed:', err.message);
+    logInternalError('[ai] document progress update failed', err);
     res.status(500).json({ error: 'Failed to update document progress' });
   }
 }
@@ -1995,7 +1997,7 @@ async function updateIngestionProgress(req, res) {
     if (!updated) return res.status(409).json({ error: 'Indexing attempt is no longer active' });
     return res.json({ updated: true });
   } catch (err) {
-    console.error('[ai] ingestion progress update failed:', err.message);
+    logInternalError('[ai] ingestion progress update failed', err);
     return res.status(500).json({ error: 'Failed to update document progress' });
   }
 }

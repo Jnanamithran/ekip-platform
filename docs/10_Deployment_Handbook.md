@@ -1,8 +1,8 @@
 # Deployment Handbook
 
-This handbook describes local development startup. It is not a production
-deployment guide: production hosting, TLS termination, secret rotation,
-backups, scaling, and observability require additional design and validation.
+Use this guide to run the reference stack and plan its operation. See the
+[native Windows guide](../LOCAL_RUNNING.md) for running application processes
+outside Docker.
 
 ## Requirements
 
@@ -17,7 +17,7 @@ backups, scaling, and observability require additional design and validation.
 
 ### Running application processes directly
 
-- Node.js and npm for the backend and frontend.
+- Node.js 22 and npm for the backend and frontend.
 - Python 3.11 for the text AI service.
 - PostgreSQL, Qdrant, and Ollama installed and running locally.
 
@@ -36,13 +36,14 @@ docker compose --profile ai ps
 docker compose --profile ai exec ollama ollama pull llama3.2:3b
 ```
 
-The backend container applies Prisma migrations at startup. Initial image
-builds and model downloads can take a while. Once ready:
+The dedicated `migrate` container runs the lockfile-installed Prisma CLI.
+Compose waits for successful migration before starting the backend. Initial
+image builds and model downloads can take a while. Once ready:
 
 - Frontend: <http://localhost:5173>
 - Backend health: <http://localhost:5000/health>
 - Text AI health: <http://localhost:8000/health>
-- Qdrant dashboard: <http://localhost:6333/dashboard>
+- Qdrant dashboard with the [development port override](../docker-compose.dev.yml): <http://localhost:6333/dashboard>
 
 ### GPU limitation and text-only development
 
@@ -53,65 +54,28 @@ Docker GPU support.
 Do not concurrently run a Compose service and a local instance of that same
 service; both attempt to bind the same host port.
 
+## Upgrades
+
+Back up PostgreSQL and retained documents before deploying a new revision.
+Keep the same Compose project name and credential encryption key. Rebuild
+and start the existing stack with the same service selection you used for
+installation. For a text deployment:
+
+```sh
+docker compose up --build -d backend frontend ai-service
+docker compose logs migrate
+docker compose --profile ai ps --all
+```
+
+Check that `migrate` exited successfully and the backend is healthy. If
+migration fails, inspect its logs before starting the API. For other
+orchestrators, run the backend Dockerfile's `migrate` target as a deployment
+job and start the `runtime` target after the job succeeds.
+
 ## Running application code without Docker
 
-Start PostgreSQL, Qdrant, and Ollama locally. Create the PostgreSQL `ekip`
-database and run `ollama pull llama3.2:3b`. Start the applications in separate
-PowerShell windows.
-
-### Backend
-
-Set up `apps/backend/.env` with local values:
-
-```dotenv
-DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/ekip?schema=public"
-JWT_SECRET=use-a-long-private-random-value
-PORT=5000
-AI_SERVICE_URL=http://localhost:8000
-AI_SERVICE_API_KEY=the-same-random-private-key-as-the-ai-service
-QDRANT_URL=http://localhost:6333
-UPLOAD_STORAGE_DIR=uploads
-FRONTEND_ORIGINS=http://localhost:5173
-```
-
-Then:
-
-```powershell
-Set-Location .\apps\backend
-npm ci
-npx prisma generate --schema src/prisma/schema.prisma
-npx prisma migrate deploy --schema src/prisma/schema.prisma
-npm run dev
-```
-
-### Text AI service
-
-```powershell
-Set-Location .\apps\ai-service
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-$env:QDRANT_URL = "http://localhost:6333"
-$env:OLLAMA_URL = "http://localhost:11434"
-$env:BACKEND_URL = "http://localhost:5000"
-$env:VISUAL_SERVICE_URL = "http://localhost:8001"
-$env:AI_SERVICE_API_KEY = "the-same-random-private-key-as-the-backend"
-python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
-```
-
-### Frontend
-
-In another PowerShell window:
-
-```powershell
-Set-Location .\apps\frontend
-npm ci
-npm run dev
-```
-
-Ensure `apps/frontend/.env` sets `VITE_API_URL=http://localhost:5000`. Visit
-<http://localhost:5173/signup>.
+Follow the [native setup guide](../LOCAL_RUNNING.md) for service order,
+environment templates, migration commands, and development tests.
 
 ## Verification and troubleshooting
 
@@ -146,6 +110,31 @@ docker compose --profile ai down
 This stops containers and preserves named volumes. `docker compose --profile ai down -v`
 deletes persisted database, Qdrant, Ollama, and upload data. Use it only when
 you explicitly intend to discard all of that data.
+
+## Production deployment checks
+
+- Terminate HTTPS at your gateway and set `VITE_API_URL` at frontend build time
+  and `FRONTEND_ORIGINS` to the deployed frontend origins. For a gateway on
+  the same host, set `EKIP_PUBLIC_BIND_ADDRESS=127.0.0.1`. The AI service ports
+  default to loopback. Restrict PostgreSQL, Qdrant, Ollama, and internal AI
+  service access to their intended callers.
+- Configure `TRUST_PROXY` only with the exact addresses or CIDRs of reverse
+  proxies that sanitize forwarded headers. Run one backend replica with its
+  built-in process-local rate limits, or enforce shared throttling at the
+  gateway before increasing the replica count. [Express proxy guidance](https://expressjs.com/en/guide/behind-proxies/)
+- For external PostgreSQL connectors, set `SQL_SOURCE_ALLOWED_HOSTS` and
+  `SQL_SOURCE_REQUIRE_TLS=true` in both the backend and text AI service.
+  Supply trusted CA roots via `NODE_EXTRA_CA_CERTS` and `PGSSLROOTCERT` where
+  needed. The application checks the requested host name. Enforce permitted
+  destinations at the network layer for both services. Verify each approved
+  source with a restricted read-only account. [PostgreSQL TLS options](https://www.postgresql.org/docs/current/libpq-ssl.html)
+- Store and back up PostgreSQL, retained uploads, Qdrant snapshots, and the
+  credential encryption key. Test restoring in a separate environment.
+  Backend workers and the visual service need consistent shared storage.
+- Verify permissions and tenant isolation with sample users. Run a real
+  end-to-end ingestion, retrieval, citation, revocation, and restore test
+  against the deployment. Validate model capacity and latency on the
+  intended hardware, including the visual path if enabled.
 
 ## Configuration and secret handling
 

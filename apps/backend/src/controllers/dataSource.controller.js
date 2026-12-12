@@ -1,6 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const { encryptToken } = require('../utils/integrationSecurity');
+const { isSqlSourceHostAllowed } = require('../utils/sqlSourceConnection');
 
 const prisma = new PrismaClient();
 
@@ -26,6 +27,9 @@ async function createDataSource(req, res) {
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     return res.status(400).json({ error: 'Port must be an integer between 1 and 65535' });
+  }
+  if (!isSqlSourceHostAllowed(host.trim())) {
+    return res.status(403).json({ error: 'This data source host is not allowed' });
   }
 
   try {

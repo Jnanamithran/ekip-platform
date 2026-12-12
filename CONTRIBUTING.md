@@ -18,3 +18,4 @@ implementation.
 
 Keep environment files, credentials, and real uploaded documents out of issues
 and pull requests. Use synthetic data when sharing a reproduction.
+Report vulnerabilities using the [security policy](SECURITY.md).
