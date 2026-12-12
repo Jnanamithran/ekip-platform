@@ -1,7 +1,6 @@
 const express = require('express');
 const {
   authenticate,
-  requirePermission,
   requireAnyPermission,
 } = require('../middleware/auth.middleware');
 const {
@@ -9,6 +8,7 @@ const {
   createRole,
   updateRole,
   deleteRole,
+  reorderRole,
 } = require('../controllers/roles.controller');
 
 const router = express.Router();
@@ -19,8 +19,9 @@ router.get(
   requireAnyPermission('roles:manage', 'documents:manage_access', 'users:manage'),
   listRoles
 );
-router.post('/', requirePermission('roles:manage'), createRole);
-router.patch('/:id', requirePermission('roles:manage'), updateRole);
-router.delete('/:id', requirePermission('roles:manage'), deleteRole);
+router.post('/', createRole);
+router.patch('/:id/reorder', reorderRole);
+router.patch('/:id', updateRole);
+router.delete('/:id', deleteRole);
 
 module.exports = router;
