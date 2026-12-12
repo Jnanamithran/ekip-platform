@@ -71,6 +71,7 @@ async function createOrganization(req, res) {
           name: 'Owner',
           permissions: OWNER_PERMISSIONS,
           is_owner: true,
+          position: 0,
         },
       });
       const owner = await tx.user.create({

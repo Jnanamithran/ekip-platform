@@ -221,6 +221,7 @@ model OrganizationRole {
   name            String
   permissions     String[]             @default([])
   is_owner        Boolean              @default(false)
+  position        Int
   scope           String               @default("organization")
   department_id   String?
   scope_review_required Boolean        @default(false)
@@ -233,6 +234,7 @@ model OrganizationRole {
   department      Department?          @relation("OrganizationRoleDepartment", fields: [department_id], references: [id], onDelete: Restrict)
 
   @@unique([org_id, department_id, name])
+  @@unique([org_id, position])
   @@index([org_id])
   @@index([department_id])
 }
