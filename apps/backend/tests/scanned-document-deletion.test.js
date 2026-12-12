@@ -159,7 +159,7 @@ test('deleting an indexed scan leaves search working with the remaining evidence
       return { data: { status: 'ok' } };
     }
     points.delete(docId);
-    return { data: { status: 'ok' } };
+    return { data: { status: 'ok', result: { status: 'completed' } } };
   });
 
   const authorization = 'Bearer ' + signAccessToken({ user_id: 'user-1' });

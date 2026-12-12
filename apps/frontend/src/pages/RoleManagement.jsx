@@ -488,7 +488,7 @@ export default function RoleManagement() {
         </Card>
 
         {/* Create / Edit Role Card */}
-        <Card className="@container flex min-h-0 flex-col">
+        <Card className="flex min-h-0 flex-col">
           <h2 id="role-editor-heading" className="shrink-0 border-b border-line px-3 py-2.5 text-base wrap-anywhere text-content">
             {draft.id ? `Edit role: ${editingRole?.name ?? draft.name}` : "Create role"}
           </h2>
@@ -498,7 +498,7 @@ export default function RoleManagement() {
               role="region"
               aria-labelledby="role-editor-heading"
               tabIndex={0}
-              className="min-h-0 flex-1 focus-visible:outline-offset-[-2px] lg:overflow-y-auto lg:overscroll-contain"
+              className="max-h-[60dvh] min-h-0 flex-1 overflow-y-auto focus-visible:outline-offset-[-2px] lg:max-h-none lg:overscroll-contain"
             >
               <fieldset disabled={loading || saving} className="flex min-w-0 flex-col gap-3 p-3">
                 {editingRole?.scope_review_required && (
@@ -508,7 +508,7 @@ export default function RoleManagement() {
                   </div>
                 )}
 
-                <div className="grid gap-3 @md:grid-cols-2">
+                <div className="flex flex-col gap-3">
                   <label className="flex flex-col gap-1 text-sm text-content">
                     Role name
                     <input
@@ -550,7 +550,7 @@ export default function RoleManagement() {
                     </select>
                   </label>
                   {draft.scope === "department" && (
-                    <label className="flex flex-col gap-1 text-sm text-content @md:col-span-2">
+                    <label className="flex flex-col gap-1 text-sm text-content">
                       Department
                       <select
                         required
@@ -581,7 +581,7 @@ export default function RoleManagement() {
                     </span>
                   </div>
 
-                  <div className="grid items-start gap-2.5 @xl:grid-cols-2">
+                  <div className="flex flex-col gap-2">
                     {Object.entries(groupedPermissions).map(([groupName, items]) => {
                       const grantable = items.map(({ permission }) => permission).filter(canGrant);
                       const allSelected = grantable.every((permission) => draft.permissions.includes(permission));

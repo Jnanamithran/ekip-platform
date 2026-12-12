@@ -98,7 +98,10 @@ test.each([
   const laterPage = pageName(laterVersion);
   axios.post.mockImplementation(async (url, data) => {
     if (!url.endsWith('/ingest')) {
-      if (url.includes('/points/delete')) vectorDeletes.push(data.filter);
+      if (url.includes('/points/delete')) {
+        vectorDeletes.push(data.filter);
+        return { data: { status: 'ok', result: { status: 'completed' } } };
+      }
       return { data: { status: 'ok' } };
     }
     newVersion = data.getBuffer().toString().match(/name="index_version"\r\n\r\n([^\r\n]+)/)[1];

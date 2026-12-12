@@ -3,6 +3,7 @@ import PageTransition from "../components/motion/PageTransition";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   deleteDocument,
+  deleteDocumentFolder,
   getDepartments,
   getDocumentsPage,
   getDocumentFolders,
@@ -12,7 +13,9 @@ import {
   updateDocumentFolderAccess,
   uploadDocument,
 } from "../lib/apiClient";
+import { droppedDocumentFiles, selectedDocumentFiles } from "../lib/documentDrop";
 import { useAuth } from "../lib/AuthContext";
+import DocumentLibrary from "../components/documents/DocumentLibrary";
 import DocumentPreview from "../components/documents/DocumentPreview";
 import DocumentVersions from "../components/documents/DocumentVersions";
 import Button from "../components/ui/Button";
@@ -29,14 +32,18 @@ export default function Upload() {
   );
   const fileInput = useRef(null);
   const folderInput = useRef(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [readingDrop, setReadingDrop] = useState(false);
   const [pendingFiles, setPendingFiles] = useState([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [uploadError, setUploadError] = useState("");
   const [uploads, setUploads] = useState([]);
+  const [filters, setFilters] = useState({ q: "", status: "", sort: "newest" });
+  const [documentsLoading, setDocumentsLoading] = useState(true);
   const [nextCursor, setNextCursor] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const loadedPages = useRef(1);
-  const documentRequest = useRef(null);
+  const documentView = useRef(null);
   const [uploadQueue, setUploadQueue] = useState([]);
   const [loadError, setLoadError] = useState("");
   const [deleteError, setDeleteError] = useState("");
@@ -61,6 +68,9 @@ export default function Upload() {
   const [folderAccessRoleIds, setFolderAccessRoleIds] = useState([]);
   const [folderAccessSaving, setFolderAccessSaving] = useState(false);
   const [folderAccessError, setFolderAccessError] = useState("");
+  const [folderDelete, setFolderDelete] = useState(null);
+  const [deletingFolderId, setDeletingFolderId] = useState(null);
+  const [folderDeleteError, setFolderDeleteError] = useState("");
 
   // Department selection state
   const [departments, setDepartments] = useState([]);
@@ -70,25 +80,29 @@ export default function Upload() {
   const [notice, setNotice] = useState("");
   const [reindexError, setReindexError] = useState("");
 
-  const fetchDocuments = useCallback((after) => {
-    const previous = documentRequest.current;
-    if (previous && !after) return previous;
+  const fetchDocuments = useCallback((view, after, force = false) => {
+    if (!view || view.controller.signal.aborted) return Promise.resolve();
+    const { signal } = view.controller;
+    const previous = view.request;
+    if (previous && !after && !force) return previous;
 
     const job = (async () => {
       await previous;
+      if (signal.aborted) return;
       try {
         const documents = [];
         let cursor = after;
         let warning = "";
-        const pageCount = after ? 1 : loadedPages.current;
+        const pageCount = after ? 1 : view.loadedPages;
 
         for (let pageNumber = 0; pageNumber < pageCount; pageNumber += 1) {
-          const page = await getDocumentsPage(cursor);
+          const page = await getDocumentsPage(cursor, view.filters, signal);
           documents.push(...page.documents);
           cursor = page.nextCursor;
           warning = page.warning || warning;
           if (!cursor) break;
         }
+        if (signal.aborted) return;
 
         const items = documents.map((doc) => ({
           id: doc.id,
@@ -96,20 +110,16 @@ export default function Upload() {
           fileType: doc.file_type,
           departmentId: doc.department_id,
           departmentName: doc.department_name || doc.department?.name || "",
+          folderPath: doc.folder_path || "",
+          createdAt: doc.created_at,
+          state: doc.status,
+          stage: doc.stage,
           allowedRoleIds: doc.allowed_role_ids || [],
           previewAvailable: doc.preview_available,
           processing: doc.status === "Processing",
           versionNumber: doc.version_number,
           isIndexed: doc.status === "Indexed",
           retryable: ["Failed", "Timed out"].includes(doc.status) || doc.stage?.startsWith("Re-index failed."),
-          status:
-            doc.status === "Processing"
-              ? doc.stage || "Processing..."
-              : doc.status === "Failed" || doc.status === "Timed out"
-              ? `${doc.status}: ${doc.stage}`
-              : doc.status === "Indexed"
-              ? `Indexed (${doc.chunk_count} chunks)`
-              : doc.status,
           warning: doc.status === "Indexed" && doc.stage !== "Complete" ? doc.stage : null,
           progress: doc.progress,
         }));
@@ -119,28 +129,38 @@ export default function Upload() {
           for (const item of items) byId.set(item.id, item);
           return [...byId.values()];
         });
-        if (after) loadedPages.current += 1;
+        if (after) view.loadedPages += 1;
         setNextCursor(cursor ?? null);
         setLoadError(warning);
       } catch (err) {
-        setLoadError(err.message || "Failed to load documents");
+        if (!signal.aborted) setLoadError(err.message || "Failed to load documents");
+      } finally {
+        if (!signal.aborted) setDocumentsLoading(false);
       }
     })();
-    documentRequest.current = job;
+    view.request = job;
     return job.finally(() => {
-      if (documentRequest.current === job) documentRequest.current = null;
+      if (view.request === job) view.request = null;
     });
   }, []);
 
-  const refreshDocuments = useCallback(() => fetchDocuments(), [fetchDocuments]);
+  const refreshDocuments = useCallback(() => fetchDocuments(documentView.current, undefined, true), [fetchDocuments]);
+
+  function updateFilters(next) {
+    setDocumentsLoading(true);
+    setLoadingMore(false);
+    setNextCursor(null);
+    setFilters(next);
+  }
 
   async function loadMoreDocuments() {
     if (!nextCursor || loadingMore) return;
+    const view = documentView.current;
     setLoadingMore(true);
     try {
-      await fetchDocuments(nextCursor);
+      await fetchDocuments(view, nextCursor);
     } finally {
-      setLoadingMore(false);
+      if (documentView.current === view) setLoadingMore(false);
     }
   }
 
@@ -182,20 +202,20 @@ export default function Upload() {
     };
   }, [canManageAccess, user?.role_id]);
 
+  const refreshFolders = useCallback(async () => {
+    if (!canManageAccess && !canDelete) return;
+    try {
+      const result = await getDocumentFolders();
+      setFolders(result.folders || []);
+      setFoldersError("");
+    } catch (error) {
+      setFoldersError(error.message || "Could not load folders.");
+    }
+  }, [canManageAccess, canDelete]);
+
   useEffect(() => {
-    if (!canManageAccess) return;
-    let active = true;
-    getDocumentFolders()
-      .then((result) => {
-        if (active) setFolders(result.folders || []);
-      })
-      .catch((error) => {
-        if (active) setFoldersError(error.message || "Could not load folder permissions.");
-      });
-    return () => {
-      active = false;
-    };
-  }, [canManageAccess]);
+    refreshFolders();
+  }, [refreshFolders]);
 
   const rolesForSelectedDepartment = roles.filter(
     (role) => role.scope !== "department" || role.department_id === selectedDeptId
@@ -217,8 +237,11 @@ export default function Upload() {
   const loadDepartments = useCallback(async () => {
     setLoadingDepts(true);
     try {
-      const deptRes = await getDepartments().catch(() => ({ departments: [] }));
-      const depts = deptRes.departments || [];
+      const deptRes = await getDepartments().catch(() => ({
+        departments: user?.department_id ? [{ id: user.department_id, name: user.department }] : [],
+      }));
+      const access = user?.department_ids || [user?.department_id];
+      const depts = (deptRes.departments || []).filter((department) => canManageAccess || access.includes(department.id));
       setDepartments(depts);
 
       // Default selected department to user's assigned department or first available
@@ -231,39 +254,46 @@ export default function Upload() {
     } finally {
       setLoadingDepts(false);
     }
-  }, [user?.department_id]);
+  }, [canManageAccess, user]);
 
   useEffect(() => {
     loadDepartments();
-    refreshDocuments();
-    const intervalId = window.setInterval(refreshDocuments, 5000);
-    return () => window.clearInterval(intervalId);
-  }, [loadDepartments, refreshDocuments]);
+  }, [loadDepartments]);
+
+  useEffect(() => {
+    const view = { controller: new AbortController(), filters, loadedPages: 1, request: null };
+    documentView.current = view;
+    const first = window.setTimeout(() => fetchDocuments(view), filters.q ? 250 : 0);
+    const interval = window.setInterval(() => fetchDocuments(view), 5000);
+    return () => {
+      view.controller.abort();
+      window.clearTimeout(first);
+      window.clearInterval(interval);
+    };
+  }, [fetchDocuments, filters]);
 
   async function uploadFiles(files, roleIds) {
     if (!files.length) return;
 
     if (!selectedDeptId) {
-      setLoadError("Please select a department before uploading files.");
+      setUploadError("Please select a department before uploading files.");
       return;
     }
     if (!roleIds.length || (canManageAccess && rolesError)) {
-      setLoadError(rolesError || "Select at least one allowed role before uploading.");
+      setUploadError(rolesError || "Select at least one allowed role before uploading.");
       return;
     }
 
-    setLoadError("");
+    setUploadError("");
     setNotice("");
     setUploadingFiles(true);
 
     // Initialize queue items
-    const newItems = files.map((file, idx) => ({
+    const newItems = files.map(({ file, folderPath }, idx) => ({
       key: `${file.name}-${Date.now()}-${idx}`,
       file,
       filename: file.name,
-      folderPath: file.webkitRelativePath
-        ? file.webkitRelativePath.split("/").slice(0, -1).join("/")
-        : "",
+      folderPath,
       status: "Uploading...",
       progress: 0,
       error: null,
@@ -310,16 +340,7 @@ export default function Upload() {
     if (fileInput.current) fileInput.current.value = "";
     if (folderInput.current) folderInput.current.value = "";
     setPendingFiles([]);
-    await refreshDocuments();
-    if (canManageAccess) {
-      try {
-        const result = await getDocumentFolders();
-        setFolders(result.folders || []);
-        setFoldersError("");
-      } catch (error) {
-        setFoldersError(error.message || "Could not refresh folder permissions.");
-      }
-    }
+    await Promise.all([refreshDocuments(), refreshFolders()]);
     setUploadingFiles(false);
   }
 
@@ -365,9 +386,8 @@ export default function Upload() {
   }
 
   function handleFiles(filesList) {
-    const files = Array.from(filesList);
-    setPendingFiles(files);
-    setLoadError("");
+    setPendingFiles(selectedDocumentFiles(filesList));
+    setUploadError("");
   }
 
   function handleFileInputChange(event) {
@@ -376,26 +396,63 @@ export default function Upload() {
     }
   }
 
-  function handleDrop(event) {
+  async function handleDrop(event) {
     event.preventDefault();
     setDragging(false);
-    if (event.dataTransfer.files) {
-      handleFiles(event.dataTransfer.files);
+    if (!canUpload || uploadingFiles || readingDrop) return;
+    setUploadError("");
+    setReadingDrop(true);
+    try {
+      const files = await droppedDocumentFiles(event.dataTransfer);
+      setPendingFiles(files);
+      if (!files.length) setUploadError("This drop did not contain any files.");
+    } catch (error) {
+      setUploadError(error.message || "Could not read the dropped folder.");
+    } finally {
+      setReadingDrop(false);
     }
   }
 
   async function handleDelete(document) {
-    if (!window.confirm(`Delete "${document.filename}"?`)) return;
+    if (!window.confirm(`Delete "${document.filename}" and remove it from search?`)) return;
     setDeletingIds((prev) => [...prev, document.id]);
     setDeleteError("");
+    setNotice("");
     try {
       const result = await deleteDocument(document.id);
       setUploads((current) => current.filter((u) => u.id !== document.id));
-      if (result.index_sync_pending) setNotice('Document deleted. Index cleanup queued.');
+      setNotice(result.index_sync_pending
+        ? "Document deleted. Search index cleanup queued."
+        : "Document deleted and removed from the search index.");
+      await Promise.all([refreshDocuments(), refreshFolders()]);
     } catch (err) {
       setDeleteError(err.message || "Delete failed");
     } finally {
       setDeletingIds((prev) => prev.filter((id) => id !== document.id));
+    }
+  }
+
+  function confirmFolderDelete(folder) {
+    setFolderDelete(folder);
+    setFolderDeleteError("");
+  }
+
+  async function handleFolderDelete() {
+    if (!folderDelete || deletingFolderId) return;
+    setDeletingFolderId(folderDelete.id);
+    setFolderDeleteError("");
+    setNotice("");
+    try {
+      const result = await deleteDocumentFolder(folderDelete.id);
+      setFolderDelete(null);
+      setNotice(result.index_sync_pending
+        ? "Folder and files deleted. Search index cleanup queued."
+        : "Folder deleted.");
+      await Promise.all([refreshDocuments(), refreshFolders()]);
+    } catch (error) {
+      setFolderDeleteError(error.message || "Could not delete the folder.");
+    } finally {
+      setDeletingFolderId(null);
     }
   }
 
@@ -467,61 +524,16 @@ export default function Upload() {
   }
 
   return (
-    <PageTransition className="page-stack max-w-4xl">
+    <PageTransition className="page-stack max-w-5xl">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="page-heading">
-          <h1 className="text-2xl font-semibold tracking-tight text-content">Upload documents</h1>
-          <p className="text-sm text-muted">
-            Upload PDF, DOCX, XLSX, or TXT documents. Documents are indexed and linked to your selected department.
-          </p>
-        </div>
-        <label
-          htmlFor="dept-select"
-          className="flex w-full max-w-64 flex-col gap-2 text-sm font-medium text-content"
-        >
-          Department
-          {loadingDepts ? (
-            <span className="py-2 text-xs font-normal text-muted">Loading departments…</span>
-          ) : departments.length === 0 ? (
-            <span className="py-2 text-xs font-normal text-danger">No departments found.</span>
-          ) : (
-            <select
-              id="dept-select"
-              value={selectedDeptId}
-              onChange={(event) => {
-                const departmentId = event.target.value;
-                setSelectedDeptId(departmentId);
-                const allowedRoleIds = new Set(
-                  roles
-                    .filter(
-                      (role) =>
-                        role.scope !== "department" ||
-                        role.department_id === departmentId
-                    )
-                    .map((role) => role.id)
-                );
-                setSelectedRoleIds((current) =>
-                  current.filter((id) => allowedRoleIds.has(id))
-                );
-              }}
-              className="form-control"
-            >
-              {departments.map((dept) => (
-                <option key={dept.id} value={dept.id}>
-                  {dept.name} {dept.workspace?.name ? `(${dept.workspace.name})` : ""}
-                </option>
-              ))}
-            </select>
-          )}
-          {selectedDeptId && departments.length > 0 && departments.find(
-            (department) => department.id === selectedDeptId
-          )?.description && (
-            <span className="max-w-64 font-normal text-muted">
-              {departments.find((department) => department.id === selectedDeptId)?.description}
-            </span>
-          )}
-        </label>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold tracking-tight text-content">Documents</h1>
+        {canUpload && (
+          <Button type="button" aria-expanded={uploadOpen} aria-controls="document-upload-panel"
+            disabled={uploadingFiles || readingDrop} onClick={() => setUploadOpen(!uploadOpen)}>
+            {uploadOpen ? "Close upload" : "Upload files or folders"}
+          </Button>
+        )}
       </div>
 
       {notice && (
@@ -532,173 +544,218 @@ export default function Upload() {
           {notice}
         </div>
       )}
-      {loadError && (
-        <div
-          role="alert"
-          className="notice notice-error"
-        >
-          {loadError}
-        </div>
-      )}
-
       {/* Upload Dropzone */}
-      <Card className="p-4 sm:p-6">
-        <label
-          className="block cursor-pointer rounded-lg border border-dashed border-control bg-background transition-colors duration-150 hover:bg-subtle focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent"
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={handleDrop}
-        >
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            accept=".pdf,.docx,.xlsx,.txt"
-            className="sr-only"
-            disabled={!canUpload}
-            onChange={handleFileInputChange}
-          />
-          <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-            {dragging ? (
-              <p className="text-sm font-medium text-accent">Drop files here to upload</p>
+      {canUpload && uploadOpen && (
+        <Card id="document-upload-panel" className="p-4 sm:p-5">
+          <div className="mb-3 flex flex-wrap items-start gap-3">
+            <label
+              htmlFor="dept-select"
+              className="flex w-full max-w-64 flex-col gap-2 text-sm font-medium text-content"
+            >
+              Department
+              {loadingDepts ? (
+                <span className="py-2 text-xs font-normal text-muted">Loading departments…</span>
+              ) : departments.length === 0 ? (
+                <span className="py-2 text-xs font-normal text-danger">No departments found.</span>
+              ) : (
+                <select
+                  id="dept-select"
+                  value={selectedDeptId}
+                  onChange={(event) => {
+                    const departmentId = event.target.value;
+                    setSelectedDeptId(departmentId);
+                    if (!canManageAccess) return;
+                    const allowedRoleIds = new Set(
+                      roles
+                        .filter(
+                          (role) =>
+                            role.scope !== "department" ||
+                            role.department_id === departmentId
+                        )
+                        .map((role) => role.id)
+                    );
+                    setSelectedRoleIds((current) =>
+                      current.filter((id) => allowedRoleIds.has(id))
+                    );
+                  }}
+                  className="form-control"
+                >
+                  {departments.map((dept) => (
+                    <option key={dept.id} value={dept.id}>
+                      {dept.name} {dept.workspace?.name ? `(${dept.workspace.name})` : ""}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {selectedDeptId && departments.length > 0 && departments.find(
+                (department) => department.id === selectedDeptId
+              )?.description && (
+                <span className="max-w-64 font-normal text-muted">
+                  {departments.find((department) => department.id === selectedDeptId)?.description}
+                </span>
+              )}
+            </label>
+          </div>
+          {uploadError && <p role="alert" className="notice notice-error mb-3">{uploadError}</p>}
+          <label
+            className="block cursor-pointer rounded-lg border border-dashed border-control bg-background transition-colors duration-150 hover:bg-subtle focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent"
+            onDragOver={(event) => {
+              event.preventDefault();
+              if (!readingDrop && !uploadingFiles) setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={handleDrop}
+          >
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              accept=".pdf,.docx,.xlsx,.txt"
+              className="sr-only"
+              disabled={readingDrop || uploadingFiles}
+              onChange={handleFileInputChange}
+            />
+            <div className="flex flex-col items-center gap-1 px-4 py-5 text-center">
+              {readingDrop ? (
+                <p role="status" className="text-sm font-medium text-content">Reading files and folders…</p>
+              ) : dragging ? (
+                <p className="text-sm font-medium text-accent">Drop files or folders here</p>
+              ) : (
+                <p className="text-sm font-medium text-content">
+                  Choose files or drop files and folders here
+                </p>
+              )}
+              <p className="text-xs text-muted">
+                Supports multiple files: PDF, DOCX, XLSX, TXT (up to 50 MB each)
+              </p>
+            </div>
+          </label>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <input
+              ref={folderInput}
+              type="file"
+              multiple
+              webkitdirectory=""
+              directory=""
+              accept=".pdf,.docx,.xlsx,.txt"
+              className="sr-only"
+              disabled={readingDrop || uploadingFiles}
+              onChange={handleFileInputChange}
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={readingDrop || uploadingFiles}
+              onClick={() => folderInput.current?.click()}
+            >
+              Select a folder
+            </Button>
+            <p className="text-xs text-muted">
+              Files keep their folder paths.
+            </p>
+          </div>
+          {pendingFiles.length > 0 && (
+            <div className="mt-4 border-t border-line pt-4">
+              <p className="mb-2 text-xs font-medium text-content">
+                Selected files ({pendingFiles.length})
+              </p>
+              <ul className="mb-3 max-h-24 overflow-auto text-xs text-muted">
+                {pendingFiles.map(({ file, folderPath }, index) => (
+                  <li key={`${file.name}-${index}`} className="truncate">{folderPath ? `${folderPath}/` : ""}{file.name}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="mt-4 border-t border-line pt-4">
+            <div className="mb-2">
+              <h3 className="text-sm font-medium text-content">Allowed Roles</h3>
+              <p className="text-xs text-muted">
+                These roles can read new files and folders in the selected department.
+              </p>
+            </div>
+            {canManageAccess ? (
+              rolesLoading ? (
+                <p className="text-xs text-muted">Loading organization roles…</p>
+              ) : rolesError ? (
+                <p role="alert" className="text-xs text-danger">{rolesError}</p>
+              ) : rolesForSelectedDepartment.length === 0 ? (
+                <p className="text-xs text-danger">No roles are available; uploads are disabled.</p>
+              ) : (
+                <fieldset className="flex flex-col gap-2">
+                  <legend className="sr-only">Select roles that can access these documents</legend>
+                  <label className="flex items-center gap-2 text-xs font-medium text-content">
+                    <input
+                      type="checkbox"
+                      checked={
+                        rolesForSelectedDepartment.length > 0 &&
+                        selectedScopedRoleIds.length === rolesForSelectedDepartment.length
+                      }
+                      onChange={(event) =>
+                        setSelectedRoleIds(
+                          event.target.checked
+                            ? rolesForSelectedDepartment.map((role) => role.id)
+                            : rolesForSelectedDepartment
+                                .filter((role) => role.is_owner)
+                                .map((role) => role.id)
+                        )
+                      }
+                    />
+                    Select all
+                  </label>
+                  <div className="flex flex-wrap gap-x-4 gap-y-2">
+                    {rolesForSelectedDepartment.map((role) => (
+                      <label key={role.id} className="flex items-center gap-2 text-xs text-content">
+                        <input
+                          type="checkbox"
+                          checked={role.is_owner || selectedScopedRoleIds.includes(role.id)}
+                          disabled={role.is_owner}
+                          onChange={() =>
+                            setSelectedRoleIds((current) =>
+                              current.includes(role.id)
+                                ? current.filter((id) => id !== role.id)
+                                : [...current, role.id]
+                            )
+                          }
+                        />
+                        {role.name}
+                        {role.scope === "department" && (
+                          <span className="text-muted">
+                            {" "}({departments.find((department) => department.id === role.department_id)?.name || "Department"})
+                          </span>
+                        )}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )
             ) : (
-              <p className="text-sm font-medium text-content">
-                Click to browse or drop files here
+              <p className="text-xs text-muted">
+                These documents will be accessible only to your assigned role
+                {user?.role ? ` (${user.role})` : ""}. Contact an administrator to assign additional roles.
               </p>
             )}
-            <p className="text-xs text-muted">
-              Supports multiple files: PDF, DOCX, XLSX, TXT (up to 50 MB each)
-            </p>
+            <Button
+              type="button"
+              disabled={(
+                !canUpload ||
+                !pendingFiles.length ||
+                readingDrop ||
+                uploadingFiles ||
+                !selectedDeptId ||
+                !selectedScopedRoleIds.length ||
+                (canManageAccess &&
+                  (rolesLoading || rolesError || !rolesForSelectedDepartment.length))
+              )}
+              className="mt-4"
+              onClick={() => uploadFiles(pendingFiles, selectedScopedRoleIds)}
+            >
+              {uploadingFiles
+                ? "Uploading…"
+                : `Upload${pendingFiles.length ? ` ${pendingFiles.length} selected file${pendingFiles.length === 1 ? "" : "s"}` : ""}`}
+            </Button>
           </div>
-        </label>
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <input
-            ref={folderInput}
-            type="file"
-            multiple
-            webkitdirectory=""
-            directory=""
-            accept=".pdf,.docx,.xlsx,.txt"
-            className="sr-only"
-            disabled={!canUpload}
-            onChange={handleFileInputChange}
-          />
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={!canUpload}
-            onClick={() => folderInput.current?.click()}
-          >
-            Select a folder
-          </Button>
-          <p className="text-xs text-muted">
-            Folder structure is stored in EKIP; original files are uploaded unchanged. Selected roles apply to a new folder.
-          </p>
-        </div>
-        {pendingFiles.length > 0 && (
-          <div className="mt-4 border-t border-line pt-4">
-            <p className="mb-2 text-xs font-medium text-content">
-              Selected files ({pendingFiles.length})
-            </p>
-            <ul className="mb-3 max-h-24 overflow-auto text-xs text-muted">
-              {pendingFiles.map((file, index) => (
-                <li key={`${file.name}-${index}`} className="truncate font-mono">{file.name}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <div className="mt-4 border-t border-line pt-4">
-          <div className="mb-2">
-            <h3 className="text-sm font-medium text-content">Allowed Roles</h3>
-            <p className="text-xs text-muted">
-              Department authorization and allowed roles are separate checks. A user needs both. For folder uploads,
-              these roles become the folder policy and are inherited by its subfolders and files.
-            </p>
-          </div>
-          {canManageAccess ? (
-            rolesLoading ? (
-              <p className="text-xs text-muted">Loading organization roles…</p>
-            ) : rolesError ? (
-              <p role="alert" className="text-xs text-danger">{rolesError}</p>
-            ) : rolesForSelectedDepartment.length === 0 ? (
-              <p className="text-xs text-danger">No roles are available; uploads are disabled.</p>
-            ) : (
-              <fieldset className="flex flex-col gap-2">
-                <legend className="sr-only">Select roles that can access these documents</legend>
-                <label className="flex items-center gap-2 text-xs font-medium text-content">
-                  <input
-                    type="checkbox"
-                    checked={
-                      rolesForSelectedDepartment.length > 0 &&
-                      selectedScopedRoleIds.length === rolesForSelectedDepartment.length
-                    }
-                    onChange={(event) =>
-                      setSelectedRoleIds(
-                        event.target.checked
-                          ? rolesForSelectedDepartment.map((role) => role.id)
-                          : rolesForSelectedDepartment
-                              .filter((role) => role.is_owner)
-                              .map((role) => role.id)
-                      )
-                    }
-                  />
-                  Select all
-                </label>
-                <div className="flex flex-wrap gap-x-4 gap-y-2">
-                  {rolesForSelectedDepartment.map((role) => (
-                    <label key={role.id} className="flex items-center gap-2 text-xs text-content">
-                      <input
-                        type="checkbox"
-                        checked={role.is_owner || selectedScopedRoleIds.includes(role.id)}
-                        disabled={role.is_owner}
-                        onChange={() =>
-                          setSelectedRoleIds((current) =>
-                            current.includes(role.id)
-                              ? current.filter((id) => id !== role.id)
-                              : [...current, role.id]
-                          )
-                        }
-                      />
-                      {role.name}
-                      {role.scope === "department" && (
-                        <span className="text-muted">
-                          {" "}({departments.find((department) => department.id === role.department_id)?.name || "Department"})
-                        </span>
-                      )}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            )
-          ) : (
-            <p className="text-xs text-muted">
-              These documents will be accessible only to your assigned role
-              {user?.role ? ` (${user.role})` : ""}. Contact an administrator to assign additional roles.
-            </p>
-          )}
-          <Button
-            type="button"
-            disabled={(
-              !canUpload ||
-              !pendingFiles.length ||
-              uploadingFiles ||
-              !selectedDeptId ||
-              !selectedScopedRoleIds.length ||
-              (canManageAccess &&
-                (rolesLoading || rolesError || !rolesForSelectedDepartment.length))
-            )}
-            className="mt-4"
-            onClick={() => uploadFiles(pendingFiles, selectedScopedRoleIds)}
-          >
-            {uploadingFiles
-              ? "Uploading…"
-              : `Upload${pendingFiles.length ? ` ${pendingFiles.length} selected file${pendingFiles.length === 1 ? "" : "s"}` : ""}`}
-          </Button>
-        </div>
-      </Card>
+        </Card>
+      )}
 
       {/* Upload Queue Progress */}
       {uploadQueue.length > 0 && (
@@ -722,7 +779,7 @@ export default function Upload() {
                 {item.error ? (
                   <span className="text-danger">{item.error}</span>
                 ) : item.progress === 100 ? (
-                  <span className="text-success font-medium">Uploaded</span>
+                  <span className="text-success font-medium">{item.status}</span>
                 ) : (
                   <span className="text-muted">{item.progress}% ({item.status})</span>
                 )}
@@ -732,163 +789,62 @@ export default function Upload() {
         </Card>
       )}
 
-      {canManageAccess && (
-        <section aria-label="Document folder permissions">
-          <h2 className="mb-3 text-base font-semibold text-content">Folder permissions</h2>
-          {foldersError && <p role="alert" className="mb-3 text-sm text-danger">{foldersError}</p>}
-          {folders.length === 0 ? (
-            <Card className="p-4 text-sm text-muted">
-              No persistent folders yet. Select a folder above to create a folder tree with inherited access.
-            </Card>
-          ) : (
-            <Card className="divide-y divide-line overflow-hidden">
-              {folders.map((folder) => (
-                <div key={folder.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                  <div className="min-w-0">
-                    <p className="break-all font-mono text-sm font-medium text-content">
-                      {folder.relative_path}
-                    </p>
-                    <p className="text-xs text-muted">
-                      {departments.find((department) => department.id === folder.department_id)?.name || "Department"}
-                      {" · "}{folder._count.documents} direct documents
-                      {" · "}{folder.permissions_inherited ? "Inherits parent access" : "Explicit folder policy"}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => openFolderAccessEditor(folder)}
-                  >
-                    Edit folder access
-                  </Button>
-                </div>
-              ))}
-            </Card>
-          )}
-        </section>
-      )}
+      {deleteError && <p role="alert" className="notice notice-error">{deleteError}</p>}
+      {reindexError && <p role="alert" className="notice notice-error">{reindexError}</p>}
 
       {/* Documents List */}
-      <div>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-content">Organization documents ({uploads.length})</h2>
-        </div>
+      <DocumentLibrary
+        documents={uploads}
+        folders={folders}
+        departments={departments}
+        filters={filters}
+        setFilters={updateFilters}
+        loading={documentsLoading}
+        loadError={loadError}
+        foldersError={foldersError}
+        nextCursor={nextCursor}
+        loadingMore={loadingMore}
+        loadMore={loadMoreDocuments}
+        actions={{
+          preview: (document) => setPreview({
+            documentId: document.id, filename: document.filename, fileType: document.fileType,
+          }),
+          versions: canSearch ? setVersionDocument : undefined,
+          reindex: canReindex ? handleReindex : undefined,
+          editAccess: canManageAccess ? openAccessEditor : undefined,
+          deleteDocument: canDelete ? handleDelete : undefined,
+          editFolder: canManageAccess ? openFolderAccessEditor : undefined,
+          deleteFolder: canDelete ? confirmFolderDelete : undefined,
+        }}
+        deletingIds={deletingIds}
+        deletingFolderId={deletingFolderId}
+        reindexingIds={reindexingIds}
+      />
 
-        {uploads.length === 0 && !loadError ? (
-          <Card className="p-8 text-center text-sm text-muted">
-            No documents uploaded yet. Upload a document to get started.
+      {folderDelete && (
+        <ModalBackdrop>
+          <Card role="alertdialog" aria-modal="true" aria-labelledby="delete-folder-title"
+            aria-describedby="delete-folder-description" className="w-full max-w-md space-y-3 p-4 sm:p-5"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !deletingFolderId) setFolderDelete(null);
+            }}>
+            <h2 id="delete-folder-title" className="text-lg">Delete folder?</h2>
+            <p id="delete-folder-description" className="text-sm wrap-anywhere text-muted">
+              Delete <strong className="text-content">{folderDelete.relative_path}</strong>, its subfolders, and all files inside?
+              This also removes their search index entries.
+            </p>
+            {folderDeleteError && <p role="alert" className="notice notice-error">{folderDeleteError}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="secondary" autoFocus disabled={Boolean(deletingFolderId)}
+                onClick={() => setFolderDelete(null)}>
+                Cancel
+              </Button>
+              <Button type="button" variant="danger" disabled={Boolean(deletingFolderId)} onClick={handleFolderDelete}>
+                {deletingFolderId ? "Deleting…" : "Delete folder"}
+              </Button>
+            </div>
           </Card>
-        ) : (
-          <Card className="divide-y divide-line overflow-hidden">
-            {uploads.map((upload) => (
-              <div
-                key={upload.id}
-                className="flex min-h-14 flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 hover:bg-background"
-              >
-                <div className="flex min-w-0 basis-full flex-wrap items-center gap-2 xl:flex-1">
-                  <span className="max-w-full truncate font-mono text-sm font-medium text-content">
-                    {upload.filename}
-                  </span>
-                  {upload.departmentName && (
-                    <span className="rounded-md border border-line bg-subtle px-2 py-1 text-xs font-medium text-muted">
-                      {upload.departmentName}
-                    </span>
-                  )}
-                  {upload.folder_path && (
-                    <span className="max-w-full break-all rounded-md border border-line bg-subtle px-2 py-1 font-mono text-xs text-muted">
-                      {upload.folder_path}
-                    </span>
-                  )}
-                  <span className="rounded-md border border-line bg-subtle px-2 py-1 font-mono text-xs font-medium text-muted uppercase">
-                    {upload.fileType}
-                  </span>
-                </div>
-
-                <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-                  <div className="text-xs text-muted">
-                    <span>{upload.status}{upload.processing ? ` (${upload.progress}%)` : ""}</span>
-                    {upload.warning && (
-                      <p className="mt-1 rounded-md bg-subtle px-2 py-1 font-medium text-content">Warning — {upload.warning}</p>
-                    )}
-                  </div>
-                  {upload.previewAvailable && (
-                    <button
-                      type="button"
-                      className="text-xs font-medium text-accent hover:underline"
-                      onClick={() =>
-                        setPreview({
-                          documentId: upload.id,
-                          filename: upload.filename,
-                          fileType: upload.fileType,
-                        })
-                      }
-                    >
-                      Preview
-                    </button>
-                  )}
-                  {canSearch && upload.versionNumber && (
-                    <button type="button" className="text-xs font-medium text-accent hover:underline"
-                      onClick={() => setVersionDocument(upload)}>
-                      Versions
-                    </button>
-                  )}
-                  {canReindex && (
-                    <button
-                      type="button"
-                      disabled={upload.processing || reindexingIds.includes(upload.id)}
-                      className="text-xs font-medium text-accent hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-                      onClick={() => handleReindex(upload)}
-                      title={
-                        upload.processing
-                          ? "This document is already processing"
-                          : "Rebuild this document's search index"
-                      }
-                    >
-                      {reindexingIds.includes(upload.id) ? "Queuing…" : upload.retryable ? "Retry indexing" : "Reindex"}
-                    </button>
-                  )}
-                  {canManageAccess && (
-                    <button
-                      type="button"
-                      disabled={upload.processing}
-                      className="text-xs font-medium text-accent hover:underline disabled:opacity-50"
-                      onClick={() => openAccessEditor(upload)}
-                      title="Change this document's department and allowed roles"
-                    >
-                      Edit access
-                    </button>
-                  )}
-                  {canDelete && (
-                    <button
-                      type="button"
-                      disabled={deletingIds.includes(upload.id)}
-                      className="text-xs font-medium text-danger hover:underline disabled:opacity-50"
-                      onClick={() => handleDelete(upload)}
-                    >
-                      {deletingIds.includes(upload.id) ? "Deleting…" : "Delete"}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </Card>
-        )}
-        {nextCursor && (
-          <Button className="mt-4" variant="secondary" onClick={loadMoreDocuments} disabled={loadingMore}>
-            {loadingMore ? "Loading documents…" : "Load more"}
-          </Button>
-        )}
-      </div>
-
-      {deleteError && (
-        <p role="alert" className="text-sm text-danger">
-          {deleteError}
-        </p>
-      )}
-      {reindexError && (
-        <p role="alert" className="text-sm text-danger">
-          {reindexError}
-        </p>
+        </ModalBackdrop>
       )}
 
       {versionDocument && (

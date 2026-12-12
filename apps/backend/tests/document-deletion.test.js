@@ -55,7 +55,7 @@ afterAll(async () => {
   await fs.rmdir(storageDir);
 });
 
-it('queues deletion of a visual-only legacy document and retries a partial failure', async () => {
+it.each(['request fails', 'operation is only acknowledged'])('retries visual-only cleanup when a Qdrant %s', async (failure) => {
   const textCollection = 'ekip_documents';
   const visualCollection = 'ekip_visual_documents';
   const maxsimCollection = 'ekip_visual_documents_maxsim';
@@ -72,10 +72,13 @@ it('queues deletion of a visual-only legacy document and retries a partial failu
     expect(filter.must).toContainEqual({ key: 'workspace_id', match: { value: 'workspace-1' } });
     if (collection === maxsimCollection && failMaxsimDeletion) {
       failMaxsimDeletion = false;
+      if (failure === 'operation is only acknowledged') {
+        return { data: { status: 'ok', result: { status: 'acknowledged' } } };
+      }
       throw new Error('Transient Qdrant deletion failure');
     }
     remainingPoints.delete(collection);
-    return { data: { status: 'ok' } };
+    return { data: { status: 'ok', result: { status: 'completed' } } };
   });
 
   const req = {
@@ -121,7 +124,7 @@ it('deletes only the rendered pages of the authorized document', async () => {
     await Promise.all(pages.map((page) => fs.writeFile(path.join(visualDir, page), '')));
     axios.post.mockImplementation(async (url) => url.endsWith('/scroll')
       ? { data: { result: { points: [{ id: 'text-point' }] } } }
-      : { data: { status: 'ok' } });
+      : { data: { status: 'ok', result: { status: 'completed' } } });
     axios.get.mockResolvedValue({ data: { status: 'ok' } });
     const req = {
       params: { id: 'document-1' },

@@ -11,6 +11,7 @@ const actionLabels = {
   "department.update": "Department updated",
   "document.access.update": "Document access updated",
   "document.delete": "Document deleted",
+  "document.folder.delete": "Document folder deleted",
   "document.folder_access.update": "Folder access updated",
   "document.page_image": "Document page image viewed",
   "document.preview": "Document preview opened",
