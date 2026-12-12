@@ -1,4 +1,5 @@
 const { documentAccessWhere } = require('./documentAuthorization');
+const { belowRoleWhere } = require('./roleHierarchy');
 
 const SEARCH_PERMISSION = 'documents:search';
 const roleSelect = { id: true, name: true, is_owner: true, scope: true, department_id: true };
@@ -12,7 +13,7 @@ function departmentWhere(user) {
 
 function roleWhere(user, searchOnly) {
   return {
-    org_id: user.org_id,
+    ...belowRoleWhere(user),
     scope_review_required: false,
     OR: [
       { is_owner: false, ...(searchOnly && { permissions: { has: SEARCH_PERMISSION } }) },
