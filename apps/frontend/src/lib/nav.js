@@ -1,6 +1,6 @@
 export const ASK_PATH = "/app/ask";
 
-export const NAV_ITEMS = [
+const NAV_ITEMS = [
   {
     label: "Ask",
     path: ASK_PATH,
