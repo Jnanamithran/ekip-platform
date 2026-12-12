@@ -276,9 +276,9 @@ After all services are running:
 
 1. Open `http://localhost:5173`
 2. Sign up or log in with the demo account you seeded
-3. Upload a PDF, DOCX, XLSX, or TXT document
-4. Wait for indexing to finish
-5. Ask a question on the search page
+3. Upload a PDF, DOCX, XLSX, or TXT document on **Documents**
+4. Wait for the queued indexing job to finish
+5. Ask a question on **Ask** (`/app/ask`)
 6. Confirm cited answers are returned
 
 Health checks:
@@ -405,30 +405,34 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000
 
 ## Tests
 
-Run the same text AI unit tests as CI from the repository root. This selection
-uses mocked services. Other scripts in the test directory need live services or
-local fixtures.
+Run the text AI unit suite (matching CI) from the repository root. Other scripts (`demo*.py`, live PostgreSQL integration tests) need running services or local DSNs.
 
 ```powershell
 Push-Location .\apps\ai-service
-.\.venv\Scripts\python.exe -m pip install pytest pytest-asyncio
-$unitTests = @(
-    'tests/test_ask_endpoint.py'
-    'tests/test_citation_extractor.py'
-    'tests/test_ingest_endpoint.py'
-    'tests/test_pdf_parser_ocr.py'
-    'tests/test_retrieval.py'
-    'tests/test_qdrant_retry.py'
-    'tests/test_schema_prompt.py'
-    'tests/test_sql_prompt.py'
-    'tests/test_sql_validation.py'
-    'tests/test_tenant_sql.py'
-)
-.\.venv\Scripts\python.exe -m pytest @unitTests -q
+.\.venv\Scripts\python.exe -m pip install pytest pytest-asyncio httpx
+.\.venv\Scripts\python.exe -m pytest tests -q --tb=short
 Pop-Location
 ```
 
-Run the optional visual tests after installing the visual service dependencies.
+Run the RAG evaluation fixture regression checks from the repository root:
+
+```powershell
+python -m pytest test_evaluate.py -q
+python evaluate.py --variants hybrid-rerank
+python compare_metrics.py --baseline baseline/metrics.json
+python evaluate.py --fixture question_set_versions.json --variants hybrid-rerank --output versions-metrics.json
+python compare_metrics.py --baseline baseline/versions-metrics.json --current versions-metrics.json
+```
+
+Run backend, frontend, and optional visual tests:
+
+```powershell
+npm --prefix apps/backend run lint
+npm --prefix apps/backend test
+npm --prefix apps/frontend run lint
+npm --prefix apps/frontend run build
+node --test apps/frontend/tests/*.test.js
+```
 
 ```powershell
 Push-Location .\apps\ai-service-visual
@@ -437,11 +441,10 @@ Push-Location .\apps\ai-service-visual
 Pop-Location
 ```
 
-See the [CI workflow](.github/workflows/ci.yml) for the PostgreSQL integration
-test setup.
+See the [CI workflows](.github/workflows/ci.yml) for PostgreSQL integration test DSN configuration (`EKIP_DOCUMENT_CONTEXT_TEST_DSN`, `EKIP_SCHEMA_TEST_DSN`, `EKIP_SQL_TEST_DSN`).
 
 ### Visual ingest smoke check
 
 Start the visual service, upload a sample image-only PDF from **Documents**,
-and verify that indexing finishes. Ask a question in **Search** and open the
+and verify that indexing finishes. Ask a question in **Ask** and open the
 cited page.

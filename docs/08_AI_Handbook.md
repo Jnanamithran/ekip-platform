@@ -184,8 +184,13 @@ embeddings for MaxSim from the original PDF.
 | Method and path | Purpose |
 | --- | --- |
 | `GET /health` | Health response |
-| `POST /ingest` | Parse, chunk, embed, and index a multipart upload |
-| `POST /ask` | Retrieve authorized content and generate a cited answer |
+| `POST /ingest` | Parse, sanitize, chunk, embed, and index a multipart upload |
+| `POST /ask` | Retrieve authorized content and generate a cited/conflict-aware answer |
+| `POST /sql/ask` | Generate, validate, and run a read-only PostgreSQL SELECT query |
+| `POST /data-sources/introspect` | Introspect external PostgreSQL schema metadata |
+| `POST /playground` | Role-scoped retrieval/rerank/prompt trace for RAG Playground |
+| `POST /permission-simulator/retrieve` | Zero-LLM chunk retrieval for Permission Simulator |
+| `POST /preview` | Return extracted pages/sheets for DOCX, XLSX, and TXT |
 
 Ingestion takes the file, document identifier, RBAC metadata, and the
 forwarded user token. Ask requests include query, RBAC context, token, and
@@ -306,7 +311,9 @@ service connection failure as a passing test.
   up to `VISUAL_INGEST_TIMEOUT`. The backend allows 15 minutes for the full ingest.
 - AI responses can be incomplete or incorrect. Citations should be checked
   against their source documents.
-- Retrieval and answer quality need a repeatable evaluation suite before
-  production use.
+- Retrieval and answer quality are guarded against the fixed Phase 1 demo
+  corpus (`evaluate.py`, `question_set.json`, `question_set_versions.json`),
+  but broader real-world domain benchmarks and head-to-head comparisons remain
+  future work.
 - Qdrant and model services are configured for local development, not
   high-availability deployment.

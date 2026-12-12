@@ -8,27 +8,32 @@ coverage.
 ## Core application and RAG — implemented
 
 - [x] React frontend and Express API
-- [x] Organization signup, authentication, roles, and refresh tokens
+- [x] Organization signup, authentication, custom RBAC roles, and refresh tokens
 - [x] PostgreSQL schema and Prisma migrations
-- [x] PDF, DOCX, XLSX, and TXT ingestion
+- [x] PDF, DOCX, XLSX, and TXT ingestion with hidden-content and prompt-injection sanitization
+- [x] Durable PostgreSQL-backed indexing queue with retries, lease reclamation, and SHA-256 deduplication
+- [x] Clean version replacement, numbered publication editions (`DocumentVersion`), **Supersedes** links, and conflict-aware citations
 - [x] OCR fallback for scanned PDFs and ingestion/search progress reporting
-- [x] Page-aware chunking and dense text embeddings
-- [x] Qdrant indexing and access metadata
-- [x] Sparse BM25 and hybrid retrieval
-- [x] Cross-encoder reranking
-- [x] Ollama text generation and citation extraction
-- [x] User answer history and retained-PDF preview support
+- [x] Page-aware chunking and dense text embeddings (`all-MiniLM-L6-v2`)
+- [x] Qdrant indexing, active-version scoping, and ACL-revision-guarded deletion/revocation propagation
+- [x] Sparse BM25, hybrid RRF retrieval, and cross-encoder reranking (`ms-marco-MiniLM-L-6-v2`)
+- [x] Pre-retrieval Qdrant filtering plus pre-generation and pre-release PostgreSQL permission rechecks
+- [x] Ollama text generation, JSON-isolated prompts, and verified quotation/citation extraction
+- [x] Natural-language to PostgreSQL (NL-to-SQL) with table, column, and row-level policies, charts, and CSV export
+- [x] User answer history (documents and SQL) and retained-PDF preview support
+- [x] RAG evaluation harness, mixed-format demo corpus, RBAC isolation suite, and CI regression gates
 - [x] Docker Compose development environment
 
 ## Administration and integrations — implemented, continue improving
 
-- [x] Workspace and department administration APIs
-- [x] User lifecycle APIs
-- [x] Workspace settings and user pages
-- [x] Google Drive OAuth and file-import API/UI
-- [x] Query analytics endpoint
-- [ ] Expand frontend controls and document-role selection where needed
-- [ ] Improve integration error handling and end-user guidance
+- [x] Workspace, department, and document-folder administration APIs and UI
+- [x] User lifecycle APIs and department-grouped management UI
+- [x] **RAG Playground** (role-scoped trace and per-run tuning) and **Permission Simulator** (zero-LLM eligibility check)
+- [x] Append-only Audit Log UI/CSV export and 7-day Query Analytics
+- [x] Workspace settings and external PostgreSQL Data Sources configuration UI
+- [x] Google Drive OAuth and file/folder import into the durable queue
+- [ ] Improve Google Drive error handling, scheduled sync, and permission mirroring
+- [ ] Expand governance workflows (approvals, request access, PII masking)
 
 ## Visual document understanding — optional implementation
 
@@ -41,9 +46,11 @@ coverage.
 
 ## Reliability and production readiness — future work
 
-- [ ] Broaden backend, frontend, and AI integration test coverage
-- [ ] Add a repeatable retrieval and answer-quality evaluation benchmark
-- [ ] Test tenant and role isolation against realistic multi-tenant scenarios
+See [EKIP_Documentation_and_Update_Plan.md](EKIP_Documentation_and_Update_Plan.md) for the full 68-item milestone breakdown (Phase 1 items 1–11 are complete; Phase 2 and Phase 3 remain):
+
+- [x] Add a repeatable retrieval and answer-quality evaluation benchmark and PR gate (`evaluate.py`, `ci_eval.yml`)
+- [x] Test tenant and role isolation across mixed-format demo corpus fixtures (`test_rbac_leakage.py`, `test_demo_corpus.py`)
+- [ ] Phase 2 retrieval, trust, chat threads/streaming, and unified routing upgrades (items 12–36)
 - [ ] Document deployment, secrets management, backup, and restore for a chosen
   production environment
 - [ ] Add structured logging, metrics, and operational alerting

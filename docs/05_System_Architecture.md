@@ -24,12 +24,12 @@ flowchart LR
 
 | Service | Responsibility | Persistent data |
 | --- | --- | --- |
-| Frontend | Signup, login, upload, search, settings, users, integrations | None |
-| Backend | Authentication, authorization, organization and document APIs, AI proxy, Drive integration | PostgreSQL records and retained originals |
-| PostgreSQL | Accounts, organizations, workspaces, departments, document metadata, refresh tokens, answer history | Database volume |
-| Text AI service | Parsing, chunking, indexing, retrieval, reranking, generation, citations | Text vectors and payloads in Qdrant |
-| Visual AI service | Scanned-page rendering/indexing and image-grounded answers | Visual vectors in Qdrant and page images in shared storage |
-| Qdrant | Vector collections for text and visual data | Qdrant volume |
+| Frontend | Signup, login, unified Ask (documents & SQL), RAG Playground, Permission Simulator, Documents, admin screens, and integrations | None |
+| Backend | Authentication, RBAC, organization/document/data-source APIs, durable ingest & ACL/cleanup workers, AI proxy, Drive integration | PostgreSQL records and retained originals |
+| PostgreSQL | Accounts, organizations, workspaces, departments, documents, editions, ingest jobs, cleanup/ACL ops, folder & data-source policies, audit log, refresh tokens, answer history | Database volume |
+| Text AI service | Parsing, hidden-content/instruction sanitization, chunking, indexing, retrieval, reranking, grounded generation, conflict citations, Playground/Simulator retrieval, NL-to-SQL | Text vectors and payloads in Qdrant |
+| Visual AI service | Scanned-page rendering/indexing (`ekip_visual_documents_maxsim`), image-grounded answers, and visual document cleanup | Visual vectors in Qdrant and page images in shared storage |
+| Qdrant | Vector collections (`ekip_documents`, `ekip_visual_documents`, `ekip_visual_documents_maxsim`) | Qdrant volume |
 | Ollama | Local text generation using `llama3.2:3b` | Model volume |
 
 ## Request flows
@@ -42,40 +42,71 @@ flowchart LR
 3. The backend issues an access token and rotating refresh token. The
    refresh-token hash is stored in PostgreSQL.
 
-### Document upload
+### Document upload, replacement, and deletion
 
-1. The browser uploads a supported file to `POST /ai/ingest`.
+1. The browser uploads a supported file to `POST /ai/ingest` (or Drive imports
+   after download).
 2. The backend authenticates the request, derives tenant and user identity from
-   the verified token, saves metadata and retains the original where supported.
-3. The backend sends the file and access metadata to the AI service.
-4. The AI service parses pages, chunks content, creates embeddings, and stores
-   payloads in Qdrant. Scanned PDFs may also be forwarded to the visual service.
-5. Processing progress is reported to the backend for the UI to display.
+   the verified token, checks SHA-256 hash deduplication within scope (returning
+   `200` for unchanged indexed content or reusing a matching pending job), saves
+   the retained source file, and queues a durable `DocumentIngestJob` (`202 Accepted`).
+3. A backend worker claims the job (with lease reclamation and up to 3 attempts),
+   forwarding the file, document edition, and access metadata to the AI service.
+   Re-indexing and content replacements stage a new `index_version` so the
+   previous active version stays searchable until publication succeeds.
+4. The AI service parses pages (omitting supported hidden content and
+   model-directed instruction spans), chunks content, creates embeddings, and
+   stores payloads in Qdrant. Scanned/image-only PDFs may also be forwarded to
+   the visual service.
+5. After publishing the new edition (`DocumentVersion`), the worker deletes
+   retired vectors, page images, and replaced source files via durable cleanup
+   records. Deleting a document removes its PostgreSQL record and queues cleanup
+   across all Qdrant collections, page images, and retained files.
 
-### Question answering
+### Question answering (Documents and NL-to-SQL)
 
-1. The browser sends a question to the backend.
-2. The backend forwards it with authorization context derived from the
-   validated token; callers cannot choose another tenant's context.
-3. The AI service filters candidate content by organization, workspace,
-   department, and allowed role before text reaches ranking or generation.
-4. Dense and sparse results are fused and reranked. Ollama generates a
-   grounded answer; citations map back to document and page metadata.
-5. The backend stores answer history for the user and returns the response.
+1. **Document Q&A:** The browser sends a question to `POST /ai/ask`. The backend
+   forwards it with authorization context and active document scope derived from
+   PostgreSQL.
+2. The AI service filters Qdrant candidates by organization, workspace,
+   department, allowed roles, and active version before scoring, fuses dense
+   and BM25 results via RRF, reranks with a cross-encoder, and checks PostgreSQL
+   grants/access versions before generation.
+3. The generation prompt isolates retrieved document excerpts as JSON data,
+   verifies quotations against both the excerpt and original chunk, prefers
+   authorized superseding editions (`Supersedes`), and cites both authorized
+   sources while abstaining when editions disagree.
+4. Before releasing the answer, the backend rechecks the caller's current
+   role/permissions and every context document's access version (cited and
+   uncited), records the answer in history (filtered by current access on read),
+   and logs an append-only audit event.
+5. **NL-to-SQL:** For external PostgreSQL sources (`POST /ai/sql/ask`), the
+   backend resolves table, column, and row policies into the AI service's
+   `sqlglot`-validated, read-only query pipeline (`statement_timeout`, row cap,
+   and one eligible execution retry).
+6. **RAG Playground & Permission Simulator:** Authorized admins can inspect
+   retrieval/reranking traces and exact prompt messages in **RAG Playground**
+   (intersecting caller and selected role scope, outside answer history) or run
+   zero-LLM eligibility checks in **Permission Simulator**.
 
-When the user has accessible visual-indexed pages, the text service can call
-the visual service and combine/choose results according to the pipeline logic.
-The visual path is optional and needs additional compute resources.
+When the user has accessible visual-indexed pages, the text service calls the
+visual service in parallel and selects the best result by answer presence and
+citation count. The visual path is optional and needs GPU/model resources.
 
 ## Authorization boundaries
 
-- The backend verifies JWTs and applies role-gated routes.
+- The backend verifies JWTs and applies permission-gated routes (`PERMISSIONS`
+  and `OWNER_PERMISSIONS`).
 - Organization/workspace/department/role values used by protected AI operations
   are derived from the verified user, not trusted from arbitrary request data.
 - Document listing, preview, deletion, and retrieval are scoped to the user's
-  organization and access metadata.
-- Qdrant access filters are applied before passages are returned from the
-  retrieval service; filtering after generation would be too late.
+  organization, workspace, department(s), and allowed roles. Direct and
+  inherited folder grant changes enqueue ACL-revision-guarded `DocumentIndexOperation`
+  sync jobs across all Qdrant collections; rendered page-image responses disable
+  browser caching.
+- Qdrant access filters and active-version filters are applied before passages
+  reach ranking or generation, and PostgreSQL grants/access versions are
+  rechecked both before generation and before releasing answers.
 - Google Drive's own sharing rules are not imported as EKIP permissions.
   Imported documents use the EKIP role list selected during import.
 

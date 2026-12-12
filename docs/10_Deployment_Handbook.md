@@ -123,9 +123,13 @@ docker compose logs --tail 100 ai-service
 docker compose logs --tail 100 frontend
 ```
 
-Check that host ports `5173`, `5000`, `5432`, `6333`, `8000`, and `11434` are
-available. Confirm PostgreSQL is accepting connections, Qdrant responds at
-port 6333, and Ollama has the model installed with `ollama list`.
+Check that host ports `5173` and `5000` (plus `8000` when exposed) are
+available. Note that `docker-compose.yml` keeps PostgreSQL (`5432`), Qdrant
+(`6333`), and Ollama (`11434`) internal to the Compose network by default; use
+`docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile ai up -d`
+when host tools need loopback access to those ports. Also ensure multiple
+backend worker instances share `UPLOAD_STORAGE_DIR` so queued ingestion and
+cleanup workers can read/remove retained files.
 
 If backend startup fails, confirm the root Compose `.env` has all five required
 values, the database is healthy, and Prisma migrations complete. If the AI service
