@@ -21,8 +21,6 @@ jobs:
     defaults:
       run:
         working-directory: apps/ai-service
-    env:
-      EKIP_SQL_TEST_DSN: postgresql://postgres:fixture_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,5 +28,8 @@ jobs:
           python-version: '3.11'
       - run: sed '/^sentence-transformers==/d; /^easyocr$/d' requirements.txt | python -m pip install -r /dev/stdin pytest pytest-asyncio
       - run: docker exec -i ${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1 < tests/fixtures/nl_to_sql.sql
-      - run: python -m scripts.score_nl_to_sql --mock-model
+      - name: Score the NL-to-SQL fixture
+        env:
+          EKIP_SQL_TEST_DSN: postgresql://postgres:fixture_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+        run: python -m scripts.score_nl_to_sql --mock-model
       - run: python -m pytest tests/test_ask_endpoint.py -k sql -q --tb=short
