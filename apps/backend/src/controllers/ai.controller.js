@@ -879,7 +879,7 @@ async function deleteDocumentVectors(collection, documentId, orgId, versionFilte
     },
     options,
   );
-  if (deletion.data.status !== 'ok') {
+  if (deletion.data?.status !== 'ok' || deletion.data.result?.status !== 'completed') {
     throw new Error(`Qdrant did not confirm deletion from ${collection}`);
   }
 }
@@ -996,36 +996,153 @@ function managedFolderDepartments(user) {
   ].filter(Boolean))];
 }
 
+function deletableFolderWhere(user) {
+  return {
+    workspace_id: user.workspace_id,
+    workspace: { org_id: user.org_id },
+    ...(!user.is_owner && {
+      department_id: documentAccessWhere(user).department_id,
+      allowed_roles: { some: { role_id: user.role_id } },
+    }),
+  };
+}
+
 async function listDocumentFolders(req, res) {
   try {
-    const departmentIds = managedFolderDepartments(req.user);
+    const user = req.user;
+    const canManage = user.is_owner || user.permissions.includes('documents:manage_access');
+    const canDelete = user.is_owner || user.permissions.includes('documents:delete');
+    const departmentIds = managedFolderDepartments(user);
+    const deleteWhere = deletableFolderWhere(user);
     const folders = await prisma.documentFolder.findMany({
-      where: {
-        workspace_id: req.user.workspace_id,
-        workspace: { org_id: req.user.org_id },
+      where: canManage ? {
+        workspace_id: user.workspace_id,
+        workspace: { org_id: user.org_id },
         ...(departmentIds && { department_id: { in: departmentIds } }),
-      },
+      } : deleteWhere,
       select: {
         id: true,
         department_id: true,
+        department: { select: { name: true } },
         parent_folder_id: true,
         name: true,
         relative_path: true,
         permissions_inherited: true,
         allowed_roles: { select: { role_id: true } },
-        _count: { select: { documents: true, children: true } },
+        _count: { select: {
+          documents: canManage ? true : { where: documentAccessWhere(user) },
+          children: canManage ? true : { where: deleteWhere },
+        } },
       },
       orderBy: [{ department_id: 'asc' }, { relative_path: 'asc' }],
     });
     return res.json({
-      folders: folders.map(({ allowed_roles: allowedRoles, ...folder }) => ({
+      folders: folders.map(({ allowed_roles: allowedRoles, department, ...folder }) => ({
         ...folder,
-        allowed_role_ids: allowedRoles.map(({ role_id }) => role_id),
+        department_name: department?.name || '',
+        ...(canManage && { allowed_role_ids: allowedRoles.map(({ role_id }) => role_id) }),
+        can_delete: canDelete && (user.is_owner || (
+          deleteWhere.department_id.in.includes(folder.department_id) &&
+          allowedRoles.some(({ role_id }) => role_id === user.role_id)
+        )),
       })),
     });
   } catch (err) {
     console.error('[ai] document folder lookup failed:', err.message);
     return res.status(500).json({ error: 'Failed to load document folders' });
+  }
+}
+
+const documentStorageRelations = {
+  ingestion_job: { select: { replacement_storage_key: true } },
+  index_cleanups: { select: { storage_key: true } },
+};
+
+function documentStorageKeys(document) {
+  return [...new Set([
+    document.storage_key,
+    document.ingestion_job?.replacement_storage_key,
+    ...document.index_cleanups.map(({ storage_key }) => storage_key),
+  ].filter(Boolean))];
+}
+
+async function deleteDocumentFolder(req, res) {
+  const { id } = req.params;
+  const user = req.user;
+  const folderAccess = deletableFolderWhere(user);
+  try {
+    const result = await prisma.$transaction(async (db) => {
+      const folder = await db.documentFolder.findFirst({
+        where: { id, ...folderAccess },
+        select: { department_id: true, relative_path: true },
+      });
+      if (!folder) return { status: 404, error: 'Folder not found' };
+      await lockDocumentFolders(db, folder.department_id);
+
+      const descendants = await db.$queryRaw`
+        WITH RECURSIVE tree AS (
+          SELECT "id" FROM "DocumentFolder" WHERE "id" = ${id}
+          UNION
+          SELECT child."id" FROM "DocumentFolder" AS child
+          JOIN tree ON child."parent_folder_id" = tree."id"
+        )
+        SELECT "id" FROM tree
+      `;
+      const folderIds = descendants.map((entry) => entry.id);
+      if (!folderIds.length) return { status: 404, error: 'Folder not found' };
+      const folderCount = await db.documentFolder.count({
+        where: { id: { in: folderIds }, AND: [folderAccess, { department_id: folder.department_id }] },
+      });
+      if (folderCount !== folderIds.length) {
+        return { status: 403, error: 'You need access to every subfolder before deleting this folder' };
+      }
+
+      const folderDocuments = { folder_id: { in: folderIds } };
+      const documentAccess = documentAccessWhere(user);
+      const documents = await db.document.findMany({
+        where: { ...folderDocuments, ...documentAccess },
+        select: { id: true, status: true, access_version: true, storage_key: true, ...documentStorageRelations },
+        orderBy: { id: 'asc' },
+      });
+      if (documents.length !== await db.document.count({ where: folderDocuments })) {
+        return { status: 403, error: 'You need access to every document before deleting this folder' };
+      }
+      if (documents.some(({ status }) => status === 'Processing')) {
+        return { status: 409, error: 'Wait for files in this folder to finish processing before deleting it' };
+      }
+      if (documents.length) {
+        const removed = await db.document.deleteMany({
+          where: {
+            ...folderDocuments,
+            ...documentAccess,
+            status: { not: 'Processing' },
+            AND: [{ OR: documents.map(({ id, access_version }) => ({ id, access_version })) }],
+          },
+        });
+        if (removed.count !== documents.length) {
+          throw Object.assign(new Error('Folder contents changed. Refresh and try again.'), { status: 409 });
+        }
+        for (const document of documents) {
+          await queueDocumentIndexOperation(db, documentIndexScopeKey(user, document.id), 'Delete',
+            documentStorageKeys(document));
+        }
+      }
+      await db.documentFolder.delete({ where: { id } });
+      return { label: folder.relative_path, folderCount, documentCount: documents.length };
+    }, { timeout: 20000 });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+
+    const counts = { folder_count: result.folderCount, document_count: result.documentCount };
+    await audit.log(req, 'document.folder.delete', { type: 'document_folder', id, label: result.label }, counts);
+    return res.status(result.documentCount ? 202 : 200).json({
+      deleted: true, ...counts, index_sync_pending: result.documentCount > 0,
+    });
+  } catch (err) {
+    if (err.status === 409 || err.code === 'P2034') {
+      return res.status(409).json({ error: 'Folder contents changed. Refresh and try again.' });
+    }
+    console.error('[ai] folder deletion failed:', err.message);
+    return res.status(500).json({ error: 'Failed to delete folder' });
   }
 }
 
@@ -1354,24 +1471,40 @@ async function nextDocumentIngestion() {
 }
 
 const MAX_DOCUMENT_PAGE_SIZE = 100;
+const DOCUMENT_SORTS = {
+  newest: { field: 'created_at', direction: 'desc' },
+  oldest: { field: 'created_at', direction: 'asc' },
+  name: { field: 'filename', direction: 'asc' },
+};
+const DOCUMENT_STATUSES = ['Indexed', 'Processing', 'Failed', 'Timed out'];
 
-function decodeDocumentCursor(value) {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,1024}$/.test(value)) {
+function decodeDocumentCursor(value, sort) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,4096}$/.test(value)) {
     throw new Error('Invalid document cursor');
   }
   const cursor = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
-  if (!Array.isArray(cursor) || cursor.length !== 2) throw new Error('Invalid document cursor');
-  const [id, timestamp] = cursor;
+  if (!Array.isArray(cursor) || cursor.length !== (sort === 'name' ? 3 : 2)) {
+    throw new Error('Invalid document cursor');
+  }
+  const [id, timestamp, filename] = cursor;
   if (typeof id !== 'string' || !id || id.includes('\0')) throw new Error('Invalid document cursor');
-  if (timestamp === null) return { id, created_at: null };
+  if (sort === 'name' && (typeof filename !== 'string' || filename.includes('\0'))) {
+    throw new Error('Invalid document cursor');
+  }
+  if (timestamp === null) return { id, created_at: null, filename };
   const date = new Date(timestamp);
   if (typeof timestamp !== 'string' || date.toISOString() !== timestamp) {
     throw new Error('Invalid document cursor');
   }
-  return { id, created_at: date };
+  return { id, created_at: date, filename };
 }
 
-async function listLegacyDocuments(user, afterId) {
+function compareLegacyDocuments(left, right, sort) {
+  if (sort === 'name' && left.filename !== right.filename) return left.filename < right.filename ? -1 : 1;
+  return left.id === right.id ? 0 : left.id < right.id ? -1 : 1;
+}
+
+async function listLegacyDocuments(user, cursor, search, sort) {
   const indexedDocuments = new Map();
   let offset;
 
@@ -1387,7 +1520,7 @@ async function listLegacyDocuments(user, afterId) {
           },
           limit: 5000,
           offset,
-          with_payload: ['document_id', 'filename', 'file_type'],
+          with_payload: ['document_id', 'filename', 'file_type', 'department_id'],
           with_vector: false,
         }
       );
@@ -1404,16 +1537,19 @@ async function listLegacyDocuments(user, afterId) {
     for (const point of result.points) {
       const payload = point.payload || {};
       const id = payload.document_id;
-      if (typeof id !== 'string' || !id || (afterId !== undefined && id <= afterId)) continue;
+      if (typeof id !== 'string' || !id) continue;
 
       const document = indexedDocuments.get(id) || {
         id,
-        filename: payload.filename || '',
+        filename: typeof payload.filename === 'string' ? payload.filename : '',
         file_type: payload.file_type || '',
+        department_id: payload.department_id || null,
         status: 'Indexed',
         chunk_count: 0,
         created_at: null,
       };
+      if ((cursor && compareLegacyDocuments(document, cursor, sort) <= 0) ||
+          (search && !document.filename.toLowerCase().includes(search))) continue;
       document.chunk_count += 1;
       indexedDocuments.set(id, document);
     }
@@ -1438,14 +1574,14 @@ async function listLegacyDocuments(user, afterId) {
     for (const { document_id } of pending) indexedDocuments.delete(document_id);
   }
 
-  return candidateIds.sort().filter((id) => indexedDocuments.has(id)).map((id) => ({
-    ...indexedDocuments.get(id),
+  return [...indexedDocuments.values()].sort((left, right) => compareLegacyDocuments(left, right, sort)).map((document) => ({
+    ...document,
     preview_available: false,
   }));
 }
 
 async function listDocuments(req, res) {
-  const { limit: requestedLimit, cursor: requestedCursor } = req.query;
+  const { limit: requestedLimit, cursor: requestedCursor, q = '', status = '', sort = 'newest' } = req.query;
   if (requestedLimit !== undefined && (
     typeof requestedLimit !== 'string' ||
     !/^[1-9]\d*$/.test(requestedLimit) ||
@@ -1453,10 +1589,17 @@ async function listDocuments(req, res) {
   )) {
     return res.status(400).json({ error: 'limit must be an integer from 1 to 100' });
   }
+  if (typeof q !== 'string' || q.length > 200 || q.includes('\0') ||
+      (status !== '' && !DOCUMENT_STATUSES.includes(status)) ||
+      typeof sort !== 'string' || !Object.hasOwn(DOCUMENT_SORTS, sort)) {
+    return res.status(400).json({ error: 'Choose a valid search, document status, and sort order' });
+  }
   const limit = Number(requestedLimit ?? MAX_DOCUMENT_PAGE_SIZE);
+  const search = q.trim();
+  const { field, direction } = DOCUMENT_SORTS[sort];
   let cursor;
   try {
-    if (requestedCursor !== undefined) cursor = decodeDocumentCursor(requestedCursor);
+    if (requestedCursor !== undefined) cursor = decodeDocumentCursor(requestedCursor, sort);
   } catch {
     return res.status(400).json({ error: 'Invalid document cursor' });
   }
@@ -1464,17 +1607,23 @@ async function listDocuments(req, res) {
   try {
     let documents = [];
     if (cursor?.created_at !== null) {
+      const filters = [];
+      if (cursor) {
+        const boundary = direction === 'asc' ? 'gt' : 'lt';
+        filters.push({ OR: [
+          { [field]: { [boundary]: cursor[field] } },
+          { [field]: cursor[field], id: { [boundary]: cursor.id } },
+        ] });
+      }
+      if (search) {
+        const contains = { contains: search.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' };
+        filters.push({ OR: [{ filename: contains }, { folder: { relative_path: contains } }] });
+      }
       const savedDocuments = await prisma.document.findMany({
         where: {
           ...documentAccessWhere(req.user, { manageAccess: true }),
-          ...(cursor && {
-            AND: [{
-              OR: [
-                { created_at: { lt: cursor.created_at } },
-                { created_at: cursor.created_at, id: { lt: cursor.id } },
-              ],
-            }],
-          }),
+          ...(status && { status }),
+          ...(filters.length && { AND: filters }),
         },
         select: {
           id: true,
@@ -1500,7 +1649,7 @@ async function listDocuments(req, res) {
             },
           },
         },
-        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        orderBy: [{ [field]: direction }, { id: direction }],
         take: limit + 1,
       });
       documents = savedDocuments.map(({
@@ -1519,11 +1668,13 @@ async function listDocuments(req, res) {
     }
 
     let warning;
-    if (documents.length <= limit) {
+    if ((!status || status === 'Indexed') && documents.length <= limit) {
       try {
         const legacyDocuments = await listLegacyDocuments(
           req.user,
-          cursor?.created_at === null ? cursor.id : undefined
+          cursor?.created_at === null ? cursor : undefined,
+          search.toLowerCase(),
+          sort
         );
         documents.push(...legacyDocuments.slice(0, limit + 1 - documents.length));
       } catch (err) {
@@ -1537,7 +1688,9 @@ async function listDocuments(req, res) {
     return res.json({
       documents: page,
       nextCursor: documents.length > limit
-        ? Buffer.from(JSON.stringify([last.id, last.created_at])).toString('base64url')
+        ? Buffer.from(JSON.stringify([
+          last.id, last.created_at, ...(sort === 'name' ? [last.filename] : []),
+        ])).toString('base64url')
         : null,
       ...(warning && { warning }),
     });
@@ -1740,21 +1893,14 @@ async function deleteDocument(req, res) {
   try {
     const document = await prisma.document.findFirst({
       where: { id, ...access },
-      include: {
-        ingestion_job: { select: { replacement_storage_key: true } },
-        index_cleanups: { select: { storage_key: true } },
-      },
+      include: documentStorageRelations,
     });
     if (document?.status === 'Processing') {
       return res.status(409).json({ error: 'Wait for processing to finish before deleting this document' });
     }
 
     if (document) {
-      const storageKeys = [...new Set([
-        document.storage_key,
-        document.ingestion_job?.replacement_storage_key,
-        ...document.index_cleanups.map(({ storage_key }) => storage_key),
-      ].filter(Boolean))];
+      const storageKeys = documentStorageKeys(document);
       const deleted = await prisma.$transaction(async (db) => {
         const removed = await db.document.deleteMany({
           where: { id, ...access, access_version: document.access_version, status: { not: 'Processing' } },
@@ -1876,6 +2022,7 @@ module.exports = {
   getDocumentPageImage,
   updateDocumentProgress,
   deleteDocument,
+  deleteDocumentFolder,
   updateDocumentAccess,
   listDocumentFolders,
   updateDocumentFolderAccess,

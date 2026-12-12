@@ -261,6 +261,7 @@ integration('document authorization against PostgreSQL', () => {
       if (url.includes('/points/delete')) {
         if (blockCleanup && version === original.index_version) throw new Error('Qdrant cleanup unavailable');
         staged.delete(version);
+        return { data: { status: 'ok', result: { status: 'completed' } } };
       }
       return { data: { status: 'ok' } };
     });
@@ -408,12 +409,13 @@ integration('document authorization against PostgreSQL', () => {
         { key: 'workspace_id', match: { value: workspace.id } },
       ]);
       if (operation === failing && collection === collections[2]) throw new Error('Temporary Qdrant failure');
-      if (operation === 'delete') points.delete(collection);
-      else {
-        expect(payload.acl_revision).toBe(2);
-        expect(payload.allowed_role_ids).toEqual([otherRole.id]);
-        points.set(collection, payload.allowed_role_ids);
+      if (operation === 'delete') {
+        points.delete(collection);
+        return { data: { status: 'ok', result: { status: 'completed' } } };
       }
+      expect(payload.acl_revision).toBe(2);
+      expect(payload.allowed_role_ids).toEqual([otherRole.id]);
+      points.set(collection, payload.allowed_role_ids);
       return { data: { status: 'ok' } };
     });
 
@@ -493,5 +495,85 @@ integration('document authorization against PostgreSQL', () => {
     await nextDocumentIndexOperation({ org_id: org.id, workspace_id: workspace.id, document_id: inherited });
     expect(axios.post.mock.calls.map(([, { payload }]) => payload.allowed_role_ids))
       .toEqual([[otherRole.id], [otherRole.id], [otherRole.id]]);
+  });
+
+  test('searches and sorts across pages, then deletes an authorized folder tree with index cleanup', async () => {
+    const { org, owner, reader, workspace, department, readerRole, otherRole, docs } = fixture;
+    const folderData = {
+      workspace_id: workspace.id, department_id: department.id,
+      allowed_roles: { create: { role_id: readerRole.id } },
+    };
+    const root = await db.documentFolder.create({
+      data: { ...folderData, name: 'Drop archive', relative_path: 'Drop archive' },
+    });
+    const nested = await db.documentFolder.create({
+      data: { ...folderData, name: 'Nested', relative_path: 'Drop archive/Nested', parent_folder_id: root.id },
+    });
+    const createFile = (filename, folderId, roleId) => db.document.create({ data: {
+      department_id: department.id, folder_id: folderId, inherits_folder_permissions: false,
+      filename, file_type: 'txt', uploaded_by: owner.id,
+      allowed_roles: { create: { role_id: roleId } },
+    } });
+    const visible = await createFile('zeta.txt', root.id, readerRole.id);
+    docs.folderVisible = visible;
+    const restricted = await createFile('alpha.txt', nested.id, otherRole.id);
+    docs.folderRestricted = restricted;
+    const ids = [visible.id, restricted.id];
+    const list = (query) => request(app).get('/ai/documents').set('Authorization', bearer(owner)).query(query);
+    const remove = (user) => request(app).delete(`/ai/folders/${root.id}`).set('Authorization', bearer(user));
+
+    axios.post.mockImplementation(async (url) => url.endsWith('/points/scroll')
+      ? { data: { result: { points: [] } } }
+      : { data: { status: 'ok', result: { status: 'completed' } } });
+
+    await db.organizationRole.update({
+      where: { id: readerRole.id }, data: { permissions: [...readerRole.permissions, 'documents:delete'] },
+    });
+    try {
+      const listing = await request(app).get('/ai/folders').set('Authorization', bearer(reader)).expect(200);
+      expect(listing.body.folders).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: root.id, can_delete: true, department_name: department.name }),
+        expect.objectContaining({ id: nested.id, _count: { children: 0, documents: 0 } }),
+      ]));
+      const search = { q: 'DROP ARCHIVE', sort: 'name', status: 'Indexed', limit: '1' };
+      const first = await list(search).expect(200);
+      expect(first.body.documents).toEqual([expect.objectContaining({ id: restricted.id, folder_path: 'Drop archive/Nested' })]);
+      const second = await list({ ...search, cursor: first.body.nextCursor }).expect(200);
+      expect(second.body.documents).toEqual([expect.objectContaining({ id: visible.id })]);
+      expect(second.body.nextCursor).toBeNull();
+
+      await remove(reader).expect(403);
+      expect(await db.document.count({ where: { id: { in: ids } } })).toBe(2);
+      await db.document.update({ where: { id: restricted.id }, data: { status: 'Processing' } });
+      await list({ q: 'drop archive', status: 'Processing' }).expect(200).expect(({ body }) => {
+        expect(body.documents.map(({ id }) => id)).toEqual([restricted.id]);
+      });
+      await remove(owner).expect(409);
+      expect(await db.document.count({ where: { id: { in: ids } } })).toBe(2);
+      expect(await db.documentIndexOperation.count({ where: { document_id: { in: ids } } })).toBe(0);
+      await db.document.update({ where: { id: restricted.id }, data: { status: 'Indexed' } });
+
+      await remove(owner).expect(202, { deleted: true, folder_count: 2, document_count: 2, index_sync_pending: true });
+      expect(await db.documentFolder.count({ where: { id: { in: [root.id, nested.id] } } })).toBe(0);
+      expect(await db.document.count({ where: { id: { in: ids } } })).toBe(0);
+      expect(await db.document.findUnique({ where: { id: docs.stable.id } })).not.toBeNull();
+      expect(await db.documentIndexOperation.findMany({ where: { document_id: { in: ids }, kind: 'Delete' } })).toHaveLength(2);
+
+      axios.post.mockClear();
+      for (const id of ids) {
+        expect(await nextDocumentIndexOperation({ org_id: org.id, workspace_id: workspace.id, document_id: id })).toBe(true);
+      }
+      const calls = axios.post.mock.calls;
+      expect(calls).toHaveLength(6);
+      for (const [url, { filter }] of calls) {
+        expect(url).toMatch(/\/points\/delete\?wait=true$/);
+        expect(filter.must).toContainEqual({ key: 'workspace_id', match: { value: workspace.id } });
+        expect(ids).toContain(filter.must.find(({ key }) => key === 'document_id').match.value);
+      }
+    } finally {
+      await db.organizationRole.update({
+        where: { id: readerRole.id }, data: { permissions: readerRole.permissions },
+      });
+    }
   });
 });

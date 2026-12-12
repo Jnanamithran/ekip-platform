@@ -346,9 +346,13 @@ export async function uploadDocument(file, onProgress = () => { }, allowedRoleId
     }
 }
 
-export function getDocumentsPage(cursor) {
-    const query = cursor ? '?' + new URLSearchParams({ cursor }) : '';
-    return apiFetch('/ai/documents' + query);
+export function getDocumentsPage(cursor, filters = {}, signal) {
+    const query = new URLSearchParams();
+    if (cursor) query.set('cursor', cursor);
+    if (filters.q) query.set('q', filters.q);
+    if (filters.status) query.set('status', filters.status);
+    if (filters.sort) query.set('sort', filters.sort);
+    return apiFetch('/ai/documents' + (query.size ? '?' + query : ''), { signal });
 }
 
 export function getDocumentVersions(id) {
@@ -383,6 +387,10 @@ export async function updateDocumentAccess(id, access) {
 
 export function getDocumentFolders() {
     return apiFetch('/ai/folders');
+}
+
+export function deleteDocumentFolder(id) {
+    return apiFetch('/ai/folders/' + encodeURIComponent(id), { method: 'DELETE' });
 }
 
 export function updateDocumentFolderAccess(id, allowedRoleIds) {

@@ -80,7 +80,7 @@ function mockIngest(response) {
     }
     expect(url).toContain('/points/delete?wait=true');
     deletes.push(body.filter);
-    return { data: { status: 'ok' } };
+    return { data: { status: 'ok', result: { status: 'completed' } } };
   });
   return { deletes, version: () => version };
 }

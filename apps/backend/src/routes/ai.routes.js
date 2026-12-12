@@ -85,9 +85,10 @@ router.patch(
 );
 router.get(
   '/folders',
-  requirePermission('documents:manage_access'),
+  requireAnyPermission('documents:manage_access', 'documents:delete'),
   aiController.listDocumentFolders
 );
+router.delete('/folders/:id', requirePermission('documents:delete'), aiController.deleteDocumentFolder);
 router.patch(
   '/folders/:id/access',
   requirePermission('documents:manage_access'),

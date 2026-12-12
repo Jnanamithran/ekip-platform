@@ -84,7 +84,10 @@ it('keeps pending deletions out of the index-only fallback', async () => {
   expect((await page({ cursor })).documents).toEqual([]);
 });
 
-it.each([{ limit: '0' }, { limit: '101' }, { limit: ['5', '10'] }, { cursor: 'invalid' }])(
+it.each([
+  { limit: '0' }, { limit: '101' }, { limit: ['5', '10'] }, { cursor: 'invalid' },
+  { q: ['bad', 'query'] }, { status: 'Unknown' }, { sort: 'unknown' },
+])(
   'rejects invalid query %j before reading either store',
   async (query) => {
     expect((await page(query)).status).toBe(400);
