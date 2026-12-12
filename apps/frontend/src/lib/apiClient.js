@@ -482,6 +482,13 @@ export async function updateOrganizationRole(id, payload) {
     });
 }
 
+export async function reorderOrganizationRole(id, targetRoleId) {
+    return apiFetch('/roles/' + encodeURIComponent(id) + '/reorder', {
+        method: 'PATCH',
+        body: JSON.stringify({ target_role_id: targetRoleId }),
+    });
+}
+
 export async function deleteOrganizationRole(id) {
     return apiFetch('/roles/' + encodeURIComponent(id), { method: 'DELETE' });
 }

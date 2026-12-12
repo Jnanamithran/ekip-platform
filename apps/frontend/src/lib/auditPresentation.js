@@ -27,6 +27,8 @@ const actionLabels = {
   "role.create": "Role created",
   "role.delete": "Role deleted",
   "role.update": "Role updated",
+  "role.reorder": "Role reordered",
+  "role.assign": "Role assigned",
   search: "Search performed",
   "sql.query": "SQL query run",
   "user.access.update": "User access updated",
