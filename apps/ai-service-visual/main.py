@@ -12,7 +12,7 @@ Endpoints:
 """
 
 import os
-import threading
+import asyncio
 import httpx
 
 # Auto-load apps/ai-service-visual/.env if present (uvicorn does not load .env by itself).
@@ -44,9 +44,11 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field, ValidationError
+from qdrant_client.models import Filter
 
 from visual.colpali_embedder import (
     embed_and_upsert_visual,
+    embed_image,
     search_visual,
     delete_visual_document,
     unload_colpali,
@@ -57,7 +59,8 @@ from PIL import Image
 app = FastAPI(title="EKIP Visual AI Service", version="0.1.0")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:5000").rstrip("/")
-_visual_model_lock = threading.RLock()
+_visual_model_lock = asyncio.Lock()
+_visual_ingest_lock = asyncio.Lock()
 
 
 async def require_ai_service_key(x_ekip_service_key: str | None = Header(default=None)):
@@ -80,6 +83,12 @@ class RBACInfo(BaseModel):
     uploaded_by:   str
 
 
+class IndexScope(BaseModel):
+    exclude: list[Filter]
+    revisions: dict[str, int]
+    supersession: dict[str, str] = Field(default_factory=dict)
+
+
 class VisualSearchRequest(BaseModel):
     query:       str
     org_id:      str
@@ -89,6 +98,7 @@ class VisualSearchRequest(BaseModel):
     role_id:     str
     is_owner:    bool = False
     top_k:       int = 4
+    index_scope: IndexScope | None = None
 
 
 class VisualSearchResult(BaseModel):
@@ -122,6 +132,7 @@ class VisualQARequest(BaseModel):
     is_owner:     bool = False
     top_k:        int = 4
     token:        str
+    index_scope:  IndexScope | None = None
 
 
 class VisualCitation(BaseModel):
@@ -139,27 +150,28 @@ class VisualQAResponse(BaseModel):
     model:    str
     pipeline: str = "visual"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
+    conflict: bool = False
 
 
 async def authorize_document_context(token: str, document_ids: list[str]) -> dict[str, int]:
     if not document_ids:
         return {}
-    async with httpx.AsyncClient(timeout=10) as client:
-        response = await client.post(
-            f"{BACKEND_URL}/ai/authorize-context",
-            json={"document_ids": document_ids},
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        response.raise_for_status()
-    documents = response.json().get("documents")
-    if not isinstance(documents, dict) or any(
-        not isinstance(document_id, str)
-        or not isinstance(version, int)
-        or isinstance(version, bool)
-        or version < 1
-        for document_id, version in documents.items()
-    ):
-        raise ValueError("Backend returned invalid document authorization metadata")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.post(
+                f"{BACKEND_URL}/ai/authorize-context",
+                json={"document_ids": document_ids},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
+        payload = response.json()
+        documents = payload.get("documents") if isinstance(payload, dict) else None
+        if not isinstance(documents, dict) or not documents.keys() <= set(document_ids) or any(
+            not isinstance(version, int) or isinstance(version, bool) or version < 1 for version in documents.values()
+        ):
+            raise ValueError("Backend returned invalid document authorization metadata")
+    except (httpx.HTTPError, ValueError) as error:
+        raise HTTPException(503, "Document authorization is unavailable") from error
     return documents
 
 
@@ -181,6 +193,7 @@ async def ingest(
     document_id: str        = Form(...),
     file:        UploadFile = File(...),
     index_version: uuid.UUID | None = Form(None),
+    staged: bool = Form(False),
 ):
     """
     Receive a scanned PDF, render every page as an image,
@@ -195,6 +208,8 @@ async def ingest(
         document_id = str(uuid.UUID(document_id))
     except (ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    if staged and not index_version:
+        raise HTTPException(status_code=422, detail="Staged ingestion requires an index version")
 
     filename = os.path.basename((file.filename or "upload").replace("\\", "/"))
 
@@ -202,19 +217,7 @@ async def ingest(
     suffix   = Path(filename).suffix
     tmp_path = Path(tempfile.gettempdir()) / f"{uuid.uuid4()}{suffix}"
     try:
-        tmp_path.write_bytes(await file.read())
-
-        # Count pages using PyMuPDF (already a dependency via colpali_embedder)
-        import pymupdf
-        doc         = pymupdf.open(str(tmp_path))
-        total_pages = len(doc)
-        doc.close()
-
-        if total_pages == 0:
-            raise HTTPException(
-                status_code=422,
-                detail="PDF has zero pages — nothing to embed.",
-            )
+        await asyncio.to_thread(tmp_path.write_bytes, await file.read())
 
         rbac_dict = {
             "org_id":        rbac_info.org_id,
@@ -224,15 +227,32 @@ async def ingest(
             "uploaded_by":   rbac_info.uploaded_by,
         }
 
-        with _visual_model_lock:
-            pages_upserted = embed_and_upsert_visual(
-                pdf_path    = str(tmp_path),
-                document_id = document_id,
-                filename    = filename,
-                rbac        = rbac_dict,
-                total_pages = total_pages,
+        loop = asyncio.get_running_loop()
+
+        async def embed_page(image):
+            async with _visual_model_lock:
+                return await asyncio.to_thread(embed_image, image)
+
+        def index_pdf():
+            # Keep PDF operations off the event loop and yield the model between pages.
+            import pymupdf
+            with pymupdf.open(str(tmp_path)) as doc:
+                total_pages = len(doc)
+            if not total_pages:
+                raise HTTPException(status_code=422, detail="PDF has zero pages — nothing to embed.")
+            return embed_and_upsert_visual(
+                pdf_path=str(tmp_path),
+                document_id=document_id,
+                filename=filename,
+                rbac=rbac_dict,
+                total_pages=total_pages,
+                encode_page=lambda image: asyncio.run_coroutine_threadsafe(embed_page(image), loop).result(),
                 **({"index_version": str(index_version)} if index_version else {}),
+                **({"index_pending": True} if staged else {}),
             )
+
+        async with _visual_ingest_lock:
+            pages_upserted = await asyncio.to_thread(index_pdf)
 
         return IngestResponse(
             message        = "Visual document processed successfully",
@@ -252,7 +272,7 @@ async def ingest(
 
 
 @app.post("/visual/search", response_model=VisualSearchResponse)
-def search(
+async def search(
     req: VisualSearchRequest,
     _service_key: None = Depends(require_ai_service_key),
 ):
@@ -268,10 +288,15 @@ def search(
             "department_ids": req.department_ids or [req.department_id],
             "role_id":       req.role_id,
             "is_owner":      req.is_owner,
+            **({
+                "index_exclusions": req.index_scope.exclude,
+                "authorized_document_ids": list(req.index_scope.revisions),
+            } if req.index_scope else {}),
         }
 
-        with _visual_model_lock:
-            raw_results = search_visual(
+        async with _visual_model_lock:
+            raw_results = await asyncio.to_thread(
+                search_visual,
                 query  = req.query,
                 rbac   = rbac,
                 top_k  = req.top_k,
@@ -315,13 +340,18 @@ async def ask_visual(
             "department_ids": req.department_ids or [req.department_id],
             "role_id":       req.role_id,
             "is_owner":      req.is_owner,
+            **({
+                "index_exclusions": req.index_scope.exclude,
+                "authorized_document_ids": list(req.index_scope.revisions),
+            } if req.index_scope else {}),
         }
 
-        with _visual_model_lock:
+        async with _visual_model_lock:
             try:
                 # Step 1: ColPali retrieval — RBAC applied BEFORE retrieval
                 print("[visual] ColPali start")
-                top_pages = search_visual(
+                top_pages = await asyncio.to_thread(
+                    search_visual,
                     query  = req.question,
                     rbac   = rbac,
                     top_k  = req.top_k,
@@ -331,9 +361,19 @@ async def ask_visual(
                     req.token,
                     sorted({page["document_id"] for page in top_pages if page.get("document_id")}),
                 )
+                if req.index_scope:
+                    initial_versions = {
+                        doc_id: revision for doc_id, revision in initial_versions.items()
+                        if req.index_scope.revisions.get(doc_id) == revision
+                    }
+                supersession = {
+                    new: old for new, old in req.index_scope.supersession.items()
+                    if new in initial_versions and old in initial_versions
+                } if req.index_scope else {}
+                replaced = set(supersession.values())
                 top_pages = [
                     page for page in top_pages
-                    if page.get("document_id") in initial_versions
+                    if page.get("document_id") in initial_versions and page.get("document_id") not in replaced
                 ]
 
                 if not top_pages:
@@ -367,10 +407,15 @@ async def ask_visual(
                         model    = QWEN_MODEL,
                     )
 
+                # Release the retrieval model before the final access check so
+                # generation can start as soon as permissions are confirmed.
+                unload_colpali()
                 latest_versions = await authorize_document_context(
                     req.token,
-                    sorted(set(document_ids)),
+                    sorted(set(document_ids) | supersession.keys()),
                 )
+                if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in supersession):
+                    raise HTTPException(409, "Document supersession changed. Run the query again.")
                 authorized_indexes = [
                     index for index, document_id in enumerate(document_ids)
                     if document_id in latest_versions
@@ -388,14 +433,13 @@ async def ask_visual(
                     )
                 context_versions = {
                     document_id: latest_versions[document_id]
-                    for document_id in set(document_ids)
+                    for document_id in set(document_ids) | supersession.keys()
                 }
 
-                # The GPU cannot hold both models on supported 6-GB cards.
-                unload_colpali()
                 try:
                     print("[visual] Qwen2-VL loading")
-                    result = answer_from_images(
+                    result = await asyncio.to_thread(
+                        answer_from_images,
                         question    = req.question,
                         page_images = images,
                         filenames   = filenames,
@@ -420,11 +464,14 @@ async def ask_visual(
                         for c in result["citations"]
                     ],
                     model   = result["model"],
+                    conflict = result.get("conflict", False),
                     context_document_versions=context_versions,
                 )
             finally:
                 unload_colpali()
 
+    except HTTPException:
+        raise
     except Exception as exc:
         print(f"[visual-ai] ask error: {exc}")
         raise HTTPException(status_code=500, detail=str(exc))

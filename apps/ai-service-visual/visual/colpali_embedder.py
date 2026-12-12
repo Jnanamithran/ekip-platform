@@ -23,7 +23,7 @@ import os
 import uuid
 import gc
 import torch
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 from PIL import Image
@@ -171,6 +171,8 @@ def embed_and_upsert_visual(
     rbac:        dict,   # keys: org_id, workspace_id, department_id, allowed_role_ids, uploaded_by
     total_pages: int,
     index_version: str | None = None,
+    index_pending: bool = False,
+    encode_page: Callable[[Image.Image], torch.Tensor] | None = None,
 ) -> int:
     """
     Render all pages of a scanned PDF, embed with ColPali, and upsert
@@ -182,6 +184,7 @@ def embed_and_upsert_visual(
     client = get_qdrant()
     batch = []
     attempted_ids = []
+    encode_page = encode_page or embed_image
     image_prefix = f"{document_id}_{index_version}" if index_version else document_id
 
     try:
@@ -195,10 +198,11 @@ def embed_and_upsert_visual(
 
                 batch.append(PointStruct(
                     id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{VISUAL_COLLECTION}/{image_prefix}/{page_num}")),
-                    vector=embed_image(image).float().tolist(),
+                    vector=encode_page(image).float().tolist(),
                     payload={
                         "document_id": document_id,
                         "index_version": index_version or document_id,
+                        **({"index_pending": True} if index_pending else {}),
                         "filename": filename,
                         "page_num": page_num,
                         "image_path": image_path,
@@ -239,7 +243,10 @@ def search_visual(
         FieldCondition(key="org_id", match=MatchValue(value=rbac["org_id"])),
         FieldCondition(key="workspace_id", match=MatchValue(value=rbac["workspace_id"])),
     ]
-    if not rbac["is_owner"]:
+    authorized_ids = rbac.get("authorized_document_ids")
+    if authorized_ids is not None:
+        conditions.append(FieldCondition(key="document_id", match=MatchAny(any=authorized_ids)))
+    elif not rbac["is_owner"]:
         department_ids = rbac.get("department_ids") or [rbac["department_id"]]
         if not department_ids:
             return []
@@ -253,7 +260,13 @@ def search_visual(
                 match=MatchAny(any=department_ids),
             ),
         ])
-    rbac_filter = Filter(must=conditions)
+    rbac_filter = Filter(
+        must=conditions,
+        must_not=[
+            FieldCondition(key="index_pending", match=MatchValue(value=True)),
+            *rbac.get("index_exclusions", []),
+        ],
+    )
 
     client = get_qdrant()
     has_maxsim = client.collection_exists(VISUAL_COLLECTION)

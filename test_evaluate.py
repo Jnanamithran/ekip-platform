@@ -22,6 +22,18 @@ def test_recall_counts_gold_passages_only_within_the_rank_cutoff():
     assert score_case(item, None, k=3)["conflict_both_at_k"] == 1
 
 
+def test_conflict_gate_requires_both_exact_editions():
+    item = {
+        "category": "conflicting", "gold_passages": ["policy", "memo"], "ranked": [],
+        "has_answer": False, "conflict": True,
+        "expected_versions": {"policy": 1, "memo": 3},
+        "sources": [{"filename": "policy", "version_number": 1}, {"filename": "memo", "version_number": 2}],
+    }
+    assert score_case(item, None, 4)["conflict_reported"] == 0
+    item["sources"][1]["version_number"] = 3
+    assert score_case(item, None, 4)["conflict_reported"] == 1
+
+
 def test_citation_precision_and_claim_faithfulness_have_separate_denominators():
     item = {"category": "answerable", "gold_passages": ["a"], "ranked": [], "has_answer": True}
     judgment = {

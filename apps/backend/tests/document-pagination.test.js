@@ -1,7 +1,10 @@
 jest.mock('../src/utils/audit');
 jest.mock('axios');
 jest.mock('@prisma/client', () => ({
-  PrismaClient: jest.fn(() => ({ document: { findMany: jest.fn() } })),
+  PrismaClient: jest.fn(() => ({
+    document: { findMany: jest.fn() },
+    documentIndexOperation: { findMany: jest.fn().mockResolvedValue([]) },
+  })),
 }));
 
 const axios = require('axios');
@@ -9,6 +12,7 @@ const { PrismaClient } = require('@prisma/client');
 const { listDocuments } = require('../src/controllers/ai.controller');
 
 const { findMany } = PrismaClient.mock.results[0].value.document;
+const { documentIndexOperation } = PrismaClient.mock.results[0].value;
 const user = { is_owner: true, org_id: 'org', workspace_id: 'workspace' };
 const saved = Array.from({ length: 205 }, (_, index) => ({
   id: String(205 - index).padStart(3, '0'),
@@ -72,6 +76,12 @@ it('continues from a deleted cursor row and through index-only pages', async () 
   expect(legacyFirst.documents[0]).toMatchObject({ id: 'a', chunk_count: 1 });
   expect(legacySecond.documents[0]).toMatchObject({ id: 'z', chunk_count: 2 });
   expect(legacySecond.nextCursor).toBeNull();
+});
+
+it('keeps pending deletions out of the index-only fallback', async () => {
+  documentIndexOperation.findMany.mockResolvedValueOnce([{ document_id: 'legacy' }]);
+  const cursor = Buffer.from(JSON.stringify([saved.at(-1).id, saved.at(-1).created_at])).toString('base64url');
+  expect((await page({ cursor })).documents).toEqual([]);
 });
 
 it.each([{ limit: '0' }, { limit: '101' }, { limit: ['5', '10'] }, { cursor: 'invalid' }])(

@@ -50,7 +50,12 @@ def compare(baseline, current):
         raise ValueError("Baseline and current fixture configurations differ")
 
     failures = []
-    for (category, metric), direction in GATES.items():
+    gates = dict(GATES)
+    for category, metric in (("all", "version_evidence_accuracy"), ("conflicting", "conflict_reported")):
+        entry = baseline["variants"][BASELINE_VARIANT][category].get(metric)
+        if entry and entry["mean"] is not None:
+            gates[category, metric] = 1
+    for (category, metric), direction in gates.items():
         before = measure(baseline, category, metric)
         after = measure(current, category, metric)
         comparison = f"{category}/{metric} {before:.3f} -> {after:.3f}"

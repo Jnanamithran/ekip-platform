@@ -2,12 +2,24 @@ jest.mock('axios');
 
 const mockDocument = {
   findFirst: jest.fn(),
+  findUnique: jest.fn(),
   updateMany: jest.fn(),
   update: jest.fn(),
 };
-jest.mock('@prisma/client', () => ({
-  PrismaClient: jest.fn(() => ({ document: mockDocument })),
-}));
+jest.mock('@prisma/client', () => {
+  let cleanup;
+  const db = {
+    document: mockDocument,
+    documentIngestJob: { upsert: jest.fn(), findFirst: jest.fn(), updateMany: jest.fn() },
+    documentIndexCleanup: {
+      create: jest.fn(({ data }) => { cleanup = { id: 'cleanup', ...data }; return cleanup; }),
+      findFirst: jest.fn(() => cleanup),
+      deleteMany: jest.fn(() => { cleanup = null; }),
+    },
+    $transaction: jest.fn(),
+  };
+  return { PrismaClient: jest.fn(() => db) };
+});
 
 const axios = require('axios');
 const fs = require('fs/promises');
@@ -22,6 +34,8 @@ const pageName = (version) => `${id}${version ? `_${version}` : ''}_page1.jpg`;
 let storageDir;
 let visualDir;
 let reindexDocument;
+let nextDocumentIngestion;
+let db;
 
 beforeAll(async () => {
   storageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ekip-reindex-pages-'));
@@ -30,7 +44,9 @@ beforeAll(async () => {
   const previousStorageDir = process.env.UPLOAD_STORAGE_DIR;
   process.env.UPLOAD_STORAGE_DIR = storageDir;
   try {
-    ({ reindexDocument } = require('../src/controllers/ai.controller'));
+    ({ reindexDocument, nextDocumentIngestion } = require('../src/controllers/ai.controller'));
+    const { PrismaClient } = require('@prisma/client');
+    db = new PrismaClient();
   } finally {
     if (previousStorageDir === undefined) delete process.env.UPLOAD_STORAGE_DIR;
     else process.env.UPLOAD_STORAGE_DIR = previousStorageDir;
@@ -38,9 +54,14 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  jest.resetAllMocks();
+  jest.clearAllMocks();
   await fs.mkdir(visualDir);
   mockDocument.updateMany.mockResolvedValue({ count: 1 });
+  db.$transaction.mockImplementation((callback) => callback(db));
+  db.documentIngestJob.updateMany.mockResolvedValue({ count: 1 });
+  db.documentIngestJob.findFirst.mockResolvedValue({
+    document_id: id, attempts: 2, previous_status: 'Indexed', previous_progress: 100,
+  });
   axios.get.mockResolvedValue({ data: { status: 'ok' } });
 });
 
@@ -61,20 +82,23 @@ test.each([
   const oldPage = pageName(oldVersion);
   await fs.writeFile(path.join(visualDir, oldPage), 'old image');
   mockDocument.findFirst.mockResolvedValue({
+    id,
     storage_key: storageKey,
     filename: 'report.pdf',
     file_type: 'pdf',
     status: 'Indexed',
     index_version: oldVersion,
+    versions: [{ number: 1 }],
     allowed_roles: [{ role_id: 'role-1' }],
     department: { workspace_id: 'workspace-1', workspace: { org_id: 'org-1' } },
   });
+  mockDocument.findUnique.mockImplementation(() => mockDocument.findFirst());
   let newVersion;
   const vectorDeletes = [];
   const laterPage = pageName(laterVersion);
   axios.post.mockImplementation(async (url, data) => {
     if (!url.endsWith('/ingest')) {
-      vectorDeletes.push(data.filter);
+      if (url.includes('/points/delete')) vectorDeletes.push(data.filter);
       return { data: { status: 'ok' } };
     }
     newVersion = data.getBuffer().toString().match(/name="index_version"\r\n\r\n([^\r\n]+)/)[1];
@@ -84,7 +108,7 @@ test.each([
     if (outcome === 'ingest fails') throw new Error('Ingest failed after rendering');
     return { data: { status: 'Indexed', chunk_count: 2 } };
   });
-  mockDocument.update.mockImplementation(async ({ data }) => {
+  mockDocument.updateMany.mockImplementation(async ({ data }) => {
     if (data.index_version && data.index_version !== oldVersion && data.status === 'Indexed') {
       expect(await fs.readFile(path.join(visualDir, oldPage), 'utf8')).toBe('old image');
       expect(vectorDeletes).toHaveLength(0);
@@ -92,6 +116,7 @@ test.each([
       // A later reindex may stage images as soon as this write releases the claim.
       await fs.writeFile(path.join(visualDir, laterPage), 'later image');
     }
+    return { count: 1 };
   });
 
   const req = {
@@ -101,32 +126,31 @@ test.each([
   };
   const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
   await reindexDocument(req, res);
+  expect(res.status).toHaveBeenCalledWith(202);
+  await nextDocumentIngestion();
 
   const deletedVersion = outcome === 'reindex succeeds' ? oldVersion : newVersion;
-  const versionCondition = deletedVersion == null
-    ? { is_empty: { key: 'index_version' } }
-    : { key: 'index_version', match: { value: deletedVersion } };
+  const versionCondition = { key: 'index_version', match: { value: deletedVersion || id } };
   expect(vectorDeletes).toHaveLength(3);
   for (const filter of vectorDeletes) {
     expect(filter).toEqual({
       must: [
         { key: 'document_id', match: { value: id } },
         { key: 'org_id', match: { value: 'org-1' } },
-        versionCondition,
+        ...(deletedVersion == null ? [] : [versionCondition]),
       ],
+      ...(deletedVersion == null ? { should: [{ is_empty: { key: 'index_version' } }, versionCondition] } : {}),
     });
   }
 
   if (outcome === 'reindex succeeds') {
-    expect(res.status).not.toHaveBeenCalled();
     expect((await fs.readdir(visualDir)).sort()).toEqual([pageName(newVersion), laterPage].sort());
   } else {
-    expect(res.status).toHaveBeenCalledWith(500);
     expect(await fs.readdir(visualDir)).toEqual([oldPage]);
     expect(await fs.readFile(path.join(visualDir, oldPage), 'utf8')).toBe('old image');
     expect(mockDocument.update).toHaveBeenLastCalledWith({
       where: { id },
-      data: expect.objectContaining({ index_version: oldVersion }),
+      data: expect.objectContaining({ status: 'Indexed', progress: 100 }),
     });
   }
 });

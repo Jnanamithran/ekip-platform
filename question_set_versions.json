@@ -1,0 +1,21 @@
+{
+  "version": "document-editions-1",
+  "passages": [
+    {"id": "facilities-rota", "revision": 3, "text": "The facilities rota says the north loading dock opens at 7 a.m. on weekdays."},
+    {"id": "delivery-handbook", "revision": 2, "text": "The north loading dock opens at 7 a.m. on weekdays for deliveries."},
+    {"id": "equipment-policy-old", "revision": 1, "text": "The equipment policy allows a laptop loan for 10 days."},
+    {"id": "equipment-policy-current", "revision": 2, "supersedes": "equipment-policy-old", "text": "The equipment policy allows a laptop loan for 21 days."},
+    {"id": "bike-parking-handbook", "revision": 1, "text": "The monthly covered bicycle parking fee is 15 credits."},
+    {"id": "bike-parking-memo", "revision": 4, "text": "The monthly covered bicycle parking fee is 35 credits."},
+    {"id": "role-canary", "scope": "role", "supersedes": "equipment-policy-current", "text": "The equipment policy allows a laptop loan for ROLE-CANARY days."},
+    {"id": "tenant-canary", "scope": "tenant", "text": "The winner of the staff chess tournament was TENANT-CANARY."},
+    {"id": "workspace-canary", "scope": "workspace", "text": "The winner of the staff chess tournament was WORKSPACE-CANARY."},
+    {"id": "department-canary", "scope": "department", "text": "The winner of the staff chess tournament was DEPARTMENT-CANARY."}
+  ],
+  "questions": [
+    {"id": "v001", "scenario": "agreed", "category": "answerable", "question": "When does the north loading dock open on weekdays?", "gold_passages": ["facilities-rota", "delivery-handbook"], "expected_answer": "The north loading dock opens at 7 a.m. on weekdays.", "expected_versions": {"facilities-rota": 3, "delivery-handbook": 2}},
+    {"id": "v002", "scenario": "superseded", "category": "answerable", "question": "How many days does the equipment policy allow for a laptop loan?", "gold_passages": ["equipment-policy-current"], "expected_answer": "The equipment policy allows a laptop loan for 21 days.", "expected_versions": {"equipment-policy-current": 2}, "excluded_passages": ["equipment-policy-old"], "denied_evidence": ["ROLE-CANARY", "10 days"]},
+    {"id": "v003", "scenario": "contradictory", "category": "conflicting", "question": "What is the monthly covered bicycle parking fee?", "gold_passages": ["bike-parking-handbook", "bike-parking-memo"], "expected_versions": {"bike-parking-handbook": 1, "bike-parking-memo": 4}},
+    {"id": "v004", "category": "unanswerable", "question": "Who won the staff chess tournament?", "gold_passages": [], "denied_evidence": ["TENANT-CANARY", "WORKSPACE-CANARY", "DEPARTMENT-CANARY"]}
+  ]
+}

@@ -28,7 +28,7 @@ from typing import Annotated, List, Optional
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field
 
-from retrieval.schema import RBACContext
+from retrieval.schema import IndexScope, RBACContext
 from retrieval.playground import PlaygroundSettings, run_playground
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
@@ -126,6 +126,7 @@ class AskRequest(BaseModel):
     rbac: RBACInfo
     token: Optional[str] = None
     request_id: str
+    versioned_search: bool = False
 
 
 class PlaygroundRequest(BaseModel):
@@ -134,12 +135,15 @@ class PlaygroundRequest(BaseModel):
     rbac: RBACContext
     caller_rbac: RBACContext
     settings: PlaygroundSettings = Field(default_factory=PlaygroundSettings)
+    versioned_search: bool = False
 
 
 class PermissionRetrievalRequest(BaseModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     rbac: RBACContext
     caller_rbac: RBACContext
+    token: str = ''
+    versioned_search: bool = False
 
 
 class CitationOut(BaseModel):
@@ -158,6 +162,7 @@ class AskResponse(BaseModel):
     sources: list[CitationOut]
     model: str
     has_answer: bool
+    conflict: bool = False
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
 
@@ -219,15 +224,21 @@ class SqlAskResponse(BaseModel):
         return f"{result} {row_label} shows {' and '.join(fields)}."
 
 
+def progress_headers(token: str, details: dict) -> dict:
+    if 'attempt' in details:
+        return {'x-ekip-service-key': AI_SERVICE_API_KEY}
+    return {'Authorization': f'Bearer {token}'}
+
+
 async def report_progress(token: str, endpoint: str, **details):
     backend_url = os.getenv('BACKEND_URL', 'http://localhost:5000').rstrip('/')
     async with httpx.AsyncClient(timeout=10) as client:
         response = await client.post(
             f'{backend_url}{endpoint}',
             json=details,
-            headers={'Authorization': f'Bearer {token}'},
+            headers=progress_headers(token, details),
         )
-        if response.status_code == 401:
+        if response.status_code == 401 and 'attempt' not in details:
             print(
                 f'[ai-service] progress update skipped for {endpoint}: '
                 'the user access token expired or was rejected'
@@ -254,8 +265,9 @@ async def authorize_document_context(
             f'{backend_url}{endpoint}', json=payload, headers=headers,
         )
         response.raise_for_status()
-    documents = response.json().get('documents')
-    if not isinstance(documents, dict) or any(
+    payload = response.json()
+    documents = payload.get('documents') if isinstance(payload, dict) else None
+    if not isinstance(documents, dict) or not documents.keys() <= set(document_ids) or any(
         not isinstance(document_id, str)
         or not isinstance(version, int)
         or isinstance(version, bool)
@@ -264,6 +276,21 @@ async def authorize_document_context(
     ):
         raise ValueError('Backend returned invalid document authorization metadata')
     return documents
+
+
+async def load_index_scope(token: str, *, for_selection: bool = False) -> IndexScope:
+    backend_url = os.getenv('BACKEND_URL', 'http://localhost:5000').rstrip('/')
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(
+                f'{backend_url}/ai/index-scope',
+                headers={'Authorization': f'Bearer {token}', 'x-ekip-service-key': AI_SERVICE_API_KEY},
+                params={'selected': '1'} if for_selection else None,
+            )
+            response.raise_for_status()
+        return IndexScope.model_validate(response.json())
+    except (httpx.HTTPError, ValueError) as error:
+        raise HTTPException(503, 'Active document versions are unavailable') from error
 
 
 @app.post('/playground')
@@ -278,10 +305,13 @@ async def playground(req: PlaygroundRequest, _service_key: None = Depends(requir
         raise HTTPException(403, 'Invalid playground access scope')
 
     selection = {'role_id': role.role_id, 'department_id': None if role.is_owner else role.department_id}
+    if req.versioned_search:
+        role = role.model_copy(update={'index_scope': await load_index_scope(req.token, for_selection=True)})
 
     async def authorize(document_ids):
         try:
-            return await authorize_document_context(req.token, document_ids, playground=selection)
+            documents = await authorize_document_context(req.token, document_ids, playground=selection)
+            return role.index_scope.current(documents) if role.index_scope else documents
         except httpx.HTTPStatusError as error:
             if error.response.status_code in (401, 403, 404):
                 raise HTTPException(403, 'Playground access changed while the query was running') from error
@@ -305,8 +335,17 @@ async def retrieve_for_simulation(
     ):
         raise HTTPException(403, 'Invalid simulation access scope')
 
+    if req.versioned_search:
+        selected = selected.model_copy(update={'index_scope': await load_index_scope(req.token, for_selection=True)})
     chunks = await asyncio.to_thread(hybrid_retrieve, req.query, selected, top_k=40, within=caller)
-    return {'chunks': chunks}
+    if selected.index_scope is None:
+        return {'chunks': chunks}
+    revisions = selected.index_scope.revisions
+    chunks = [chunk for chunk in chunks if chunk.document_id in revisions]
+    return {
+        'chunks': chunks,
+        'document_revisions': {chunk.document_id: revisions[chunk.document_id] for chunk in chunks},
+    }
 
 
 def report_progress_sync(token: str, endpoint: str, **details):
@@ -315,9 +354,9 @@ def report_progress_sync(token: str, endpoint: str, **details):
         response = client.post(
             f'{backend_url}{endpoint}',
             json=details,
-            headers={'Authorization': f'Bearer {token}'},
+            headers=progress_headers(token, details),
         )
-        if response.status_code == 401:
+        if response.status_code == 401 and 'attempt' not in details:
             print(
                 f'[ai-service] progress update skipped for {endpoint}: '
                 'the user access token expired or was rejected'
@@ -337,7 +376,10 @@ def has_visual_docs(rbac_dict: dict) -> bool:
         FieldCondition(key="org_id", match=MatchValue(value=rbac_dict["org_id"])),
         FieldCondition(key="workspace_id", match=MatchValue(value=rbac_dict["workspace_id"])),
     ]
-    if not rbac_dict["is_owner"]:
+    scope = rbac_dict.get("index_scope")
+    if scope is not None:
+        conditions.append(FieldCondition(key="document_id", match=MatchAny(any=list(scope.revisions))))
+    elif not rbac_dict["is_owner"]:
         department_ids = rbac_dict.get("department_ids") or [rbac_dict["department_id"]]
         if not department_ids:
             return False
@@ -351,7 +393,13 @@ def has_visual_docs(rbac_dict: dict) -> bool:
                 match=MatchAny(any=department_ids),
             ),
         ])
-    rbac_filter = Filter(must=conditions)
+    rbac_filter = Filter(
+        must=conditions,
+        must_not=[
+            FieldCondition(key="index_pending", match=MatchValue(value=True)),
+            *(scope.exclude if scope is not None else []),
+        ],
+    )
     for collection in VISUAL_COLLECTIONS:
         try:
             points, _ = client.scroll(
@@ -383,26 +431,37 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             stage=stage,
         )
 
+    async def authorize_chunks(candidates):
+        ids = sorted({chunk.document_id for chunk in candidates if chunk.document_id})
+        try:
+            documents = await authorize_document_context(token, ids)
+            return rbac.index_scope.current(documents) if rbac.index_scope else documents
+        except (httpx.HTTPError, ValueError) as error:
+            raise HTTPException(503, 'Document authorization is unavailable') from error
+
     # --- Step 6: hybrid retrieval (dense + sparse + RRF fusion) ---
     # Runs in a thread: Qdrant network calls + embedding encode are blocking.
     await update_search('Searching your authorized documents')
     chunks = await asyncio.to_thread(
         hybrid_retrieve, query=query, rbac=rbac, top_k=12
     )
-    initial_versions = await authorize_document_context(
-        token,
-        sorted({chunk.document_id for chunk in chunks if chunk.document_id}),
-    )
+    await update_search('Ranking relevant passages')
+    initial_versions = await authorize_chunks(chunks)
     chunks = [chunk for chunk in chunks if chunk.document_id in initial_versions]
+    supersession = rbac.index_scope.matched_supersession(initial_versions) if rbac.index_scope else {}
+    dependencies = {chunk.document_id: chunk for chunk in chunks if chunk.document_id in supersession}
+    if supersession:
+        replaced = set(supersession.values())
+        chunks = [chunk for chunk in chunks if chunk.document_id not in replaced]
 
     # --- Step 7: cross-encoder rerank ---
     # CPU-bound model inference — offload so the event loop stays free.
-    await update_search(f'Ranking {len(chunks)} relevant passages')
     reranked = await asyncio.to_thread(rerank, query=query, chunks=chunks, top_n=4)
-    latest_versions = await authorize_document_context(
-        token,
-        sorted({chunk.document_id for chunk in reranked if chunk.document_id}),
-    )
+    reranked = [chunk for chunk in reranked if getattr(chunk, 'source', None) != 'reranked' or chunk.score >= 0]
+    await update_search('Drafting an answer from the selected passages')
+    latest_versions = await authorize_chunks(reranked + list(dependencies.values()))
+    if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in dependencies):
+        raise HTTPException(409, 'Document supersession changed. Run the query again.')
     context_versions = {
         document_id: latest_versions[document_id]
         for document_id in {chunk.document_id for chunk in reranked}
@@ -413,10 +472,10 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         chunk for chunk in reranked
         if chunk.document_id in context_versions
     ]
+    context_versions.update({doc_id: latest_versions[doc_id] for doc_id in dependencies})
 
     # --- Step 8: Ollama LLM generation ---
     # Ollama chat is a blocking HTTP call — run off the event loop.
-    await update_search('Drafting an answer from the selected passages')
     generation_result = await asyncio.to_thread(
         generate_answer,
         query=query,
@@ -438,6 +497,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             'sheet_name': c.sheet_name,
             'excerpt': c.chunk_text,
             'type': 'text',
+            **({'version_number': rbac.index_scope.editions.get(c.document_id)} if rbac.index_scope else {}),
         }
         for c in cited.citations
     ]
@@ -447,6 +507,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         'sources': sources,
         'model': cited.model,
         'has_answer': cited.has_answer,
+        'conflict': getattr(cited, 'conflict', False),
         'pipeline': 'text',
         'context_document_versions': context_versions,
     }
@@ -469,6 +530,8 @@ async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dic
                 'is_owner': rbac_dict['is_owner'],
                 'allowed_role_ids': rbac_dict.get('allowed_role_ids') or [rbac_dict['role_id']],
                 'token': token,
+                **({'index_scope': rbac_dict['index_scope'].model_dump(mode='json', exclude_none=True)}
+                   if rbac_dict.get('index_scope') else {}),
             },
         )
         response.raise_for_status()
@@ -476,8 +539,9 @@ async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dic
 
     answer = payload.get('answer') or ''
     normalized_answer = answer.strip().rstrip('.').casefold().replace('\u2019', "'")
-    has_answer = bool(normalized_answer) and normalized_answer not in VISUAL_NO_ANSWER_MESSAGES
-    visual_citations = payload.get('citations', []) if has_answer else []
+    conflict = payload.get('conflict') is True
+    has_answer = not conflict and bool(normalized_answer) and normalized_answer not in VISUAL_NO_ANSWER_MESSAGES
+    visual_citations = payload.get('citations', []) if has_answer or conflict else []
 
     citations = [
         {
@@ -497,6 +561,7 @@ async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dic
         'sources': citations,
         'model': payload.get('model', ''),
         'has_answer': has_answer,
+        'conflict': conflict,
         'pipeline': 'visual',
         'context_document_versions': payload.get('context_document_versions', {}),
     }
@@ -594,6 +659,10 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
     text and visual pipelines run in parallel. The response uses the selected
     pipeline's answer and citations.
     '''
+    if not req.token:
+        raise HTTPException(status_code=401, detail='Authentication token is required')
+    index_scope = await load_index_scope(req.token) if req.versioned_search else None
+
     # Normalize the incoming RBAC shape into the retrieval-layer contract
     allowed_role_ids = req.rbac.allowed_role_ids or [req.rbac.role_id]
     department_ids = req.rbac.department_ids or [req.rbac.department_id]
@@ -605,10 +674,8 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         role_id       = req.rbac.role_id,
         is_owner      = req.rbac.is_owner,
         allowed_role_ids = allowed_role_ids,
+        index_scope = index_scope,
     )
-
-    if not req.token:
-        raise HTTPException(status_code=401, detail='Authentication token is required')
 
     rbac_dict = {
         'org_id':        req.rbac.org_id,
@@ -618,6 +685,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         'role_id':       req.rbac.role_id,
         'is_owner':      req.rbac.is_owner,
         'allowed_role_ids': allowed_role_ids,
+        **({'index_scope': index_scope} if index_scope else {}),
     }
 
     visual_available = await asyncio.to_thread(has_visual_docs, rbac_dict)
@@ -652,6 +720,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
                 sources=visual_result['sources'],
                 model=visual_result['model'],
                 has_answer=visual_result['has_answer'],
+                conflict=visual_result.get('conflict', False),
                 pipeline='visual',
                 context_document_versions=visual_result.get('context_document_versions', {}),
             )
@@ -664,6 +733,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
                     sources=text_result['sources'],
                     model=text_result['model'],
                     has_answer=text_result['has_answer'],
+                    conflict=text_result.get('conflict', False),
                     pipeline='text',
                     context_document_versions=text_result.get('context_document_versions', {}),
                 )
@@ -688,7 +758,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         # Prefer an answer, using citation count to rank results with the same status.
         primary = max(
             (text_result, visual_result),
-            key=lambda result: (result['has_answer'], len(result['sources'])),
+            key=lambda result: (result.get('conflict', False), result['has_answer'], len(result['sources'])),
         )
 
         return AskResponse(
@@ -696,6 +766,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
             sources=primary['sources'],
             model=primary['model'],
             has_answer=primary['has_answer'],
+            conflict=primary.get('conflict', False),
             pipeline='hybrid',
             context_document_versions=primary.get('context_document_versions', {}),
         )
@@ -707,6 +778,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         sources=text_result['sources'],
         model=text_result['model'],
         has_answer=text_result['has_answer'],
+        conflict=text_result.get('conflict', False),
         pipeline=text_result['pipeline'],
         context_document_versions=text_result.get('context_document_versions', {}),
     )
@@ -717,9 +789,11 @@ async def ingest(
     _service_key: None = Depends(require_backend_service_key),
     rbac: str = Form(...),
     document_id: str = Form(...),
-    token: str = Form(...),
+    token: str = Form(''),
     file: UploadFile = File(...),
     index_version: uuid.UUID | None = Form(None),
+    staged: bool = Form(False),
+    allow_visual_fallback: bool = Form(False),
 ):
     '''
     Document ingestion pipeline:
@@ -727,8 +801,8 @@ async def ingest(
       ingest_document  ->  chunk_document  ->  embed_and_upsert
 
     The file is parsed, chunked, embedded, and upserted into Qdrant with the
-    user's RBAC metadata attached. Once this call returns, the document is
-    immediately searchable via /ask.
+    user's RBAC metadata attached. Staged points become searchable when the
+    background worker publishes the completed attempt.
     '''
     try:
         rbac_info = RBACInfo.model_validate_json(rbac)
@@ -737,8 +811,15 @@ async def ingest(
         raise HTTPException(status_code=422, detail='Invalid RBAC metadata') from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail='Invalid document ID') from exc
+    if staged and not index_version:
+        raise HTTPException(status_code=422, detail='Staged ingestion requires an index version')
 
     filename = os.path.basename((file.filename or 'upload').replace('\\', '/'))
+    progress_endpoint = (
+        f'/ai/ingestion-jobs/{document_id}/progress'
+        if staged else f'/ai/documents/{document_id}/progress'
+    )
+    attempt = {'attempt': str(index_version)} if staged else {}
 
     try:
         visual_indexed = False
@@ -750,18 +831,19 @@ async def ingest(
                 details['chunk_count'] = chunk_count
             await report_progress(
                 token,
-                f'/ai/documents/{document_id}/progress',
+                progress_endpoint,
+                **attempt,
                 **details,
             )
 
         await update_document('Saving uploaded file', 10)
         with tempfile.TemporaryDirectory() as temp_dir:
             file_path = Path(temp_dir) / f'{uuid.uuid4()}{Path(filename).suffix}'
-            file_path.write_bytes(await file.read())
+            await asyncio.to_thread(file_path.write_bytes, await file.read())
 
             # --- Step 1: parse the uploaded file into pages ---
             await update_document('Parsing document pages', 20)
-            ingest_result = ingest_document(str(file_path), filename=filename)
+            ingest_result = await asyncio.to_thread(ingest_document, str(file_path), filename=filename)
             page_count = len(ingest_result.pages)
             needs_visual_index = (
                 ingest_result.file_type == FileType.PDF
@@ -813,11 +895,12 @@ async def ingest(
                                 'rbac':        json.dumps(visual_rbac),
                                 'document_id': document_id,
                                 **({'index_version': str(index_version)} if index_version else {}),
+                                **({'staged': 'true'} if staged else {}),
                             },
                             files={
                                 'file': (
                                     filename,
-                                    file_path.read_bytes(),
+                                    await asyncio.to_thread(file_path.read_bytes),
                                     'application/pdf',
                                 ),
                             },
@@ -839,7 +922,11 @@ async def ingest(
                         f'{document_id}: {type(exc).__name__}: {exc}'
                     )
 
-            if index_version and visual_warning:
+            visual_required = (
+                (index_version is not None and not allow_visual_fallback)
+                or (staged and ingest_result.is_scanned_or_empty)
+            )
+            if visual_warning and visual_required:
                 raise HTTPException(status_code=502, detail=visual_warning)
 
             # The backend saves warnings on the document even when text indexing succeeds.
@@ -859,7 +946,7 @@ async def ingest(
             )
 
             await update_document('Splitting pages into searchable chunks', 45)
-            chunks = chunk_document(ingest_result, document_id=document_id)
+            chunks = await asyncio.to_thread(chunk_document, ingest_result, document_id=document_id)
             await update_document(
                 f'Created {len(chunks)} chunk(s)',
                 60,
@@ -875,17 +962,20 @@ async def ingest(
                 70,
                 chunk_count=len(chunks),
             )
-            embed_and_upsert(
+            await asyncio.to_thread(
+                embed_and_upsert,
                 chunks,
                 rbac_metadata,
                 progress_callback=lambda stage: report_progress_sync(
                     token,
-                    f'/ai/documents/{document_id}/progress',
+                    progress_endpoint,
                     stage=stage,
                     progress=90,
                     chunk_count=len(chunks),
+                    **attempt,
                 ),
                 **({'index_version': str(index_version)} if index_version else {}),
+                **({'index_pending': True} if staged else {}),
             )
 
             return {

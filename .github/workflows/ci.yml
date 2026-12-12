@@ -65,12 +65,21 @@ jobs:
           EKIP_SCHEMA_TEST_DSN: postgresql://postgres:schema_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
         run: |
           python -m pip install pytest 'psycopg[binary]==3.2.13' 'pydantic==2.7.1' 'sqlglot==30.26.0' \
-            'ollama==0.3.3' 'httpx==0.27.0'
+            'ollama==0.3.3' 'httpx==0.27.0' 'qdrant-client==1.9.1'
           python -m pytest tests/test_postgres_schema.py tests/test_postgres_query.py tests/test_tenant_sql.py -v --tb=short
 
   backend-test:
     name: Backend Tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: ekip_permission_test
+          POSTGRES_PASSWORD: document_context_test
+        ports:
+          - 5432/tcp
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 5
     defaults:
       run:
         working-directory: apps/backend
@@ -82,7 +91,12 @@ jobs:
           cache: npm
           cache-dependency-path: apps/backend/package-lock.json
       - run: npm ci
-      - run: npm test -- --ci --runInBand
+      - name: Run backend tests with a disposable permission database
+        env:
+          EKIP_DOCUMENT_CONTEXT_TEST_DSN: postgresql://postgres:document_context_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/ekip_permission_test
+        run: |
+          DATABASE_URL="$EKIP_DOCUMENT_CONTEXT_TEST_DSN" npx --no-install prisma migrate deploy
+          npm test -- --ci --runInBand
 
   backend-lint:
     name: Backend — Lint

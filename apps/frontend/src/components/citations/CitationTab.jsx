@@ -13,12 +13,12 @@ export default function CitationTab({ source, index, onPreview, onTextPreview, o
       // Show the rendered page image (ColPali visual pipeline)
       if (onVisualPreview) onVisualPreview(source);
       else if (onPreview && source.document_id)
-        onPreview(source.document_id, source.filename, source.page);
+        onPreview(source.document_id, source.filename, source.page, source.version_number);
       return;
     }
     if (isPdf) {
       if (source.document_id && onPreview)
-        onPreview(source.document_id, source.filename, source.page);
+        onPreview(source.document_id, source.filename, source.page, source.version_number);
       return;
     }
     if (source.excerpt && onTextPreview)
@@ -34,6 +34,7 @@ export default function CitationTab({ source, index, onPreview, onTextPreview, o
           </span>
           <span className="min-w-0 truncate font-mono text-content">
             {source.filename}
+            {source.version_number && <span className="text-muted"> &middot; Version {source.version_number}</span>}
             {location && <span className="text-muted"> &middot; {location}</span>}
           </span>
           <span className="ml-auto shrink-0 text-muted transition-transform duration-150 motion-safe:group-open:rotate-180">

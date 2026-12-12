@@ -24,12 +24,12 @@ SCROLL_PAGE_SIZE = 1000
 MAX_AUTHORIZED_CHUNKS = 10_000
 
 
-def _scope_conditions(rbac: RBACContext) -> list[FieldCondition]:
+def _scope_conditions(rbac: RBACContext, *, check_grants: bool = True) -> list[FieldCondition]:
     conditions = [
         FieldCondition(key="org_id", match=MatchValue(value=rbac.org_id)),
         FieldCondition(key="workspace_id", match=MatchValue(value=rbac.workspace_id)),
     ]
-    if not rbac.is_owner:
+    if check_grants and not rbac.is_owner:
         department_ids = rbac.department_ids or [rbac.department_id]
         conditions.extend([
             FieldCondition(
@@ -45,10 +45,27 @@ def _scope_conditions(rbac: RBACContext) -> list[FieldCondition]:
 
 
 def build_access_filter(rbac: RBACContext, within: RBACContext | None = None) -> Filter:
-    conditions = _scope_conditions(rbac)
-    if within is not None:
+    scope = rbac.index_scope
+    have_grants = scope is not None and (within is None or scope.grants is not None)
+    conditions = _scope_conditions(rbac, check_grants=not have_grants)
+    if within is not None and not have_grants:
         conditions.extend(_scope_conditions(within))
-    return Filter(must=conditions)
+    if scope is not None:
+        ids = list(scope.revisions)
+        if within is not None and scope.grants is not None and not rbac.is_owner:
+            departments = set(rbac.department_ids or [rbac.department_id])
+            roles = set(rbac.allowed_role_ids)
+            ids = [doc_id for doc_id in ids if doc_id in scope.grants
+                   and scope.grants[doc_id].department_id in departments
+                   and roles.intersection(scope.grants[doc_id].role_ids)]
+        conditions.append(FieldCondition(key="document_id", match=MatchAny(any=ids)))
+    return Filter(
+        must=conditions,
+        must_not=[
+            FieldCondition(key="index_pending", match=MatchValue(value=True)),
+            *(scope.exclude if scope is not None else []),
+        ],
+    )
 
 
 def fetch_authorized_chunks(

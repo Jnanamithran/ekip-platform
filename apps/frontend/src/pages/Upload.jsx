@@ -14,6 +14,7 @@ import {
 } from "../lib/apiClient";
 import { useAuth } from "../lib/AuthContext";
 import DocumentPreview from "../components/documents/DocumentPreview";
+import DocumentVersions from "../components/documents/DocumentVersions";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 
@@ -22,6 +23,7 @@ export default function Upload() {
   const canUpload = Boolean(user?.is_owner || user?.permissions?.includes("documents:upload"));
   const canDelete = Boolean(user?.is_owner || user?.permissions?.includes("documents:delete"));
   const canReindex = Boolean(user?.is_owner || user?.permissions?.includes("documents:reindex"));
+  const canSearch = Boolean(user?.is_owner || user?.permissions?.includes("documents:search"));
   const canManageAccess = Boolean(
     user?.is_owner || user?.permissions?.includes("documents:manage_access")
   );
@@ -41,6 +43,7 @@ export default function Upload() {
   const [deletingIds, setDeletingIds] = useState([]);
   const [reindexingIds, setReindexingIds] = useState([]);
   const [preview, setPreview] = useState(null);
+  const [versionDocument, setVersionDocument] = useState(null);
   const [roles, setRoles] = useState([]);
   const [rolesLoading, setRolesLoading] = useState(false);
   const [rolesError, setRolesError] = useState("");
@@ -96,6 +99,9 @@ export default function Upload() {
           allowedRoleIds: doc.allowed_role_ids || [],
           previewAvailable: doc.preview_available,
           processing: doc.status === "Processing",
+          versionNumber: doc.version_number,
+          isIndexed: doc.status === "Indexed",
+          retryable: ["Failed", "Timed out"].includes(doc.status) || doc.stage?.startsWith("Re-index failed."),
           status:
             doc.status === "Processing"
               ? doc.stage || "Processing..."
@@ -267,7 +273,7 @@ export default function Upload() {
     // Process files sequentially
     for (const item of newItems) {
       try {
-        await uploadDocument(
+        const result = await uploadDocument(
           item.file,
           (pct) => {
             setUploadQueue((q) =>
@@ -278,10 +284,15 @@ export default function Upload() {
           selectedDeptId || undefined,
           item.folderPath
         );
+        const status = {
+          unchanged: "Already indexed",
+          replacement_queued: "Replacement queued",
+          already_queued: "Already queued for indexing",
+        }[result?.disposition] || "Queued for indexing";
         setUploadQueue((q) =>
           q.map((x) =>
             x.key === item.key
-              ? { ...x, status: "Uploaded successfully", progress: 100 }
+              ? { ...x, status, progress: 100 }
               : x
           )
         );
@@ -333,7 +344,7 @@ export default function Upload() {
     setFolderAccessSaving(true);
     setFolderAccessError("");
     try {
-      await updateDocumentFolderAccess(folderAccessEdit.id, folderAccessRoleIds);
+      const result = await updateDocumentFolderAccess(folderAccessEdit.id, folderAccessRoleIds);
       setFolders((current) => current.map((folder) => folder.id === folderAccessEdit.id
         ? {
           ...folder,
@@ -341,7 +352,9 @@ export default function Upload() {
           allowed_role_ids: folderAccessRoleIds,
         }
         : folder));
-      setNotice(`Folder access updated for "${folderAccessEdit.relative_path}".`);
+      setNotice(result.index_sync_pending
+        ? 'Folder access updated. Index synchronization queued.'
+        : `Folder access updated for "${folderAccessEdit.relative_path}".`);
       setFolderAccessEdit(null);
       await refreshDocuments();
     } catch (error) {
@@ -376,8 +389,9 @@ export default function Upload() {
     setDeletingIds((prev) => [...prev, document.id]);
     setDeleteError("");
     try {
-      await deleteDocument(document.id);
+      const result = await deleteDocument(document.id);
       setUploads((current) => current.filter((u) => u.id !== document.id));
+      if (result.index_sync_pending) setNotice('Document deleted. Index cleanup queued.');
     } catch (err) {
       setDeleteError(err.message || "Delete failed");
     } finally {
@@ -394,7 +408,7 @@ export default function Upload() {
     setReindexingIds((current) => [...current, document.id]);
     try {
       await reindexDocument(document.id);
-      setNotice(`"${document.filename}" was reindexed successfully.`);
+      setNotice(`"${document.filename}" was queued for indexing.`);
       await refreshDocuments();
     } catch (err) {
       setReindexError(err.message || `Failed to reindex "${document.filename}".`);
@@ -436,11 +450,13 @@ export default function Upload() {
     setAccessSaving(true);
     setAccessError("");
     try {
-      await updateDocumentAccess(accessEdit.id, {
+      const result = await updateDocumentAccess(accessEdit.id, {
         allowed_role_ids: accessRoleIds,
         department_id: accessDepartmentId,
       });
-      setNotice(`Access updated for "${accessEdit.filename}".`);
+      setNotice(result.index_sync_pending
+        ? 'Document access updated. Index synchronization queued.'
+        : `Access updated for "${accessEdit.filename}".`);
       setAccessEdit(null);
       await refreshDocuments();
     } catch (error) {
@@ -790,7 +806,7 @@ export default function Upload() {
 
                 <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
                   <div className="text-xs text-muted">
-                    <span>{upload.status}</span>
+                    <span>{upload.status}{upload.processing ? ` (${upload.progress}%)` : ""}</span>
                     {upload.warning && (
                       <p className="mt-1 rounded-md bg-subtle px-2 py-1 font-medium text-content">Warning — {upload.warning}</p>
                     )}
@@ -810,6 +826,12 @@ export default function Upload() {
                       Preview
                     </button>
                   )}
+                  {canSearch && upload.versionNumber && (
+                    <button type="button" className="text-xs font-medium text-accent hover:underline"
+                      onClick={() => setVersionDocument(upload)}>
+                      Versions
+                    </button>
+                  )}
                   {canReindex && (
                     <button
                       type="button"
@@ -822,7 +844,7 @@ export default function Upload() {
                           : "Rebuild this document's search index"
                       }
                     >
-                      {reindexingIds.includes(upload.id) ? "Reindexing…" : "Reindex"}
+                      {reindexingIds.includes(upload.id) ? "Queuing…" : upload.retryable ? "Retry indexing" : "Reindex"}
                     </button>
                   )}
                   {canManageAccess && (
@@ -867,6 +889,15 @@ export default function Upload() {
         <p role="alert" className="text-sm text-danger">
           {reindexError}
         </p>
+      )}
+
+      {versionDocument && (
+        <DocumentVersions
+          document={versionDocument}
+          options={uploads.filter((item) => item.id !== versionDocument.id && item.isIndexed && item.versionNumber)}
+          canEdit={canReindex && versionDocument.isIndexed}
+          onClose={() => setVersionDocument(null)}
+        />
       )}
 
       {/* Document Preview Modal */}

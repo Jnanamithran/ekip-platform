@@ -69,6 +69,7 @@ test.each([
   });
 
   await handler(req, res);
+  expect(res.set).toHaveBeenCalledWith(expect.objectContaining({ 'Cache-Control': 'private, no-store' }));
   expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
   const [[, complete]] = res.sendFile.mock.calls;
   complete();

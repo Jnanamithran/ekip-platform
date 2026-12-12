@@ -231,8 +231,8 @@ export default function Ask() {
               ) : entry.result.error ? (
                 <p role="alert" className="notice notice-error">{entry.result.error}</p>
               ) : (
-                <AnswerResult result={entry.result} onPreview={(documentId, filename, page) => {
-                  setPreview({ documentId, filename, page });
+                <AnswerResult result={entry.result} onPreview={(documentId, filename, page, versionNumber) => {
+                  setPreview({ documentId, filename, page, versionNumber });
                 }} onTextPreview={(filename, page, excerpt) => {
                   setTextPreview({ filename, page, excerpt });
                 }} onVisualPreview={(citation) => {
@@ -311,6 +311,7 @@ export default function Ask() {
           documentId={preview.documentId}
           filename={preview.filename}
           page={preview.page}
+          versionNumber={preview.versionNumber}
           onClose={() => setPreview(null)}
         />
       )}

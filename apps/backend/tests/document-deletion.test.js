@@ -1,10 +1,14 @@
 jest.mock('../src/utils/audit');
 jest.mock('axios');
-jest.mock('@prisma/client', () => ({
-  PrismaClient: jest.fn(() => ({
-    document: { findFirst: jest.fn().mockResolvedValue(null) },
-  })),
-}));
+const mockDb = {
+  document: { findFirst: jest.fn(), findUnique: jest.fn() },
+  documentIndexOperation: {
+    createMany: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn(),
+    updateMany: jest.fn(), deleteMany: jest.fn(),
+  },
+  $transaction: jest.fn((callback) => callback(mockDb)),
+};
+jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockDb) }));
 
 const axios = require('axios');
 const audit = require('../src/utils/audit');
@@ -13,14 +17,34 @@ const os = require('os');
 const path = require('path');
 
 let deleteDocument;
+let nextDocumentIndexOperation;
 let storageDir;
+let job;
+
+beforeEach(() => {
+  job = null;
+  jest.clearAllMocks();
+  const operations = mockDb.documentIndexOperation;
+  operations.createMany.mockImplementation(async ({ data }) => {
+    if (job) return { count: 0 };
+    job = { ...data, storage_keys: [], available_at: new Date(0) };
+    return { count: 1 };
+  });
+  operations.findUnique.mockImplementation(async () => job);
+  operations.findFirst.mockImplementation(async () => job);
+  operations.updateMany.mockImplementation(async ({ data }) => {
+    Object.assign(job, data);
+    return { count: 1 };
+  });
+  operations.deleteMany.mockImplementation(async () => { job = null; });
+});
 
 beforeAll(async () => {
   storageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ekip-document-deletion-'));
   const previousStorageDir = process.env.UPLOAD_STORAGE_DIR;
   process.env.UPLOAD_STORAGE_DIR = storageDir;
   try {
-    ({ deleteDocument } = require('../src/controllers/ai.controller'));
+    ({ deleteDocument, nextDocumentIndexOperation } = require('../src/controllers/ai.controller'));
   } finally {
     if (previousStorageDir === undefined) delete process.env.UPLOAD_STORAGE_DIR;
     else process.env.UPLOAD_STORAGE_DIR = previousStorageDir;
@@ -31,20 +55,21 @@ afterAll(async () => {
   await fs.rmdir(storageDir);
 });
 
-it('retries visual cleanup using the text chunk when the Prisma row is missing', async () => {
+it('queues deletion of a visual-only legacy document and retries a partial failure', async () => {
   const textCollection = 'ekip_documents';
   const visualCollection = 'ekip_visual_documents';
   const maxsimCollection = 'ekip_visual_documents_maxsim';
-  const remainingPoints = new Set([textCollection, visualCollection, maxsimCollection]);
+  const remainingPoints = new Set([maxsimCollection]);
   let failMaxsimDeletion = true;
 
   axios.get.mockResolvedValue({ data: { status: 'ok' } });
-  axios.post.mockImplementation(async (url) => {
+  axios.post.mockImplementation(async (url, { filter }) => {
     const [, collection, operation] = url.match(/\/collections\/([^/]+)\/points\/(scroll|delete)/);
     if (operation === 'scroll') {
       const points = remainingPoints.has(collection) ? [{ id: 'text-point' }] : [];
       return { data: { result: { points } } };
     }
+    expect(filter.must).toContainEqual({ key: 'workspace_id', match: { value: 'workspace-1' } });
     if (collection === maxsimCollection && failMaxsimDeletion) {
       failMaxsimDeletion = false;
       throw new Error('Transient Qdrant deletion failure');
@@ -58,20 +83,34 @@ it('retries visual cleanup using the text chunk when the Prisma row is missing',
     user: { org_id: 'org-1', workspace_id: 'workspace-1', is_owner: true },
   };
   const firstResponse = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-  const retryResponse = { status: jest.fn().mockReturnThis(), json: jest.fn() };
 
   await deleteDocument(req, firstResponse);
-  expect(firstResponse.status).toHaveBeenCalledWith(500);
-  expect(remainingPoints.has(textCollection)).toBe(true);
+  expect(firstResponse.status).toHaveBeenCalledWith(202);
+  expect(firstResponse.json).toHaveBeenCalledWith({
+    message: 'Document deleted', id: 'document-1', index_sync_pending: true,
+  });
+  expect(remainingPoints.has(textCollection)).toBe(false);
   expect(remainingPoints.has(visualCollection)).toBe(false);
   expect(remainingPoints.has(maxsimCollection)).toBe(true);
 
-  await deleteDocument(req, retryResponse);
+  job.available_at = new Date(0);
+  expect(await nextDocumentIndexOperation()).toBe(true);
   expect(audit.log).toHaveBeenCalledTimes(1);
   expect(audit.log).toHaveBeenCalledWith(req, 'document.delete', { type: 'document', id: 'document-1', label: undefined });
-  expect(retryResponse.status).not.toHaveBeenCalled();
-  expect(retryResponse.json).toHaveBeenCalledWith({ message: 'Document deleted', id: 'document-1' });
   expect(remainingPoints.size).toBe(0);
+});
+
+it('denies deletion of a saved document when only stale vector metadata would allow it', async () => {
+  mockDb.document.findUnique.mockResolvedValueOnce({ id: 'document-1' });
+  const req = {
+    params: { id: 'document-1' },
+    user: { org_id: 'org-1', workspace_id: 'workspace-1', role_id: 'old-role', department_id: 'department-1' },
+  };
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+  await deleteDocument(req, res);
+  expect(res.status).toHaveBeenCalledWith(404);
+  expect(axios.post).not.toHaveBeenCalled();
+  expect(mockDb.documentIndexOperation.createMany).not.toHaveBeenCalled();
 });
 
 it('deletes only the rendered pages of the authorized document', async () => {

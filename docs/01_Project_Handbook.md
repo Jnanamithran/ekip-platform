@@ -14,20 +14,29 @@ evaluation. It is not a claim of production readiness.
 
 | Path | Responsibility |
 | --- | --- |
-| `apps/frontend` | React/Vite user interface |
-| `apps/backend` | Express APIs, authentication, Prisma models, integrations |
-| `apps/ai-service` | Text document ingestion and RAG API |
-| `apps/ai-service-visual` | Optional scanned-page indexing and visual QA |
-| `docs` | Architecture, service handbooks, deployment notes, roadmap |
+| `apps/frontend` | React 19/Vite user interface (Ask, RAG Playground, Permission Simulator, Documents, Admin) |
+| `apps/backend` | Express APIs, authentication, RBAC, Prisma models, durable job/ACL workers, integrations |
+| `apps/ai-service` | Text document ingestion, sanitization, RAG, citations, and NL-to-SQL API |
+| `apps/ai-service-visual` | Optional scanned-page indexing and visual Q&A |
+| `baseline`, `evaluate.py`, `compare_metrics.py` | RAG evaluation harness, baseline metrics, and CI regression gate |
+| `docs` | Architecture, service handbooks, deployment notes, roadmap, and update plan |
 | `docker-compose.yml` | Local multi-service development stack |
 
 ## User capabilities
 
-- Create an organization and its first workspace, department, and Admin
-  account.
-- Sign in, upload supported documents, and ask questions with citations.
-- View retained PDF originals at cited pages when available.
-- Review workspace settings, users, and integrations according to role.
+- Create an organization and its first workspace, department, and protected
+  Owner account.
+- Sign in, upload supported documents (or folders), track durable indexing jobs,
+  manage document folders/editions/**Supersedes** links, and ask questions with
+  edition-aware citations and conflict reporting.
+- Query authorized external PostgreSQL data sources in plain language via
+  **Ask** with table, column, and row-level policies, charts, and CSV export.
+- View retained PDF originals at cited pages, extracted excerpts, or rendered
+  page images when available.
+- Review workspace settings, users, departments, custom roles, query analytics,
+  append-only audit logs, and Google Drive integrations according to permission.
+- Debug retrieval/ranking pipelines in **RAG Playground** and test document
+  eligibility without LLM calls in **Permission Simulator**.
 - Import supported Google Drive files through the authorized integration flow.
 
 Organizations can define custom roles that apply organization-wide or to one
@@ -66,3 +75,4 @@ step-by-step [README](../README.md).
 - [AI handbook](08_AI_Handbook.md)
 - [Deployment handbook](10_Deployment_Handbook.md)
 - [Roadmap](11_Project_Roadmap.md)
+- [Documentation and update plan](EKIP_Documentation_and_Update_Plan.md)

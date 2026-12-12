@@ -2,28 +2,28 @@ import ModalBackdrop from "../motion/ModalBackdrop";
 import { useEffect, useState } from "react";
 import { getPdfPreview } from "../../lib/apiClient";
 
-export default function PdfPreview({ documentId, filename, page = 1, onClose }) {
+export default function PdfPreview({ documentId, filename, page = 1, versionNumber, onClose }) {
   const [preview, setPreview] = useState(null);
 
   useEffect(() => {
     let active = true;
     let objectUrl;
 
-    getPdfPreview(documentId)
+    getPdfPreview(documentId, versionNumber)
       .then((file) => {
         if (!active) return;
         objectUrl = URL.createObjectURL(file);
-        setPreview({ documentId, url: objectUrl });
+        setPreview({ documentId, versionNumber, url: objectUrl });
       })
       .catch((loadError) => {
-        if (active) setPreview({ documentId, error: loadError.message });
+        if (active) setPreview({ documentId, versionNumber, error: loadError.message });
       });
 
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [documentId]);
+  }, [documentId, versionNumber]);
 
   useEffect(() => {
     function closeOnEscape(event) {
@@ -34,7 +34,8 @@ export default function PdfPreview({ documentId, filename, page = 1, onClose }) 
   }, [onClose]);
 
   const targetPage = Number.isInteger(page) && page > 0 ? page : 1;
-  const currentPreview = preview?.documentId === documentId ? preview : null;
+  const currentPreview = preview?.documentId === documentId && preview.versionNumber === versionNumber
+    ? preview : null;
 
   return (
     <ModalBackdrop

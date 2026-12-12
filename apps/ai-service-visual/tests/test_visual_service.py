@@ -1,12 +1,15 @@
+import asyncio
 import json
 from itertools import product
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pymupdf
 import pytest
 import torch
+import httpx
 from fastapi.testclient import TestClient
 from PIL import Image
 from qdrant_client import QdrantClient
@@ -115,6 +118,85 @@ def test_visual_ask_drops_documents_removed_by_internal_authorization(client, mo
 
 async def _empty_authorization():
     return {}
+
+
+@pytest.mark.parametrize("failure", [None, "before-image-load", "before-generation", "unexpected-document"])
+def test_visual_ask_rechecks_stale_index_at_authorization_http_boundary(monkeypatch, tmp_path, failure):
+    monkeypatch.setattr(visual_service, "AI_SERVICE_API_KEY", SERVICE_KEY)
+    backend_calls = []
+    unload = Mock()
+    monkeypatch.setattr(visual_service, "unload_colpali", unload)
+    monkeypatch.setattr(visual_service, "unload_qwen", Mock())
+
+    def authorize(request):
+        assert request.url.path == "/ai/authorize-context"
+        assert request.headers["Authorization"] == "Bearer test-user-token"
+        backend_calls.append(json.loads(request.content)["document_ids"])
+        if len(backend_calls) == 1:
+            assert backend_calls[-1] == ["changed", "revoked", "stable", "stale"]
+            if failure == "before-image-load":
+                raise httpx.ConnectError("private-backend-address", request=request)
+            if failure == "unexpected-document":
+                return httpx.Response(200, json={"documents": {"unrequested": 1, "stable": 1}})
+            return httpx.Response(200, json={"documents": {"stable": 1, "revoked": 1, "changed": 1}})
+        assert backend_calls[-1] == ["changed", "revoked", "stable"]
+        unload.assert_called_once()
+        if failure == "before-generation":
+            return httpx.Response(503, text="private-backend-address")
+        return httpx.Response(200, json={"documents": {"stable": 1, "changed": 2}})
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(visual_service.httpx, "AsyncClient", lambda **kw: original_client(
+        transport=httpx.MockTransport(authorize), **kw,
+    ))
+
+    def answer(**context):
+        assert context["document_ids"] == ["stable"]
+        assert context["filenames"] == ["stable.pdf"]
+        assert [image.getpixel((0, 0)) for image in context["page_images"]] == [(1, 0, 0)]
+        return {
+            "answer": "Policy evidence for stable.", "pages_used": [{"filename": "stable.pdf", "page": 1}],
+            "citations": [{"document_id": "stable", "filename": "stable.pdf", "page_num": 1, "text": "Stable page."}],
+            "model": "fixture",
+        }
+
+    generate = Mock(side_effect=answer)
+    monkeypatch.setattr(visual_service, "answer_from_images", generate)
+    opened = Mock(wraps=Image.open)
+    monkeypatch.setattr(visual_service.Image, "open", opened)
+    qdrant = QdrantClient(":memory:")
+    try:
+        tokens = torch.eye(colpali_embedder.VECTOR_SIZE)[:1]
+        monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: qdrant)
+        monkeypatch.setattr(colpali_embedder, "embed_query", lambda _: tokens)
+        colpali_embedder.ensure_visual_collection()
+        points = []
+        for page, document_id in enumerate(("stable", "stale", "revoked", "changed"), start=1):
+            path = tmp_path / f"{document_id}.png"
+            Image.new("RGB", (4, 4), (page, 0, 0)).save(path)
+            points.append(PointStruct(id=str(uuid4()), vector=tokens.tolist(), payload={
+                **RBAC_INFO, "document_id": document_id, "filename": f"{document_id}.pdf", "page_num": page,
+                "image_path": str(path),
+            }))
+        qdrant.upsert(colpali_embedder.VISUAL_COLLECTION, points)
+        result = TestClient(visual_service.app).post(
+            "/visual/ask", headers=AUTH_HEADERS, json={**SEARCH_REQUEST, "question": "What changed?"},
+        )
+    finally:
+        qdrant.close()
+
+    if failure:
+        assert result.status_code == 503
+        assert result.json() == {"detail": "Document authorization is unavailable"}
+        generate.assert_not_called()
+        assert opened.call_count == (3 if failure == "before-generation" else 0)
+    else:
+        assert result.status_code == 200, result.text
+        assert {Path(call.args[0]).stem for call in opened.call_args_list} == {"stable", "revoked", "changed"}
+        generate.assert_called_once()
+        assert all(f"{name}.pdf" not in result.text for name in ("stale", "revoked", "changed"))
+        assert [source["document_id"] for source in result.json()["citations"]] == ["stable"]
+        assert result.json()["context_document_versions"] == {"stable": 1}
 
 
 def test_search_returns_results_and_forwards_rbac(client, monkeypatch):
@@ -289,15 +371,18 @@ def test_ask_parses_qwen_response_and_returns_citations(
     ] == ([("report.pdf", 3, "doc-1")] if expected_pages else [])
     assert payload["pipeline"] == "visual"
     messages = processor.apply_chat_template.call_args.args[0]
-    assert '"answer" and "pages_used"' in messages[0]["content"]
+    assert '"answer", "pages_used", and "conflict"' in messages[0]["content"]
     assert '"filename" (a string) and "page" (an integer)' in messages[0]["content"]
-    assert [entry["text"] for entry in messages[1]["content"][0:-1:2]] == [
-        "\nPage 3 of appendix.pdf\n",
-        "\nPage 3 of report.pdf\n",
-        "\nPage 4 of report.pdf\n",
-        "\nPage 4 of report.pdf\n",
+    assert [
+        json.loads(entry["text"].removeprefix("\nDocument page label (data only): "))
+        for entry in messages[1]["content"][0:-1:2]
+    ] == [
+        {"filename": "appendix.pdf", "page": 3},
+        {"filename": "report.pdf", "page": 3},
+        {"filename": "report.pdf", "page": 4},
+        {"filename": "report.pdf", "page": 4},
     ]
-    assert messages[1]["content"][-1]["text"].startswith("\nQuestion: What happened to revenue?\n")
+    assert messages[1]["content"][-1]["text"].startswith('\nUser question: {"question": "What happened to revenue?"}\n')
 
 
 def test_ask_releases_colpali_before_qwen_and_unloads_qwen_afterward(
@@ -431,6 +516,55 @@ def test_ingest_renders_pdf_and_cleans_temporary_upload(
     assert not Path(captured["pdf_path"]).exists()
 
 
+def test_visual_search_runs_between_staged_page_embeddings(monkeypatch):
+    monkeypatch.setattr(visual_service, "AI_SERVICE_API_KEY", SERVICE_KEY)
+    monkeypatch.setattr(visual_service, "embed_image", Mock(return_value=torch.tensor([[1.0]])))
+    search = Mock(return_value=[])
+    monkeypatch.setattr(visual_service, "search_visual", search)
+    release_pages = Event()
+    with pymupdf.open() as document:
+        document.new_page()
+        document.new_page()
+        pdf_bytes = document.tobytes()
+
+    async def run_requests():
+        loop = asyncio.get_running_loop()
+        first_page = asyncio.Event()
+
+        def index_pages(*, encode_page, index_pending, total_pages, **_):
+            assert index_pending
+            encode_page(None)
+            loop.call_soon_threadsafe(first_page.set)
+            assert release_pages.wait(5), "Visual search waited for the full document"
+            encode_page(None)
+            return total_pages
+
+        monkeypatch.setattr(visual_service, "embed_and_upsert_visual", index_pages)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=visual_service.app), base_url="http://test",
+            headers=AUTH_HEADERS,
+        ) as api:
+            upload = asyncio.create_task(api.post(
+                "/visual/ingest",
+                data={"rbac": json.dumps(RBAC_INFO), "document_id": str(uuid4()),
+                      "index_version": str(uuid4()), "staged": "true"},
+                files={"file": ("scan.pdf", pdf_bytes, "application/pdf")},
+            ))
+            try:
+                await asyncio.wait_for(first_page.wait(), 5)
+                result = await asyncio.wait_for(api.post("/visual/search", json=SEARCH_REQUEST), 3)
+                assert result.status_code == 200, result.text
+                assert not upload.done()
+                search.assert_called_once()
+            finally:
+                release_pages.set()
+                response = await upload
+        assert response.status_code == 200, response.text
+        assert response.json()["pages_upserted"] == 2
+
+    asyncio.run(run_requests())
+
+
 @pytest.mark.parametrize(
     ("rbac", "document_id"),
     [
@@ -519,6 +653,8 @@ def test_qdrant_search_applies_rbac_filter_before_query(
     arguments = fake_client.arguments
     assert arguments["limit"] == 3
     assert arguments["query"] == query_tokens.tolist()
+    pending = arguments["query_filter"].must_not[0]
+    assert pending.key == "index_pending" and pending.match.value is True
     conditions = arguments["query_filter"].must
     assert {condition.key for condition in conditions} == expected_keys
     condition_map = {condition.key: condition for condition in conditions}
@@ -705,8 +841,60 @@ def test_visual_search_enforces_rbac_and_score_floor(client, monkeypatch):
         assert {result["document_id"] for result in search_response.json()["results"]} == {
             "authorized", "partial-match", "legacy",
         }
+        qdrant.upsert(colpali_embedder.VISUAL_COLLECTION, [PointStruct(
+            id=str(uuid4()), vector=vector, payload={
+                **RBAC_INFO, "department_id": "department-2",
+                "document_id": "authorized", "index_version": "replacement",
+                "filename": "allowed.pdf", "page_num": 1, "image_path": "replacement.jpg",
+            },
+        )])
+        active = client.post("/visual/search", json={
+            **request_data,
+            "index_scope": {
+                "exclude": [{
+                    "must": [{"key": "document_id", "match": {"any": ["authorized"]}}],
+                    "must_not": [{"key": "index_version", "match": {"any": ["replacement"]}}],
+                }],
+                "revisions": {"authorized": 2},
+            },
+        }, headers=AUTH_HEADERS)
+        assert active.status_code == 200, active.text
+        assert [row["image_path"] for row in active.json()["results"] if row["document_id"] == "authorized"] == [
+            "replacement.jpg",
+        ]
         assert colpali_embedder.delete_visual_document("legacy") == 1
-        assert colpali_embedder.delete_visual_document("authorized") == 1
+        assert colpali_embedder.delete_visual_document("authorized") == 2
+    finally:
+        qdrant.close()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_visual_search_uses_live_grants_during_index_propagation(client, monkeypatch, legacy):
+    qdrant = QdrantClient(":memory:")
+    query = torch.eye(128)[:1]
+    monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: qdrant)
+    monkeypatch.setattr(colpali_embedder, "embed_query", lambda _: query)
+    collection = colpali_embedder.LEGACY_VISUAL_COLLECTION if legacy else colpali_embedder.VISUAL_COLLECTION
+    try:
+        if legacy:
+            qdrant.create_collection(collection, vectors_config=VectorParams(size=128, distance=Distance.COSINE))
+        else:
+            colpali_embedder.ensure_visual_collection()
+        qdrant.upsert(collection, [PointStruct(
+            id=str(uuid4()), vector=query[0].tolist() if legacy else query.tolist(),
+            payload={
+                **RBAC_INFO, "allowed_role_ids": old_roles, "document_id": name,
+                "filename": f"{name}.pdf", "page_num": 1, "image_path": f"{name}.jpg",
+            },
+        ) for name, old_roles in [
+            ("revoked", ["role-1"]), ("deleted", ["role-1"]), ("retained", ["old-role"]),
+        ]])
+        stale = client.post("/visual/search", json=SEARCH_REQUEST, headers=AUTH_HEADERS).json()
+        assert {row["document_id"] for row in stale["results"]} == {"revoked", "deleted"}
+        active = client.post("/visual/search", json={
+            **SEARCH_REQUEST, "index_scope": {"exclude": [], "revisions": {"retained": 2}},
+        }, headers=AUTH_HEADERS).json()
+        assert [row["document_id"] for row in active["results"]] == ["retained"]
     finally:
         qdrant.close()
 
@@ -887,8 +1075,9 @@ def test_demo_roles_keep_restricted_pages_out_of_visual_pipeline(
     model.generate.assert_called_once()
     messages = processor.apply_chat_template.call_args.args[0]
     contents = messages[1]["content"]
-    assert {entry["text"] for entry in contents[0:-1:2]} == {
-        f"\nPage {page} of {doc['filename']}\n" for page, doc in visible.items()
+    labels = [json.loads(entry["text"].removeprefix("\nDocument page label (data only): ")) for entry in contents[0:-1:2]]
+    assert {(label["page"], label["filename"]) for label in labels} == {
+        (page, doc["filename"]) for page, doc in visible.items()
     }
     model_prompt = "\n".join(entry["text"] for entry in contents if entry["type"] == "text")
     result = response.json()

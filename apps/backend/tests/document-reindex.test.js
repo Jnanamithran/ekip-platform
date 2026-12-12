@@ -1,23 +1,35 @@
 jest.mock('../src/utils/audit');
 jest.mock('axios');
 jest.mock('fs/promises', () => ({
+  access: jest.fn(),
   readFile: jest.fn().mockResolvedValue(Buffer.from('document content')),
   readdir: jest.fn().mockResolvedValue([]),
 }));
 jest.mock('@prisma/client', () => {
   const document = {
     findFirst: jest.fn(),
+    findUnique: jest.fn(),
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     update: jest.fn(),
   };
-  return { PrismaClient: jest.fn(() => ({ document })) };
+  const documentIngestJob = {
+    upsert: jest.fn(), findFirst: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+  };
+  let cleanup;
+  const documentIndexCleanup = {
+    create: jest.fn(({ data }) => { cleanup = { id: 'cleanup', ...data }; return cleanup; }),
+    findFirst: jest.fn(() => cleanup),
+    deleteMany: jest.fn(() => { cleanup = null; }),
+  };
+  const db = { document, documentIngestJob, documentIndexCleanup, $transaction: jest.fn((callback) => callback(db)) };
+  return { PrismaClient: jest.fn(() => db) };
 });
 
 const axios = require('axios');
 const audit = require('../src/utils/audit');
 const { PrismaClient } = require('@prisma/client');
-const { reindexDocument } = require('../src/controllers/ai.controller');
-const { document } = new PrismaClient();
+const { reindexDocument, nextDocumentIngestion } = require('../src/controllers/ai.controller');
+const { document, documentIngestJob } = new PrismaClient();
 
 const id = '2b459d55-2364-4905-bf9f-3a64d44e33b4';
 const req = { params: { id }, headers: {}, user: { org_id: 'org-1', is_owner: true } };
@@ -36,10 +48,15 @@ beforeEach(() => {
     progress: 100,
     chunk_count: 5,
     index_version: oldVersion,
+    versions: [{ number: 1 }],
     uploaded_by: 'user-1',
     department_id: 'department-1',
     allowed_roles: [{ role_id: 'role-1' }],
     department: { workspace_id: 'workspace-1', workspace: { org_id: 'org-1' } },
+  });
+  document.findUnique.mockImplementation(() => document.findFirst());
+  documentIngestJob.findFirst.mockResolvedValue({
+    document_id: id, attempts: 2, previous_status: 'Indexed', previous_progress: 100,
   });
   axios.get.mockResolvedValue({ data: { status: 'ok' } });
 });
@@ -53,6 +70,14 @@ function mockIngest(response) {
       return response();
     }
     expect(version).toBeDefined();
+    if (url.includes('/points/payload')) {
+      expect(body).toEqual({
+        payload: expect.objectContaining({ index_pending: false, allowed_role_ids: ['role-1'] }),
+        filter: { must: [...documentScope(), { key: 'index_version', match: { value: version } }] },
+      });
+      expect(deletes).toHaveLength(0);
+      return { data: { status: 'ok' } };
+    }
     expect(url).toContain('/points/delete?wait=true');
     deletes.push(body.filter);
     return { data: { status: 'ok' } };
@@ -71,10 +96,13 @@ test('deletes the previously active points only after publishing the replacement
   const ingest = mockIngest(() => ({ data: { chunk_count: 7 } }));
 
   await reindexDocument(req, res);
+  expect(axios.post).not.toHaveBeenCalled();
+  await nextDocumentIngestion();
 
   expect(audit.log).toHaveBeenCalledWith(req, 'document.reindex', { type: 'document', id });
 
-  expect(res.json).toHaveBeenCalledWith({ message: 'Re-indexing complete.', id });
+  expect(res.status).toHaveBeenCalledWith(202);
+  expect(res.json).toHaveBeenCalledWith({ message: 'Re-index queued.', id });
   expect(ingest.version()).not.toBe(oldVersion);
   expect(ingest.deletes).toHaveLength(3);
   for (const filter of ingest.deletes) {
@@ -82,8 +110,8 @@ test('deletes the previously active points only after publishing the replacement
       must: [...documentScope(), { key: 'index_version', match: { value: oldVersion } }],
     });
   }
-  expect(document.update).toHaveBeenLastCalledWith({
-    where: { id },
+  expect(document.updateMany).toHaveBeenLastCalledWith({
+    where: expect.objectContaining({ id, status: 'Processing' }),
     data: expect.objectContaining({ index_version: ingest.version(), chunk_count: 7 }),
   });
 });
@@ -93,20 +121,21 @@ test('a failed ingest deletes only points from the failed attempt and restores i
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {
     await reindexDocument(req, res);
+    await nextDocumentIngestion();
   } finally {
     log.mockRestore();
   }
 
-  expect(res.status).toHaveBeenCalledWith(500);
+  expect(res.status).toHaveBeenCalledWith(202);
   expect(ingest.deletes).toHaveLength(3);
   for (const filter of ingest.deletes) {
     expect(filter).toEqual({
       must: [...documentScope(), { key: 'index_version', match: { value: ingest.version() } }],
     });
   }
-  expect(document.update).toHaveBeenCalledTimes(1);
-  expect(document.update).toHaveBeenCalledWith({
+  expect(document.update).toHaveBeenLastCalledWith({
     where: { id },
-    data: expect.objectContaining({ index_version: oldVersion, chunk_count: 5, status: 'Indexed' }),
+    data: expect.objectContaining({ progress: 100, status: 'Indexed' }),
   });
+  expect(document.updateMany).toHaveBeenCalledTimes(1);
 });

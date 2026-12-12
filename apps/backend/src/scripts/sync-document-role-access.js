@@ -1,6 +1,8 @@
 require('dotenv').config();
 const axios = require('axios');
 const { PrismaClient } = require('@prisma/client');
+const { effectiveDocumentRoles } = require('../services/documentAuthorization');
+const { aclRevisionConditions } = require('../services/documentIndexOperations');
 
 const prisma = new PrismaClient();
 const QDRANT_URL = (process.env.QDRANT_URL || 'http://localhost:6333').replace(/\/$/, '');
@@ -28,13 +30,17 @@ async function syncCollection(collection, documents) {
       `${QDRANT_URL}/collections/${collection}/points/payload?wait=true`,
       {
         payload: {
-          allowed_role_ids: document.allowed_roles.map((access) => access.role_id),
+          allowed_role_ids: effectiveDocumentRoles(document),
+          department_id: document.department_id,
+          acl_revision: document.access_version,
         },
         filter: {
           must: [
             { key: 'document_id', match: { value: document.id } },
             { key: 'org_id', match: { value: document.department.workspace.org_id } },
+            { key: 'workspace_id', match: { value: document.department.workspace_id } },
           ],
+          should: aclRevisionConditions(document.access_version),
         },
       }
     );
@@ -50,9 +56,14 @@ async function main() {
   const documents = await prisma.document.findMany({
     select: {
       id: true,
+      department_id: true,
+      access_version: true,
+      inherits_folder_permissions: true,
       allowed_roles: { select: { role_id: true } },
+      folder: { select: { allowed_roles: { select: { role_id: true } } } },
       department: {
         select: {
+          workspace_id: true,
           workspace: { select: { org_id: true } },
         },
       },

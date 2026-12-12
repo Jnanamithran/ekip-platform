@@ -400,7 +400,7 @@ export default function Integrations() {
       setItemDepartments({});
       const ok = allResults.filter((r) => r.status === "success").length;
       const total = allResults.length;
-      setNotice(`Imported ${ok} of ${total} file${total === 1 ? "" : "s"}.`);
+      setNotice(`Accepted ${ok} of ${total} file${total === 1 ? "" : "s"}.`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -719,7 +719,7 @@ export default function Integrations() {
               </span>
               <span className="text-xs wrap-anywhere sm:ml-auto">
                 {result.status === "success"
-                  ? `${result.chunk_count ?? 0} chunks created`
+                  ? result.disposition === "unchanged" ? "Already indexed" : result.stage || "Queued for indexing"
                   : result.error ?? "Import failed"}
               </span>
             </div>

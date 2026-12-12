@@ -24,6 +24,40 @@ models have significantly higher compute requirements than the text pipeline.
 
 ### Ingestion
 
+Uploads and manual re-index requests return HTTP `202 Accepted` after saving
+the source file and queuing a PostgreSQL job. Google Drive imports queue the
+same jobs after download. The backend runs one worker per instance. Backend
+instances must share `UPLOAD_STORAGE_DIR` so any worker can read the saved file.
+
+The Upload page shows the queued or current indexing stage and delayed retry
+status. Transient failures get up to three attempts. A worker can reclaim a job
+whose lease expires. Use **Retry indexing** after a terminal failure. A
+re-index keeps the previous searchable version until publication succeeds.
+
+Re-upload a file with the same name, uploader, department, folder and role
+grants to replace it. EKIP compares SHA-256 hashes in that scope. An unchanged
+indexed upload returns HTTP `200` and reuses the document. An identical
+pending upload reuses the queued job. A different upload queues a replacement
+and keeps the active source available for preview and retrieval. A failed
+replacement can be retried from the Upload page or by uploading the file again.
+
+Search uses the active version from PostgreSQL before ranking text or images.
+After switching versions, the worker deletes the retired vectors, page images
+and replaced source file. Cleanup is retried independently if it fails.
+
+**Versions** on the Upload page shows publication history. A content
+replacement creates the next numbered edition. Re-indexing the same source
+keeps its edition number. The version record survives cleanup of the old
+source and vectors. A citation keeps its edition label after replacement, and
+preview checks that edition before opening a file. Users with document search
+and re-index permission can link the current edition to another readable
+document's current edition using **Supersedes**. The relationship targets
+that exact edition.
+
+Retrieval skips staged text and visual points. Uploads and text queries can run
+while an indexing attempt parses and embeds a document. Visual queries share
+the accelerator with indexing and can acquire it between page embeddings.
+
 The text service accepts PDF, DOCX, XLSX, and TXT. The detector checks file
 type signatures in addition to the filename extension. Parsers extract page
 or sheet content; PDF pages with little native text can use EasyOCR. Image-only
@@ -33,6 +67,8 @@ text, so those documents can be searched by both text and visual content.
 Content is split into word-based chunks without crossing page boundaries.
 Chunks are embedded and stored in the `ekip_documents` Qdrant collection with
 citation metadata and access-control payload fields.
+
+PDF extraction omits nonpainting and fully transparent text. DOCX extraction respects hidden runs and their styles. XLSX extraction skips hidden sheets, rows, columns, and values with the hide-all number format. Ingestion reports these omissions and removes recognizable model-directed instructions while retaining normal document procedures. Re-index previously uploaded files to apply parser-level filtering to their stored chunks.
 
 For scanned/image-based PDFs, the AI service can forward the file to the visual
 service's `POST /visual/ingest`. Visual indexing failures are logged and do
@@ -53,9 +89,24 @@ The `/ask` flow:
 The text service returns only quotations that the backend can verify are
 present in the retrieved chunks; malformed or unsupported quotations produce
 an abstention. It does not return a generated paraphrase as factual prose.
+The generation prompt separates the question from retrieved document data in JSON. It omits recognizable model-directed text from legacy chunks and verifies each quote against both the supplied excerpt and the original chunk. Visual page labels are also JSON data, paired with their page images.
 Visual Q&A still uses the local vision model on retrieved page images and
 requires a source-page citation, but its generated interpretation is not
 machine-verified against OCR text.
+
+If retrieved editions include an explicit successor and predecessor that
+the caller can both read, the answer pipeline uses the successor's evidence.
+A successor outside the caller's scope does not suppress readable evidence.
+When retrieved sources disagree under the same conditions, the answer
+shows both cited editions and abstains from a single conclusion. Text
+disagreement requires exact quotations from two distinct authorized documents.
+The text pipeline drops candidates with negative cross-encoder scores and
+directly compares differing quantities in otherwise identical relevant
+statements. Visual disagreement cites both authorized page images.
+
+Run the edition fixture with `python evaluate.py --fixture question_set_versions.json --variants hybrid-rerank`.
+The pull-request gate checks exact source editions for agreement,
+supersession and contradiction, plus citation coverage for conflicts.
 
 ### RAG Playground
 
@@ -89,6 +140,25 @@ Additional fields hold the document ID, filename, file type, page, chunk index,
 and text used for answer citations. The backend is responsible for deriving
 the caller's identity from its verified authentication token.
 
+Text and visual answering check PostgreSQL grants after retrieval and compare document access versions just before generation. Stale index grants and documents whose access changed stay out of model input. A failed authorization check stops that pipeline. Before releasing an answer, the backend reads the caller's current role and permissions again and checks the versions of every context document, including uncited sources. [PostgreSQL regression tests](../apps/backend/tests/document-context-postgres.test.js)
+
+Dense, BM25 and visual searches use the current PostgreSQL document scope
+before reading Qdrant. Direct and inherited grant changes save the new scope
+and a durable index operation together. A worker applies the latest grants
+to text, visual and MaxSim points. The ACL revision prevents a delayed update
+from restoring an earlier grant.
+
+Deletion removes the PostgreSQL record and queues cleanup in the same
+transaction. Cleanup covers all three Qdrant collections, rendered pages,
+and active, staged and retired source files. HTTP `202` means physical
+cleanup or ACL synchronization is pending and will retry automatically.
+Rendered-page responses disable browser caching so each preview checks
+current access.
+
+When the semantic cache in item 59 lands, invalidate affected entries on
+these committed grant changes and deletions. Check current permissions and
+document access versions on cache hits, including every context document.
+
 ## Qdrant collections
 
 | Collection | Content | Vectors per point |
@@ -114,8 +184,13 @@ embeddings for MaxSim from the original PDF.
 | Method and path | Purpose |
 | --- | --- |
 | `GET /health` | Health response |
-| `POST /ingest` | Parse, chunk, embed, and index a multipart upload |
-| `POST /ask` | Retrieve authorized content and generate a cited answer |
+| `POST /ingest` | Parse, sanitize, chunk, embed, and index a multipart upload |
+| `POST /ask` | Retrieve authorized content and generate a cited/conflict-aware answer |
+| `POST /sql/ask` | Generate, validate, and run a read-only PostgreSQL SELECT query |
+| `POST /data-sources/introspect` | Introspect external PostgreSQL schema metadata |
+| `POST /playground` | Role-scoped retrieval/rerank/prompt trace for RAG Playground |
+| `POST /permission-simulator/retrieve` | Zero-LLM chunk retrieval for Permission Simulator |
+| `POST /preview` | Return extracted pages/sheets for DOCX, XLSX, and TXT |
 
 Ingestion takes the file, document identifier, RBAC metadata, and the
 forwarded user token. Ask requests include query, RBAC context, token, and
@@ -236,7 +311,9 @@ service connection failure as a passing test.
   up to `VISUAL_INGEST_TIMEOUT`. The backend allows 15 minutes for the full ingest.
 - AI responses can be incomplete or incorrect. Citations should be checked
   against their source documents.
-- Retrieval and answer quality need a repeatable evaluation suite before
-  production use.
+- Retrieval and answer quality are guarded against the fixed Phase 1 demo
+  corpus (`evaluate.py`, `question_set.json`, `question_set_versions.json`),
+  but broader real-world domain benchmarks and head-to-head comparisons remain
+  future work.
 - Qdrant and model services are configured for local development, not
   high-availability deployment.

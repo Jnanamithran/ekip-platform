@@ -7,14 +7,20 @@ jest.mock('../src/services/documentAuthorization', () => ({
   validateAllowedRoleIds: jest.fn().mockResolvedValue({ roleIds: ['role'] }),
 }));
 jest.mock('@prisma/client', () => ({
-  PrismaClient: jest.fn().mockReturnValue({
-    document: {
-      create: jest.fn(),
-      update: jest.fn(),
-      findFirst: jest.fn().mockResolvedValue({ id: 'document', department_id: 'department' }),
-    },
-    documentRoleAccess: { deleteMany: jest.fn(), createMany: jest.fn() },
-    $transaction: jest.fn(),
+  PrismaClient: jest.fn(() => {
+    const db = {
+      document: {
+        create: jest.fn(async ({ data }) => data),
+        update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findFirst: jest.fn().mockResolvedValue({ id: 'document', department_id: 'department' }),
+      },
+      documentRoleAccess: { deleteMany: jest.fn(), createMany: jest.fn() },
+      documentIndexOperation: { upsert: jest.fn(), findUnique: jest.fn() },
+      $queryRaw: jest.fn(),
+      $transaction: jest.fn(async (operation) => typeof operation === 'function' && operation(db)),
+    };
+    return db;
   }),
 }));
 
@@ -31,7 +37,8 @@ beforeEach(() => {
   axios.post.mockResolvedValue({ data: { status: 'ok' } });
 });
 
-test('records the uploaded document ID even if indexing fails after the row is created', async () => {
+test('records the uploaded document ID when saving the durable job', async () => {
+  document.findFirst.mockResolvedValueOnce(null);
   const req = {
     user,
     file: { originalname: 'document.txt', buffer: Buffer.from('content'), mimetype: 'text/plain' },
@@ -39,16 +46,12 @@ test('records the uploaded document ID even if indexing fails after the row is c
     headers: {},
   };
   const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-  axios.post.mockRejectedValueOnce(new Error('Index failed'));
-  const log = jest.spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    await ingest(req, res);
-  } finally {
-    log.mockRestore();
-  }
+  await ingest(req, res);
 
-  const { id } = document.create.mock.calls[0][0].data;
-  expect(res.status).toHaveBeenCalledWith(500);
+  const { id, ingestion_job } = document.create.mock.calls[0][0].data;
+  expect(ingestion_job).toEqual({ create: {} });
+  expect(res.status).toHaveBeenCalledWith(202);
+  expect(axios.post).not.toHaveBeenCalled();
   expect(audit.log).toHaveBeenCalledTimes(1);
   expect(audit.log).toHaveBeenCalledWith(req, 'document.upload', { type: 'document', id });
 });
