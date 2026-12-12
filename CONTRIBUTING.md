@@ -9,7 +9,9 @@ implementation.
 2. Create a branch from `main` and keep the change focused.
 3. Run the [checks](README.md#checks) for the apps you changed. For UI changes,
    include a screenshot using sample data. For permissions changes, cover the
-   roles and departments affected.
+   roles and departments affected. For retrieval or generation changes, run
+   `python evaluate.py --variants hybrid-rerank` and `python compare_metrics.py`
+   and include any metric deltas.
 4. Open a pull request using the [PR template](.github/PULL_REQUEST_TEMPLATE.md).
    Describe what changed, how you tested it, and any setup or migration steps
    reviewers will need.

@@ -1,9 +1,9 @@
 # EKIP Project Progress
 
-> Last reviewed: 2026-10-24
+> Last reviewed: 2026-12-12
 > Project stage: functional local development prototype
-> Current branch at review: `main`
-> For setup and usage, start with the [README](README.md).
+> Current branch at review: `roadmap/11-document-deletion-revocation` (`2a4b38a`)
+> For setup and usage, start with the [README](README.md) and [FEATURES.md](FEATURES.md).
 
 ## Overview
 
@@ -22,15 +22,16 @@ production-hardened service.
 
 | Area | Status | Implemented scope |
 | --- | --- | --- |
-| Frontend (`apps/frontend`) | Implemented | React/Vite sign-up and login, account settings, search and answer history, upload, document previews, workspace and department management, department-grouped user management, scoped role management, analytics, and Google Drive integration screens. Document role selectors filter department-scoped roles against each target department; the Owner role is always selected and disabled in document access controls. |
-| Backend (`apps/backend`) | Implemented | Express APIs, Prisma/PostgreSQL access, authentication, permission checks, user and workspace administration, organization-wide and department-scoped role management, document operations, AI-service proxy, analytics, and Google Drive integration. Upload, document access updates, and Drive imports validate role scope against the target department. |
-| Text AI (`apps/ai-service`) | Implemented | PDF, DOCX, XLSX, and TXT parsing; scanned-PDF OCR fallback; page-aware chunking; embeddings; Qdrant indexing; access-filtered dense and sparse retrieval; hybrid ranking; reranking; Ollama generation; citation extraction; document preview support; and upload/search stage progress reporting to the backend. |
-| Visual AI (`apps/ai-service-visual`) | Optional implementation | ColPali page embeddings and Qwen2-VL question answering for scanned pages. The service is included in the Docker Compose `ai` profile and needs additional model resources and compatible GPU support. |
-| PostgreSQL and Prisma | Integrated | Organization, workspace, department, user, role, document, document-role access, refresh-token, integration-token, answer-history, and request-progress data models, with migrations. |
-| Qdrant | Integrated | Vector storage and retrieval for text and visual document content. |
+| Frontend (`apps/frontend`) | Implemented | React 19/Vite sign-up and login, account settings, unified Ask (documents and PostgreSQL SQL with charts/CSV export) and answer history, Documents (folder hierarchy, SHA-256 deduplication status, job retries, editions/supersedes, previews), **RAG Playground**, **Permission Simulator**, workspace/department/user/role management, Data Sources policies, Analytics, Audit Log, and Google Drive integration screens. |
+| Backend (`apps/backend`) | Implemented | Express APIs, Prisma/PostgreSQL access, JWT/rotating refresh auth, permission gates (`PERMISSIONS` / `OWNER_PERMISSIONS`), durable PostgreSQL-backed ingestion queue (`DocumentIngestJob`), index cleanup/ACL-sync workers (`DocumentIndexCleanup`, `DocumentIndexOperation`), edition & supersession management, pre-release document context authorization, NL-to-SQL source/table/column/row authorization, append-only audit log, analytics, and Google Drive integration. |
+| Text AI (`apps/ai-service`) | Implemented | PDF, DOCX, XLSX, and TXT parsing with hidden-content/instruction sanitization; scanned-PDF OCR fallback; page-aware chunking; embeddings (`all-MiniLM-L6-v2`); Qdrant indexing; RBAC-filtered dense + BM25 + RRF + cross-encoder retrieval; Playground & Permission Simulator retrieval endpoints; JSON-isolated prompting, quote verification, supersession preference, and conflict citations; NL-to-SQL (`sqlglot` + read-only PostgreSQL execution); and document preview support. |
+| Visual AI (`apps/ai-service-visual`) | Optional implementation | ColPali page embeddings (`ekip_visual_documents_maxsim`) and Qwen2-VL question answering for scanned pages with active-version/ACL filtering, conflict detection, and document deletion. Included in the Docker Compose `ai` profile and requires GPU/model resources. |
+| PostgreSQL and Prisma | Integrated | Organization, workspace, department, user, custom role, document, document version, ingest job, index cleanup/operation, document folder & folder role access, data source & table/column/row policies, audit log, refresh/integration tokens, answer history, and progress models with migrations. |
+| Qdrant | Integrated | Vector storage and retrieval for text chunks (`ekip_documents`) and visual pages (`ekip_visual_documents`, `ekip_visual_documents_maxsim`). |
 | Ollama | Integrated | Local text generation using the configured `llama3.2:3b` model. |
-| Local development and Compose | Configured | Local run instructions and Docker Compose services, health checks, and persistent volumes are documented. |
-| Continuous integration | Configured | GitHub Actions runs frontend lint/build, a backend lint step, AI-service lint, and a selected set of AI tests. See [CI workflow](.github/workflows/ci.yml). |
+| Evaluation & Demo Corpus | Implemented | Mixed-format demo corpus (`apps/ai-service/tests/fixtures/demo_corpus/`), evaluation harness (`evaluate.py`, `compare_metrics.py`), baseline fixtures (`question_set.json`, `question_set_versions.json`), and PR regression gate. |
+| Local development and Compose | Configured | Local run instructions and Docker Compose services, health checks, internal-only DB/vector ports by default (`docker-compose.dev.yml` for host access), and persistent volumes. |
+| Continuous integration | Configured | GitHub Actions runs core lint/tests (`ci.yml`), RAG evaluation fixture regressions (`ci_eval.yml`), NL-to-SQL fixture checks (`nl-to-sql-ci.yml`), and visual AI tests (`visual-ci.yml`). |
 
 ## Implemented user flows
 
@@ -44,27 +45,12 @@ production-hardened service.
    organization-wide or department-scoped. The Manage Users page groups
    accounts under their primary department. Department operations include
    validation and safeguards for default or in-use departments.
-3. **Document ingestion:** users with upload permission can submit PDF, DOCX,
-   XLSX, or TXT files. The backend forwards files for processing; the AI
-   service extracts content, chunks it, creates embeddings, and indexes it
-   with organization, workspace, department, and role access metadata.
-   Processing stages and indexing progress are reported to the backend.
-   Document access selectors show organization-wide roles and only the
-   department-specific roles matching the target department; Owner access is
-   included and locked in the UI.
-4. **Question answering:** the backend derives authorization context from the
-   authenticated user. The AI service filters document retrieval by that
-   context, combines dense and sparse search, reranks passages, generates an
-   answer with Ollama, returns citations, and reports search stages to the
-   backend.
-5. **History and source review:** answer history is associated with the
-   requesting user. The application provides text citations and PDF/page
-   preview support when the source original is retained.
-6. **Google Drive:** users with the required permissions can connect Drive and
-   import individual files or folders. Imported files use EKIP role-based
-   access selection; Drive's existing sharing permissions are not preserved.
-7. **Optional visual processing:** scanned documents can use the separate
-   visual pipeline where its service, models, and hardware are available.
+3. **Document ingestion & lifecycle:** users with upload permission can submit PDF, DOCX, XLSX, or TXT files (or folders). Uploads queue durable PostgreSQL indexing jobs (`202 Accepted`) with SHA-256 deduplication and clean replacement, hidden-content/instruction sanitization, edition numbering (`DocumentVersion`), **Supersedes** linking, durable ACL-revision sync across Qdrant collections, and full cleanup on deletion.
+4. **Question answering (Documents & SQL):** Ask supports both authorized document RAG and external PostgreSQL NL-to-SQL. Document retrieval filters by organization, workspace, department, role, and active version before scoring; text and visual pipelines recheck PostgreSQL grants and context access versions before releasing answers; and conflicting authorized editions are both cited with abstention.
+5. **RAG Playground & Permission Simulator:** authorized admins can debug Dense/BM25/RRF/Reranker stages and per-run tuning in **RAG Playground** (intersecting caller and target role access) or inspect document eligibility and exclusion reasons with zero LLM calls in **Permission Simulator**.
+6. **History, audit, analytics & source review:** answer history persists document and SQL results per user (with read-time document access filtering). An append-only audit log tracks system activity (`audit:view`), query analytics charts 7-day search counts, and previews enforce current permissions without browser caching on rendered page images.
+7. **Google Drive:** users with the required permissions can connect Drive and import individual files or folders into the durable ingestion queue using EKIP department and role assignments; Drive's own sharing permissions are not mirrored.
+8. **Optional visual processing:** scanned documents can use the separate visual pipeline (`ekip_visual_documents_maxsim` + `Qwen2-VL`) where its service, models, and GPU hardware are available.
 
 ## Authorization and product boundaries
 
@@ -86,59 +72,25 @@ production-hardened service.
 
 ## Testing and verification status
 
-The repository includes backend tests for authentication, department
-management, Google Drive integration behavior, department-scoped role
-assignment, and document authorization. AI tests cover selected endpoint
-behavior, parsing, chunking, citations, generation grounding, retrieval
-authorization, OCR behavior, and RBAC isolation.
+The repository includes backend Jest/supertest suites (`apps/backend/tests/`), frontend `oxlint`/build checks and Node unit tests (`apps/frontend/tests/`), text AI unit and integration tests (`apps/ai-service/tests/`), visual AI tests (`apps/ai-service-visual/tests/`), and the RAG evaluation harness (`evaluate.py`, `test_evaluate.py`).
 
-Latest local checks for the scoped-role and document-access changes:
+Configured CI workflows cover:
 
-- `npm test -- --runInBand` from `apps/backend` — passed, 38 tests across 5
-  suites.
-- `npm run build` from `apps/frontend` — passed.
-- `npm run lint` from `apps/frontend` — completed with warnings; no errors.
-- `npx prisma validate --schema src/prisma/schema.prisma` from `apps/backend`
-  — passed.
-- `npx prisma migrate deploy --schema src/prisma/schema.prisma` from
-  `apps/backend` — passed; the local database reported all migrations
-  applied.
+- **Core CI** ([`ci.yml`](.github/workflows/ci.yml)): text AI `flake8` lint and full `pytest tests`; PostgreSQL schema and query integration tests; backend `oxlint` lint and Jest suite against PostgreSQL with Prisma migrations; and frontend `oxlint` lint and Vite build.
+- **RAG Evaluation** ([`ci_eval.yml`](.github/workflows/ci_eval.yml)): `test_evaluate.py`, `evaluate.py` baseline regression checks (`question_set.json`), and versioned/conflict citation checks (`question_set_versions.json`).
+- **NL-to-SQL CI** ([`nl-to-sql-ci.yml`](.github/workflows/nl-to-sql-ci.yml)): mock-model SQL scoring against PostgreSQL fixtures and SQL ask tests.
+- **Visual AI CI** ([`visual-ci.yml`](.github/workflows/visual-ci.yml)): CPU-installed pytest suite for `apps/ai-service-visual/tests`.
 
-These are local checks, not a claim that CI or production deployment was run.
-
-The configured CI checks are narrower than the full test inventory:
-
-- Frontend lint and production build.
-- A backend lint command that is configured to skip when no lint script is
-  available; the current backend `package.json` does not define a lint script.
-- AI-service flake8 checks on service code.
-- Four explicitly selected AI pytest files: ask endpoint, citation extractor,
-  ingest endpoint, and PDF parser OCR. This is not the entire AI test suite.
-
-Some AI tests or demo-style files require live Qdrant/Ollama services or
-additional setup. Consult the [README test instructions](README.md#tests-and-checks)
-and [AI Handbook](docs/08_AI_Handbook.md) before running the broader suite.
-This progress update was based on repository inspection; no test results are
-claimed here.
+Some AI tests or demo scripts require live Qdrant/Ollama services or additional setup. Consult the [LOCAL_RUNNING test guide](LOCAL_RUNNING.md#tests) and [AI Handbook](docs/08_AI_Handbook.md) before running live integration suites. This progress update is based on repository inspection of commit `2a4b38a`; no live test execution is claimed in this document.
 
 ## Known limitations and remaining work
 
-1. **Production operations:** production deployment guidance for a chosen
-   environment, structured operational logging, metrics, alerting, and
-   tested backup/restore procedures remain incomplete.
-2. **Test depth:** expand backend, frontend, and AI integration coverage,
-   especially realistic multi-tenant and role/department isolation scenarios.
-   Add repeatable retrieval and answer-quality evaluations with measurable
-   acceptance criteria.
-3. **Visual pipeline:** validate supported GPU/runtime configurations,
-   resource use, timeouts, and failure behavior; add durable integration and
-   quality tests. Text-only startup and use should remain straightforward
-   when GPU resources are unavailable.
-4. **Integration and UX:** continue improving Google Drive error handling,
-   guidance, and document access selection and user lifecycle workflows.
-5. **Security and operations:** review security controls and operational
-   limits before production use. Keep secrets out of source control and use
-   the setup guidance for local configuration.
+Phase 1 (trustworthy foundation: evaluation harness, RBAC isolation, demo corpus, RAG Playground, Permission Simulator, pre-release access rechecks, ingest/prompt sanitization, durable indexing queue, deduplication/replacement, editions/conflicts, and deletion/revocation propagation) is implemented in this branch. Remaining work is tracked in [EKIP_Documentation_and_Update_Plan.md](docs/EKIP_Documentation_and_Update_Plan.md) and [11_Project_Roadmap.md](docs/11_Project_Roadmap.md):
+
+1. **Retrieval & answer upgrades (Phase 2):** contextual retrieval, structure-aware/parent-child chunking, table-aware extraction, persistent sparse indexes, confidence/retry, claim verification, region highlights, multi-thread chat with streaming/sharing, and unified document+SQL routing.
+2. **Governance & connectors (Phase 3):** PII masking, SSO/SCIM, request access, document approval workflows, scheduled Drive sync with permission mirroring, and additional connectors.
+3. **Production operations (Phase 3):** backup/restore drills, structured metrics/alerting, air-gapped packaging with no-egress verification, scoped public REST API, and head-to-head benchmarks.
+4. **Visual pipeline validation:** validate GPU/runtime memory and latency profiles on 6 GB targets and add durable live integration coverage.
 
 For setup, known limitations, and service requirements, see the [README](README.md).
 Related references: [system architecture](docs/05_System_Architecture.md),

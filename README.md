@@ -23,10 +23,12 @@
 
 | Feature | What it does |
 | --- | --- |
-| **Document Q&A** | Index PDF, DOCX, XLSX, and TXT files. Ask questions using a locally hosted model and follow citations back to the source. |
-| **Workspace administration** | Manage users, departments, and custom organization-wide or department-scoped roles. |
+| **Document Q&A** | Upload PDF, DOCX, XLSX, and TXT files into durable indexing jobs with SHA-256 deduplication, clean version replacement, edition tracking, and conflict-aware citations. |
+| **Natural-language SQL** | Ask plain-language questions against authorized external PostgreSQL sources with table, column, and row-level policies, read-only execution, charts, and CSV export. |
+| **Workspace & RBAC administration** | Manage users, departments, document folders, custom organization-wide or department-scoped roles, query analytics, and an append-only audit log. |
+| **RAG debugging & simulation** | Inspect retrieval/reranking traces in the **RAG Playground** and test document eligibility without LLM calls in the **Permission Simulator**. |
 | **Google Drive import** | Bring supported files into EKIP with Google OAuth. Imported copies use the access rules you assign in EKIP. |
-| **Scanned PDFs** | Add the optional visual service to index scanned pages and answer questions about them. |
+| **Scanned PDFs** | Add the optional visual service (`ColPali` + `Qwen2-VL`) to index scanned pages and answer questions about retrieved page images. |
 
 Set up OAuth before importing from Drive. [Google Drive integration guide](docs/06_Backend_Handbook.md#google-drive-apis)
 
@@ -107,10 +109,11 @@ Open **[http://localhost:5173](http://localhost:5173)** when the services are re
 
 ## Try it
 
-1. **Sign up** to create a workspace, a default department, and its first Owner account.
+1. **Sign up** to create an organization, a workspace, a default department, and its first Owner account.
 2. **Upload a sample file** in **Documents**. Try a TXT file containing “The library is open Monday through Friday from 9 a.m. to 5 p.m.”
-3. **Ask a question** in **Search** once indexing finishes. Try “When is the library open?”
-4. **Open the citation** to check the source. PDF page previews are available when the original PDF is still available.
+3. **Ask a question** in **Ask** once the queued indexing job finishes. Try “When is the library open?”
+4. **Open the citation** to verify the source excerpt, edition label, or retained PDF page preview.
+5. **Inspect access or retrieval** (as an authorized admin) using **RAG Playground** or **Permission Simulator**.
 
 ## Architecture
 
@@ -127,12 +130,12 @@ flowchart LR
 
 | Path | Role | Local port |
 | --- | --- | ---: |
-| [`apps/frontend`](apps/frontend/) | Workspace UI | 5173 |
-| [`apps/backend`](apps/backend/) | Authentication, access control, and document APIs | 5000 |
-| [`apps/ai-service`](apps/ai-service/) | Ingestion, retrieval, generation, and citations | 8000 |
-| [`apps/ai-service-visual`](apps/ai-service-visual/) | Optional scanned-page embeddings and Q&A | 8001 |
+| [`apps/frontend`](apps/frontend/) | Workspace UI (Ask, Documents, Admin, Playground, Simulator) | 5173 |
+| [`apps/backend`](apps/backend/) | Authentication, RBAC, durable ingestion/ACL workers, and APIs | 5000 |
+| [`apps/ai-service`](apps/ai-service/) | Ingestion, sanitization, hybrid retrieval, citations, and NL-to-SQL | 8000 |
+| [`apps/ai-service-visual`](apps/ai-service-visual/) | Optional scanned-page embeddings and visual Q&A | 8001 |
 
-Explore the AI service's experimental PostgreSQL text-to-SQL pipeline in the [model benchmark](apps/ai-service/benchmarks/text_to_sql/README.md).
+Explore the RAG evaluation harness in [`baseline/README.md`](baseline/README.md) (`evaluate.py`, `compare_metrics.py`) and the PostgreSQL text-to-SQL benchmark in [`apps/ai-service/benchmarks/text_to_sql/README.md`](apps/ai-service/benchmarks/text_to_sql/README.md).
 
 ## Checks
 
@@ -142,20 +145,23 @@ Run these commands from the repository root with Node.js 20.19+ on the 20.x line
 npm --prefix apps/frontend ci
 npm --prefix apps/frontend run lint
 npm --prefix apps/frontend run build
+node --test apps/frontend/tests/*.test.js
 npm --prefix apps/backend ci
+npm --prefix apps/backend run lint
 npm --prefix apps/backend test
 ```
 
-The [local test guide](LOCAL_RUNNING.md#tests) has commands for Python unit tests and the visual service. The [CI workflow](.github/workflows/ci.yml) also runs PostgreSQL integration tests.
+The [local test guide](LOCAL_RUNNING.md#tests) has commands for Python unit tests, the evaluation harness, and the visual service. The [CI workflows](.github/workflows/ci.yml) also run PostgreSQL integration tests, RAG fixture regressions ([`ci_eval.yml`](.github/workflows/ci_eval.yml)), NL-to-SQL checks ([`nl-to-sql-ci.yml`](.github/workflows/nl-to-sql-ci.yml)), and visual AI tests ([`visual-ci.yml`](.github/workflows/visual-ci.yml)).
 
 ## Documentation
 
 | Start here | Covers |
 | --- | --- |
+| [Features](FEATURES.md) · [Project progress](PROJECT_PROGRESS.md) | Implemented capability inventory and verification status |
 | [Local setup](LOCAL_RUNNING.md) · [Deployment](docs/10_Deployment_Handbook.md) | Services, configuration, and troubleshooting |
 | [Project handbook](docs/01_Project_Handbook.md) · [Architecture](docs/05_System_Architecture.md) | Project goals and system design |
-| [Backend](docs/06_Backend_Handbook.md) · [AI](docs/08_AI_Handbook.md) | APIs, Google Drive setup, and document processing |
-| [Roadmap](docs/11_Project_Roadmap.md) · [Project progress](PROJECT_PROGRESS.md) | Planned work and implementation history |
+| [Backend](docs/06_Backend_Handbook.md) · [AI](docs/08_AI_Handbook.md) | APIs, Google Drive setup, RAG pipeline, and NL-to-SQL |
+| [Roadmap](docs/11_Project_Roadmap.md) · [Update plan](docs/EKIP_Documentation_and_Update_Plan.md) | Completed Phase 1 work and upcoming milestones |
 | [Contributing](CONTRIBUTING.md) | Development checks and pull requests |
 
 ## License

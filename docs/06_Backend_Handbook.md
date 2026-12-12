@@ -28,38 +28,43 @@ npx prisma migrate deploy --schema src/prisma/schema.prisma
 npm run dev
 ```
 
-The package scripts are `dev` (nodemon), `start` (Node), and `test` (Jest).
-Compose applies migrations before starting the backend container.
+The package scripts are `dev` (nodemon), `start` (Node), `test` (Jest),
+`lint` (oxlint), and `migrate:qdrant-roles` (Qdrant ACL backfill script). Compose
+applies migrations before starting the backend container.
 
 ## Authentication and roles
 
 The API uses signed access JWTs and rotating refresh tokens. The backend
 verifies access tokens and attaches user, organization, workspace, department,
-and role information to the request. Protected AI requests forward the
-validated identity context to the AI service.
+and role information to the request (`req.user`). Protected AI requests forward
+the validated identity context to the AI service.
 
-Roles defined in the backend Prisma schema:
+Authorization uses **named permissions** (`apps/backend/src/utils/permissions.js`)
+and an organization **Owner** flag (`is_owner`):
 
-| Role | Typical purpose |
-| --- | --- |
-| `Admin` | Organization administration and user/workspace management |
-| `Manager` | Authorized document and Google Drive operations |
-| `Employee` | Standard workspace access |
-| `Intern` | Restricted standard workspace access |
+- **Custom roles (`OrganizationRole`)**: Organization-wide or department-scoped
+  roles built from `PERMISSIONS` (`data:query`, `documents:search`,
+  `documents:upload`, `documents:delete`, `documents:reindex`,
+  `documents:manage_access`, `drive:connect`, `drive:import`, `users:manage`,
+  `roles:manage`, `departments:manage`, `workspace:manage`, `analytics:view`).
+- **Owner (`is_owner`)**: Protected organization owner created at signup; holds
+  `OWNER_PERMISSIONS` (all `PERMISSIONS` plus `audit:view`).
 
-Protected route groups apply authentication middleware. Admin endpoints also
-require the Admin role. Google Drive endpoints require Admin or Manager except
-the OAuth callback, whose identity is checked using signed OAuth state.
+Protected route groups apply `authenticate`, `requirePermission`, and
+`requireAnyPermission` middleware. The Google OAuth callback is the sole public
+exception on `/integrations`, checking identity via signed OAuth state.
 
-### Authentication endpoints
+### Authentication and role endpoints
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /organizations` | Create organization, initial workspace/department, and first Admin |
+| `POST /organizations` | Create organization, initial workspace/department, and Owner account |
 | `POST /auth/login` | Verify credentials and issue tokens |
 | `POST /auth/refresh` | Rotate a refresh token |
 | `POST /auth/logout` | Revoke a refresh token |
 | `GET /auth/me` | Return the authenticated user's identity |
+| `POST /auth/change-password` | Change current user's password |
+| `GET`, `POST /roles`, `PATCH`, `DELETE /roles/:id` | List or manage custom roles |
 
 Password policy and account lockout are enforced when setting credentials and
 logging in. Refresh tokens are stored hashed, and successful refresh replaces
@@ -69,11 +74,13 @@ the previous token.
 
 ### Admin APIs
 
-All `/admin` endpoints require an authenticated Admin:
+All `/admin` endpoints are permission-gated (`users:manage`, `workspace:manage`,
+`departments:manage`, `analytics:view`, `audit:view`):
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /admin/analytics/queries` | Organization query counts for recent days |
+| `GET /admin/audit`, `GET /admin/audit/export` | Paginated append-only audit log and CSV export (`audit:view`) |
 | `GET`, `POST /admin/users` | List or create users |
 | `PATCH /admin/users/:id` | Update user details |
 | `POST /admin/users/:id/reset-password` | Reset a user's password |
@@ -82,26 +89,41 @@ All `/admin` endpoints require an authenticated Admin:
 | `GET`, `POST /admin/workspaces` | List or create workspaces |
 | `GET /admin/workspaces/:workspaceId` | Workspace dashboard data |
 | `PATCH /admin/workspaces/:workspaceId` | Update workspace |
-| `GET`, `POST /admin/departments` | List or create departments |
+| `GET`, `POST /admin/departments`, `GET`, `PATCH`, `DELETE /admin/departments/:id` | Manage workspace departments |
+| `GET`, `POST /admin/data-sources`, `DELETE /admin/data-sources/:id` | Create, list, or delete external PostgreSQL data sources |
+| `POST /admin/data-sources/:id/test-connection` | Verify external PostgreSQL connectivity and read-only privileges |
+| `GET /admin/data-sources/:id/schema`, `POST .../schema/refresh` | Inspect or refresh external schema metadata |
+| `GET`, `PUT /admin/data-sources/:id/policy` | Configure table grants, column grants, and tenant row policies |
+| `POST /admin/data-sources/:id/activate`, `POST .../deactivate` | Enable or disable a data source for Ask queries |
 
-The backend enforces organization boundaries for administration. The frontend
-may expose only a subset of the backend's administrative controls.
+The backend enforces organization, workspace, and department boundaries for
+administration.
 
 ### AI and document APIs
 
-Protected `/ai` endpoints include:
+Protected `/ai` endpoints include (plus `POST /ai/ingestion-jobs/:id/progress`
+for internal AI-service job callbacks):
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /ai/ask` | Ask a question against authorized content |
+| `POST /ai/ask` | Query knowledge base (rechecks caller & context versions pre-release) |
+| `GET /ai/index-scope` | Return active document scope for retrieval |
+| `POST /ai/authorize-context` | Pre-generation PostgreSQL grant & access-version check |
+| `GET /ai/sql/sources`, `POST /ai/sql/ask` | List queryable PostgreSQL sources and run NL-to-SQL queries |
 | `POST /ai/ask/progress`, `GET /ai/ask/progress/:requestId` | Report/read answer progress |
-| `GET /ai/history`, `DELETE /ai/history` | List or clear the current user's answer history |
-| `POST /ai/ingest` | Upload and index a document |
-| `POST /ai/documents/:id/reindex` | Reprocess a retained document; Admin or Manager |
-| `GET /ai/documents` | List documents visible to the current user. Set `limit` to 1-100 (default 100). Send the response's `nextCursor` as `cursor` for the next page. A null cursor marks the last page. |
-| `GET /ai/documents/:id/preview` | Stream an authorized retained original |
-| `GET /ai/documents/:id/page-image/:page_num` | Stream a rendered visual-page image |
-| `DELETE /ai/documents/:id` | Delete an authorized document and indexed data |
+| `GET /ai/history`, `DELETE /ai/history` | List or clear the current user's document/SQL answer history |
+| `GET /ai/playground/options`, `POST /ai/playground`, `POST /ai/playground/authorize-context` | Role-scoped RAG Playground trace and context recheck |
+| `GET /ai/permission-simulator/options`, `POST /ai/permission-simulator` | Zero-LLM Permission Simulator eligibility and chunk check |
+| `POST /ai/ingest` | Upload a document (`202` queued job, or `200` on SHA-256 unchanged match) |
+| `POST /ai/documents/:id/reindex` | Queue a durable reindex job (`202`), preserving active version until publish |
+| `GET /ai/documents/:id/versions`, `PATCH /ai/documents/:id/supersedes` | List publication editions and set **Supersedes** target |
+| `PATCH /ai/documents/:id/access` | Update document role grants and enqueue ACL-revision sync |
+| `GET /ai/folders`, `PATCH /ai/folders/:id/access` | List document folders and update inherited folder access |
+| `POST /ai/documents/:id/progress` | Update document indexing progress |
+| `GET /ai/documents` | List documents visible to the current user (`limit` 1-100, `cursor` pagination) |
+| `GET /ai/documents/:id/preview` | Stream an authorized retained original (edition-checked) |
+| `GET /ai/documents/:id/page-image/:page_num` | Stream a rendered visual-page image (`Cache-Control` disabled) |
+| `DELETE /ai/documents/:id` | Delete document record and queue cleanup across Qdrant/files/images (`202` if async cleanup pending) |
 | `GET /ai/health` | Check the AI service connection |
 
 Uploads have a 50 MB limit. User and tenant fields come from the authenticated
@@ -118,8 +140,9 @@ and these backend routes:
 | `GET /integrations/google/connect` | Start OAuth connection |
 | `GET /integrations/google/callback` | OAuth redirect callback |
 | `GET /integrations/google/status` | Check connection status |
+| `GET /integrations/google/folders` | List Drive folders |
 | `GET /integrations/google/files` | List supported Drive files |
-| `POST /integrations/google/import` | Import files with EKIP role access |
+| `POST /integrations/google/import` | Import files into the durable ingestion queue with EKIP role access |
 | `DELETE /integrations/google/disconnect` | Remove the connection |
 
 Import accepts PDF, DOCX, XLSX, or TXT files. Drive sharing permissions are
@@ -183,8 +206,9 @@ npm ci
 npm test
 ```
 
-The test suite is in `apps/backend/tests`. Validate the Prisma schema with:
+The test suite is in `apps/backend/tests`. Run lint and Prisma schema validation with:
 
 ```powershell
+npm run lint
 npx prisma validate --schema src/prisma/schema.prisma
 ```
