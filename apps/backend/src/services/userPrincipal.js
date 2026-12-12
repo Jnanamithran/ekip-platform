@@ -9,7 +9,7 @@ const principalSelect = {
   role: {
     select: {
       id: true, name: true, permissions: true, is_owner: true, scope: true,
-      department_id: true, scope_review_required: true,
+      department_id: true, scope_review_required: true, position: true, org_id: true,
     },
   },
   department: {
@@ -44,6 +44,7 @@ function principalFromUser(user) {
     department_ids: [...departmentIds],
     authorized_department_ids: [...departmentIds].filter((id) => id !== user.department_id),
     role_id: user.role_id,
+    role_position: user.role.org_id === orgId ? user.role.position : null,
     role: isOwner ? 'Owner' : user.role.name,
     role_scope: user.role.scope,
     role_department_id: user.role.department_id,

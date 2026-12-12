@@ -1,8 +1,10 @@
 const axios = require('axios');
 const { timingSafeEqual } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { PrismaClient } = require('@prisma/client');
 const { documentAccessWhere } = require('../services/documentAuthorization');
 const { roleOptions, validId, validRoleSelection, resolveRole, toRbac } = require('../services/adminRetrievalScope');
+const { currentPrincipal, holdsPermissions } = require('../services/roleHierarchy');
 
 const prisma = new PrismaClient();
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
@@ -18,15 +20,27 @@ async function options(req, res) {
   }
 }
 
-async function documentVersions(caller, selected, ids) {
+async function documentVersions(db, caller, selected, ids) {
   if (!ids.length) return {};
-  const rows = await prisma.document.findMany({
+  const rows = await db.document.findMany({
     where: {
       id: { in: ids }, AND: [documentAccessWhere(caller), documentAccessWhere(selected)],
     },
     select: { id: true, access_version: true },
   });
   return Object.fromEntries(rows.map((row) => [row.id, row.access_version]));
+}
+
+async function readSelection(db, user, selection) {
+  const caller = await currentPrincipal(db, user);
+  if (!caller || !holdsPermissions(caller, ['roles:manage', 'documents:search'])) return null;
+  const selected = await resolveRole(db, caller, selection);
+  return selected && { caller, selected };
+}
+
+function stableScope(user) {
+  const rbac = toRbac(user);
+  return { ...rbac, department_ids: [...rbac.department_ids].sort() };
 }
 
 function hasServiceKey(header) {
@@ -45,9 +59,12 @@ async function authorizeContext(req, res) {
     return res.status(400).json({ error: 'Invalid playground authorization request' });
   }
   try {
-    const selected = await resolveRole(prisma, req.user, req.body);
-    if (!selected) return res.status(403).json({ error: 'Role or department is outside your playground access' });
-    return res.set('Cache-Control', 'no-store').json({ documents: await documentVersions(req.user, selected, ids) });
+    const documents = await prisma.$transaction(async (db) => {
+      const selection = await readSelection(db, req.user, req.body);
+      return selection && documentVersions(db, selection.caller, selection.selected, ids);
+    }, { isolationLevel: 'RepeatableRead' });
+    if (!documents) return res.status(403).json({ error: 'Choose a role below your role and within your playground access' });
+    return res.set('Cache-Control', 'no-store').json({ documents });
   } catch (error) {
     console.error('[playground] authorization failed:', error.message);
     return res.status(500).json({ error: 'Could not verify playground document access' });
@@ -74,10 +91,13 @@ async function run(req, res) {
     return res.status(400).json({ error: 'Choose a role and enter a query of up to 2000 characters' });
   }
   try {
-    const selected = await resolveRole(prisma, req.user, req.body);
-    if (!selected) return res.status(403).json({ error: 'Role or department is outside your playground access' });
+    const selection = await prisma.$transaction(
+      (db) => readSelection(db, req.user, req.body), { isolationLevel: 'RepeatableRead' }
+    );
+    if (!selection) return res.status(403).json({ error: 'Choose a role below your role and within your playground access' });
+    const { caller, selected } = selection;
     const response = await axios.post(`${AI_SERVICE_URL}/playground`, {
-      query, rbac: toRbac(selected), caller_rbac: toRbac(req.user),
+      query, rbac: toRbac(selected), caller_rbac: toRbac(caller),
       versioned_search: true,
       token: req.headers['x-ai-token'], settings: req.body.settings ?? {},
     }, {
@@ -87,9 +107,13 @@ async function run(req, res) {
     const versions = traceVersions(response.data);
     if (!versions) return res.status(502).json({ error: 'AI service returned an invalid playground trace' });
 
-    const currentSelection = await resolveRole(prisma, req.user, req.body);
     const ids = Object.keys(versions);
-    const current = currentSelection && await documentVersions(req.user, currentSelection, ids);
+    const current = await prisma.$transaction(async (db) => {
+      const fresh = await readSelection(db, caller, req.body);
+      if (!fresh || !isDeepStrictEqual(stableScope(caller), stableScope(fresh.caller)) ||
+          !isDeepStrictEqual(stableScope(selected), stableScope(fresh.selected))) return null;
+      return documentVersions(db, fresh.caller, fresh.selected, ids);
+    }, { isolationLevel: 'RepeatableRead' });
     if (!current || ids.some((id) => current[id] !== versions[id])) {
       return res.status(409).json({ error: 'Access changed while the playground was running. Run the query again.' });
     }

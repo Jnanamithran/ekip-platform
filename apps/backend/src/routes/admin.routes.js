@@ -43,12 +43,12 @@ router.delete('/data-sources/:id', requirePermission('workspace:manage'), delete
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
 router.get('/audit/export', requirePermission('audit:view'), exportAuditLogs);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
-router.post('/users', requirePermission('users:manage'), createUser);
+router.post('/users', createUser);
 router.get('/users', requirePermission('users:manage'), listUsers);
-router.patch('/users/:id', requirePermission('users:manage'), updateUser);
-router.post('/users/:id/reset-password', requirePermission('users:manage'), resetPassword);
-router.patch('/users/:id/deactivate', requirePermission('users:manage'), deactivateUser);
-router.patch('/users/:id/reactivate', requirePermission('users:manage'), reactivateUser);
+router.patch('/users/:id', updateUser);
+router.post('/users/:id/reset-password', resetPassword);
+router.patch('/users/:id/deactivate', deactivateUser);
+router.patch('/users/:id/reactivate', reactivateUser);
 
 router.post('/workspaces', requirePermission('workspace:manage'), createWorkspace);
 router.get('/workspaces', requirePermission('workspace:manage'), listWorkspaces);

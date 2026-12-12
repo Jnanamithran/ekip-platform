@@ -7,6 +7,7 @@ import {
   deleteOrganizationRole,
   getOrganizationRoles,
   getDepartments,
+  reorderOrganizationRole,
   updateOrganizationRole,
 } from "../lib/apiClient";
 import Button from "../components/ui/Button";
@@ -104,12 +105,16 @@ export default function RoleManagement() {
   const [departments, setDepartments] = useState([]);
   const [permissions, setPermissions] = useState([]);
   const [draft, setDraft] = useState(emptyDraft);
+  const [formOpen, setFormOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [deletingRole, setDeletingRole] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [draggedRole, setDraggedRole] = useState(null);
+  const [dropTarget, setDropTarget] = useState(null);
+  const [moving, setMoving] = useState(false);
 
   const manageableDepartments = departments.filter(
     (department) =>
@@ -119,7 +124,8 @@ export default function RoleManagement() {
   );
   const editingRole = roles.find((role) => role.id === draft.id);
   const roleScopeLocked = Boolean(
-    editingRole && (editingRole.member_count || editingRole.document_count)
+    editingRole && (editingRole.member_count || editingRole.document_count ||
+      editingRole.folder_count || editingRole.data_source_grant_count)
   );
 
   const load = useCallback(async () => {
@@ -142,6 +148,33 @@ export default function RoleManagement() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const canGrant = (permission) => isOrgOwner || user?.permissions?.includes(permission);
+
+  function canMove(from, to) {
+    return from >= 0 && from < roles.length && to >= 0 && to < roles.length && from !== to &&
+      Math.abs(roles[from].position - roles[to].position) === Math.abs(from - to) &&
+      roles.slice(Math.min(from, to), Math.max(from, to) + 1).every((role) => role.can_manage);
+  }
+
+  async function moveRole(from, to) {
+    setDraggedRole(null);
+    setDropTarget(null);
+    if (moving || !canMove(from, to)) return;
+    setMoving(true);
+    setError("");
+    setNotice("");
+    try {
+      await reorderOrganizationRole(roles[from].id, roles[to].id);
+      await load();
+      setNotice(`Role "${roles[from].name}" moved.`);
+    } catch (moveError) {
+      await load();
+      setError(moveError.message);
+    } finally {
+      setMoving(false);
+    }
+  }
 
   function togglePermission(permission) {
     setDraft((current) => ({
@@ -186,6 +219,7 @@ export default function RoleManagement() {
         setNotice(`Role "${draft.name}" created successfully.`);
       }
       setDraft(emptyDraft);
+      setFormOpen(false);
       await load();
     } catch (saveError) {
       setError(saveError.message);
@@ -195,10 +229,7 @@ export default function RoleManagement() {
   }
 
   function requestDelete(role) {
-    if (!isOrgOwner) {
-      setError("Only the organization Owner can delete roles.");
-      return;
-    }
+    if (!role.can_manage) return;
     setDeleteConfirm(role);
   }
 
@@ -233,11 +264,17 @@ export default function RoleManagement() {
   return (
     <PageTransition className="page-stack max-w-5xl">
       {/* Header */}
-      <div className="page-heading">
-        <h1 className="text-2xl font-semibold tracking-tight text-content">Organization roles & permissions</h1>
-        <p className="text-sm text-muted">
-          Create roles and configure exactly what permissions each role has — including managing departments, documents, users, and integrations.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="page-heading">
+          <h1 className="text-2xl font-semibold tracking-tight text-content">Organization roles & permissions</h1>
+          <p className="text-sm text-muted">
+            Higher roles can manage lower roles. Drag a handle or use the move buttons to change the order.
+          </p>
+        </div>
+        <Button type="button" disabled={loading || saving} onClick={() => {
+          setDraft(emptyDraft);
+          setFormOpen(true);
+        }}>Add role</Button>
       </div>
 
       {/* Global Alerts */}
@@ -259,11 +296,11 @@ export default function RoleManagement() {
       )}
 
       {/* Create / Edit Role Card */}
-      <Card className="p-4 sm:p-6">
+      {formOpen && <Card className="p-4 sm:p-6">
         <form onSubmit={save} className="flex flex-col gap-5">
           <div className="border-b border-line pb-2">
             <h2 className="text-base font-semibold text-content">
-              {draft.id ? `Edit role: ${draft.name}` : "Create a new role"}
+              {draft.id ? `Edit role: ${draft.name}` : "Add role"}
             </h2>
             <p className="text-xs text-muted">
               Define the role name and select the permissions granted to members with this role.
@@ -272,7 +309,7 @@ export default function RoleManagement() {
           {editingRole?.scope_review_required && (
             <div className="notice notice-error">
               This legacy role is quarantined until the organization Owner explicitly confirms its scope.
-              Reassign all users and document grants before resolving it.
+              Reassign all users and access grants before resolving it.
             </div>
           )}
 
@@ -328,6 +365,10 @@ export default function RoleManagement() {
                   disabled={roleScopeLocked}
                 >
                   <option value="">Select a department</option>
+                  {editingRole?.department_id && draft.department_id === editingRole.department_id &&
+                    !manageableDepartments.some(({ id }) => id === editingRole.department_id) && (
+                      <option value={editingRole.department_id}>{editingRole.department?.name}</option>
+                    )}
                   {manageableDepartments.map((department) => (
                     <option key={department.id} value={department.id}>{department.name}</option>
                   ))}
@@ -347,7 +388,8 @@ export default function RoleManagement() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               {Object.entries(groupedPermissions).map(([groupName, items]) => {
-                const allSelected = items.every((i) => draft.permissions.includes(i.permission));
+                const grantable = items.map(({ permission }) => permission).filter(canGrant);
+                const allSelected = grantable.every((permission) => draft.permissions.includes(permission));
 
                 return (
                   <div
@@ -360,13 +402,9 @@ export default function RoleManagement() {
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          toggleAllInGroup(
-                            items.map((i) => i.permission),
-                            !allSelected
-                          )
-                        }
-                        className="text-xs font-medium text-accent hover:underline"
+                        onClick={() => toggleAllInGroup(grantable, !allSelected)}
+                        disabled={!grantable.length}
+                        className="text-xs font-medium text-accent enabled:hover:underline disabled:opacity-50"
                       >
                         {allSelected ? "Deselect all" : "Select all"}
                       </button>
@@ -375,16 +413,21 @@ export default function RoleManagement() {
                     <div className="flex flex-col gap-2.5">
                       {items.map(({ permission, label, description }) => {
                         const isChecked = draft.permissions.includes(permission);
+                        const disabled = !canGrant(permission);
                         return (
                           <label
                             key={permission}
-                            className={`flex cursor-pointer items-start gap-2.5 rounded-md p-1.5 transition-colors duration-150 hover:bg-background ${
+                            title={disabled ? "You need this permission to grant it." : undefined}
+                            className={`flex items-start gap-2.5 rounded-md p-1.5 transition-colors duration-150 ${
+                              disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-background"
+                            } ${
                               isChecked ? "bg-subtle" : ""
                             }`}
                           >
                             <input
                               type="checkbox"
                               checked={isChecked}
+                              disabled={disabled}
                               onChange={() => togglePermission(permission)}
                               className="mt-0.5 size-4 shrink-0 accent-accent"
                             />
@@ -409,26 +452,20 @@ export default function RoleManagement() {
           </div>
 
           <div className="flex items-center gap-3 pt-3">
-            <Button type="submit" disabled={saving || !draft.name.trim()}>
+            <Button type="submit" disabled={saving || !draft.name.trim() || (draft.id && !editingRole?.can_manage)}>
               {saving ? "Saving…" : draft.id ? "Save role changes" : "Create role"}
             </Button>
-            {draft.id && (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setDraft(emptyDraft)}
-              >
-                Cancel
-              </Button>
-            )}
+            <Button type="button" variant="secondary" disabled={saving} onClick={() => setFormOpen(false)}>
+              Cancel
+            </Button>
           </div>
         </form>
-      </Card>
+      </Card>}
 
       {/* Roles List Card */}
       <Card className="divide-y divide-line overflow-hidden">
         <div className="border-b border-line px-5 py-3">
-          <h2 className="text-base font-semibold text-content">Existing organization roles</h2>
+          <h2 className="text-base font-semibold text-content">Role hierarchy</h2>
         </div>
 
         {loading ? (
@@ -436,11 +473,67 @@ export default function RoleManagement() {
         ) : roles.length === 0 ? (
           <p className="p-6 text-sm text-muted">No roles defined yet.</p>
         ) : (
-          roles.map((role) => (
-            <div
+          <ol className="divide-y divide-line">
+          {roles.map((role, index) => (
+            <li
               key={role.id}
-              className="flex flex-wrap items-start justify-between gap-4 p-5 transition-colors duration-150 hover:bg-background"
+              className={`flex flex-wrap items-start justify-between gap-4 p-5 transition-colors duration-150 ${
+                dropTarget === role.id ? "bg-accent/10 ring-1 ring-inset ring-accent" : "hover:bg-background"
+              }`}
+              onDragOver={(event) => {
+                if (moving || !canMove(roles.findIndex(({ id }) => id === draggedRole), index)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setDropTarget(role.id);
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setDropTarget(null);
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                moveRole(roles.findIndex(({ id }) => id === draggedRole), index);
+              }}
             >
+              <div className="flex shrink-0 flex-col items-center text-muted">
+                {role.can_manage ? (
+                  <>
+                    <span
+                      draggable={!moving}
+                      title={`Drag to move ${role.name}`}
+                      className="cursor-grab select-none px-2 text-xl active:cursor-grabbing"
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", role.id);
+                        setDraggedRole(role.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedRole(null);
+                        setDropTarget(null);
+                      }}
+                    >⠿</span>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        className="rounded px-1 enabled:hover:bg-subtle disabled:opacity-30"
+                        aria-label={`Move ${role.name} up`}
+                        disabled={moving || !canMove(index, index - 1)}
+                        onClick={() => moveRole(index, index - 1)}
+                      >↑</button>
+                      <button
+                        type="button"
+                        className="rounded px-1 enabled:hover:bg-subtle disabled:opacity-30"
+                        aria-label={`Move ${role.name} down`}
+                        disabled={moving || !canMove(index, index + 1)}
+                        onClick={() => moveRole(index, index + 1)}
+                      >↓</button>
+                    </div>
+                  </>
+                ) : (
+                  <span title={role.management_error} role="img" aria-label="Locked" className="mt-1 px-2">
+                    <span aria-hidden="true" className="relative mt-2 block h-2.5 w-3 rounded-sm border border-current before:absolute before:bottom-full before:left-0.5 before:h-1.5 before:w-1.5 before:rounded-t-full before:border before:border-b-0 before:border-current before:content-['']" />
+                  </span>
+                )}
+              </div>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-medium text-sm text-content">{role.name}</h3>
@@ -486,49 +579,39 @@ export default function RoleManagement() {
                 </div>
               </div>
 
-              {!role.is_owner && (
-                <div className="flex items-center gap-2 pt-1">
-                  {(!role.scope_review_required || isOrgOwner) &&
-                    (role.scope !== "department" ||
-                    isOrgOwner ||
-                    (user?.permissions?.includes("departments:manage") &&
-                      user?.department_ids?.includes(role.department_id))) && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      className="px-3 py-1 text-xs"
-                      onClick={() => {
-                        setDraft({
-                          id: role.id,
-                          name: role.name,
-                          permissions: role.permissions,
-                          scope: role.scope || "organization",
-                          department_id: role.department_id || "",
-                        });
-                        window.scrollTo({ top: 0, behavior: "smooth" });
-                      }}
-                    >
-                      Edit
-                    </Button>
-                  )}
+                <div className="flex items-center gap-2 pt-1" title={role.management_error ?? undefined}>
                   <Button
                     type="button"
                     variant="secondary"
-                    className={`px-3 py-1 text-xs hover:text-danger ${
-                      !isOrgOwner ? "opacity-50 cursor-not-allowed" : ""
-                    }`}
+                    className="px-3 py-1 text-xs"
+                    disabled={!role.can_manage || moving}
+                    onClick={() => {
+                      setDraft({
+                        id: role.id,
+                        name: role.name,
+                        permissions: role.permissions,
+                        scope: role.scope || "organization",
+                        department_id: role.department_id || "",
+                      });
+                      setFormOpen(true);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="px-3 py-1 text-xs enabled:hover:text-danger"
                     onClick={() => requestDelete(role)}
-                    disabled={!isOrgOwner}
+                    disabled={!role.can_manage || moving}
                   >
                     {deletingRole === role.id ? "Deleting…" : "Delete"}
                   </Button>
-                  {!isOrgOwner && (
-                    <span className="text-xs text-muted">Owner only</span>
-                  )}
                 </div>
-              )}
-            </div>
-          ))
+            </li>
+          ))}
+          </ol>
         )}
       </Card>
 
@@ -553,6 +636,12 @@ export default function RoleManagement() {
                 {deleteConfirm.document_count === 1 ? "" : "s"}. Reassign the document permissions before deleting it.
               </div>
             )}
+            {(deleteConfirm.folder_count > 0 || deleteConfirm.data_source_grant_count > 0) && (
+              <div className="rounded-md border border-line bg-surface p-3 text-xs text-danger">
+                Clear this role’s folder and data source grants before deleting it.
+              </div>
+            )}
+            {error && <p role="alert" className="text-sm text-danger">{error}</p>}
             <div className="flex flex-wrap justify-end gap-2 pt-2">
               <Button type="button" variant="secondary" onClick={cancelDelete}>
                 Cancel
@@ -564,12 +653,15 @@ export default function RoleManagement() {
                 disabled={
                   deletingRole === deleteConfirm.id ||
                   deleteConfirm.member_count > 0 ||
-                  deleteConfirm.document_count > 0
+                  deleteConfirm.document_count > 0 ||
+                  deleteConfirm.folder_count > 0 ||
+                  deleteConfirm.data_source_grant_count > 0
                 }
               >
                 {deletingRole === deleteConfirm.id
                   ? "Deleting…"
-                  : deleteConfirm.member_count > 0 || deleteConfirm.document_count > 0
+                  : deleteConfirm.member_count > 0 || deleteConfirm.document_count > 0 ||
+                      deleteConfirm.folder_count > 0 || deleteConfirm.data_source_grant_count > 0
                   ? "Reassign first"
                   : "Delete role"}
               </Button>

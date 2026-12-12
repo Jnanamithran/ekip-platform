@@ -39,13 +39,13 @@ integration('document authorization against PostgreSQL', () => {
       const workspace = await tx.workspace.create({ data: { org_id: org.id, name: 'Permission test' } });
       const department = await tx.department.create({ data: { workspace_id: workspace.id, name: 'Operations' } });
       const ownerRole = await tx.organizationRole.create({
-        data: { org_id: org.id, name: 'Owner', is_owner: true },
+        data: { org_id: org.id, name: 'Owner', is_owner: true, position: 2 },
       });
       const readerRole = await tx.organizationRole.create({
-        data: { org_id: org.id, name: 'Reader', permissions: ['documents:search'] },
+        data: { org_id: org.id, name: 'Reader', permissions: ['documents:search'], position: 1 },
       });
       const otherRole = await tx.organizationRole.create({
-        data: { org_id: org.id, name: 'Other', permissions: ['documents:search'] },
+        data: { org_id: org.id, name: 'Other', permissions: ['documents:search'], position: 0 },
       });
       const owner = await tx.user.create({ data: {
         email: `${randomUUID()}@example.test`, password_hash: 'fixture', role_id: ownerRole.id, department_id: department.id,
@@ -490,7 +490,7 @@ integration('document authorization against PostgreSQL', () => {
     await authorize(inherited, explicit, override.id).expect(200, { documents: { [explicit]: 1, [override.id]: 1 } });
     expect(await db.documentIndexOperation.findMany({ where: { org_id: org.id } }))
       .toMatchObject([{ document_id: inherited, kind: 'Access' }]);
-    await nextDocumentIndexOperation();
+    await nextDocumentIndexOperation({ org_id: org.id, workspace_id: workspace.id, document_id: inherited });
     expect(axios.post.mock.calls.map(([, { payload }]) => payload.allowed_role_ids))
       .toEqual([[otherRole.id], [otherRole.id], [otherRole.id]]);
   });

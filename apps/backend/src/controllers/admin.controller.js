@@ -2,8 +2,11 @@ const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 const crypto = require('crypto');
 const { validatePassword } = require('../utils/passwordPolicy');
-const { PERMISSIONS } = require('../utils/permissions');
 const audit = require('../utils/audit');
+const { isDeepStrictEqual } = require('node:util');
+const {
+  belowRole, belowUser, holdsPermissions, reject, hierarchyMutation, writeHierarchyAudit,
+} = require('../services/roleHierarchy');
 const { labelAuditResources } = require('../services/auditResourceLabels');
 const prisma = new PrismaClient();
 
@@ -30,13 +33,14 @@ function manageableDepartmentIds(user) {
 }
 
 // Finds a member only inside the caller's workspace.
-function findUserInWorkspace(id, user) {
+function findUserInWorkspace(db, id, user) {
   const departmentIds = manageableDepartmentIds(user);
-  return prisma.user.findFirst({
+  return db.user.findFirst({
     where: {
       id,
       department: {
         workspace_id: user.workspace_id,
+        workspace: { org_id: user.org_id },
         ...(departmentIds && { id: { in: departmentIds } }),
       },
     },
@@ -44,11 +48,14 @@ function findUserInWorkspace(id, user) {
       id: true,
       email: true,
       role_id: true,
+      owned_organization: { select: { id: true } },
       role: {
         select: {
           id: true,
           name: true,
           is_owner: true,
+          position: true,
+          org_id: true,
           permissions: true,
           scope: true,
           department_id: true,
@@ -60,27 +67,29 @@ function findUserInWorkspace(id, user) {
     },
   });
 }
-function permissionsWithinActor(permissions, req) {
-  return req.user.is_owner ||
-    permissions.every((permission) => req.user.permissions.includes(permission));
+
+const userMutation = (action, mutate) => hierarchyMutation(prisma, {
+  permission: 'users:manage', action, type: 'user', conflict: 'A user with that email already exists',
+}, mutate);
+
+function roleAssignment(role) {
+  return { role_id: role.id, position: role.position };
 }
 
-async function findAssignableRole(roleId, orgId) {
-  return prisma.organizationRole.findFirst({
-    where: {
-      id: roleId,
-      org_id: orgId,
-      is_owner: false,
-      scope_review_required: false,
-    },
-    select: {
-      id: true,
-      name: true,
-      permissions: true,
-      scope: true,
-      department_id: true,
-    },
-  });
+async function findAssignableRole(db, user, roleId, attempt) {
+  if (typeof roleId !== 'string' || !roleId || roleId.length > 128) reject(400, 'Choose a role to assign');
+  attempt.after = { role_id: roleId, position: null };
+  const role = await db.organizationRole.findFirst({ where: { id: roleId, org_id: user.org_id } });
+  if (!role) reject(404, 'Role not found');
+  attempt.after = roleAssignment(role);
+  if (role.scope_review_required) reject(404, 'Role not found');
+  if (role.is_owner || !belowRole(user, role)) {
+    reject(403, 'You can only assign available roles below your own role');
+  }
+  if (!holdsPermissions(user, role.permissions)) {
+    reject(403, 'You cannot assign a role with permissions you do not have');
+  }
+  return role;
 }
 
 function validateRoleAssignment(role, departmentId, req) {
@@ -108,118 +117,107 @@ function validateManagedDepartment(departmentId, req) {
   return null;
 }
 
-async function isOrganizationOwner(userId, orgId) {
-  const organization = await prisma.organization.findFirst({
-    where: { id: orgId, owner_user_id: userId },
-    select: { id: true },
-  });
-  return Boolean(organization);
+async function managedUser(db, req, attempt, ownerError) {
+  const actor = req.user;
+  const target = await findUserInWorkspace(db, req.params.id, actor);
+  if (!target) reject(404, 'User not found');
+  attempt.before = roleAssignment(target.role);
+  if (target.owned_organization?.id === actor.org_id || target.role.is_owner) reject(403, ownerError);
+  if (!belowUser(actor, { org_id: target.role.org_id, role_position: target.role.position })) {
+    reject(403, 'You can only manage users below your own role');
+  }
+  return target;
 }
 
 // POST /admin/users
-async function createUser(req, res) {
-  try {
-    const { email, password, role_id: roleId, department_id: departmentId, additional_department_ids: additionalDepartmentIds } = req.body || {};
+const createUser = userMutation('role.assign', async (db, req, attempt) => {
+  const { email, password, role_id: roleId, department_id: departmentId, additional_department_ids: additionalDepartmentIds } = req.body || {};
 
-    if (![email, password, roleId, departmentId].every((v) => typeof v === 'string' && v)) {
-      return res.status(400).json({
-        error: 'email, password, role_id and department_id are required',
-      });
-    }
-    if (!EMAIL_RE.test(email)) {
-      return res.status(400).json({ error: 'Invalid email address' });
-    }
-    const passwordErrors = validatePassword(password);
-    if (passwordErrors.length) {
-      return res.status(400).json({ error: passwordErrors.join(' '), code: 'WEAK_PASSWORD' });
-    }
-    const [department, role] = await Promise.all([
-      prisma.department.findFirst({
-        where: { id: departmentId, workspace: { id: req.user.workspace_id, org_id: req.user.org_id } },
-        select: { id: true },
-      }),
-      findAssignableRole(roleId, req.user.org_id),
-    ]);
-    if (!department) {
-      return res.status(404).json({ error: 'Department not found' });
-    }
-    const departmentAccessError = validateManagedDepartment(department.id, req);
-    if (departmentAccessError) return res.status(403).json({ error: departmentAccessError });
-    if (!role) {
-      return res.status(404).json({ error: 'Role not found' });
-    }
-    const assignmentError = validateRoleAssignment(role, department.id, req);
-    if (assignmentError) return res.status(403).json({ error: assignmentError });
-    if (!permissionsWithinActor(role.permissions, req)) {
-      return res.status(403).json({ error: 'You cannot assign a role with permissions you do not have' });
-    }
-
-    let normalizedAdditionalIds = [];
-    if (additionalDepartmentIds !== undefined) {
-      if (!Array.isArray(additionalDepartmentIds) || additionalDepartmentIds.some((id) => typeof id !== 'string' || !id)) {
-        return res.status(400).json({ error: 'additional_department_ids must be an array of department IDs' });
-      }
-      normalizedAdditionalIds = [...new Set(additionalDepartmentIds.filter((id) => id !== departmentId))];
-      const inaccessibleDepartment = normalizedAdditionalIds.find(
-        (id) => validateManagedDepartment(id, req)
-      );
-      if (inaccessibleDepartment) {
-        return res.status(403).json({ error: 'You cannot grant access to departments outside your scope' });
-      }
-      if (normalizedAdditionalIds.length) {
-        const validDepartments = await prisma.department.findMany({
-          where: { id: { in: normalizedAdditionalIds }, workspace: { id: req.user.workspace_id, org_id: req.user.org_id } },
-          select: { id: true },
-        });
-        if (validDepartments.length !== normalizedAdditionalIds.length) {
-          return res.status(404).json({ error: 'One or more additional departments were not found' });
-        }
-      }
-    }
-
-    const password_hash = await bcrypt.hash(password, 10);
-
-    const user = await prisma.user.create({
-      data: {
-        email: email.trim().toLowerCase(),
-        password_hash,
-        role_id: role.id,
-        department_id: department.id,
-        authorized_departments: {
-          create: normalizedAdditionalIds.map((id) => ({ department_id: id })),
-        },
-      },
-      select: {
-        id: true,
-        email: true,
-        role_id: true,
-        role: { select: { id: true, name: true } },
-        department_id: true,
-        authorized_departments: { select: { department_id: true } },
-        active: true,
-      },
-    });
-
-    await audit.log(req, 'user.create', { type: 'user', id: user.id });
-    res.status(201).json({
-      user: {
-        ...user,
-        additional_department_ids: user.authorized_departments.map((grant) => grant.department_id),
-        role: role.name,
-        role_is_owner: false,
-        role_scope: role.scope,
-        role_department_id: role.department_id,
-      },
-    });
-  } catch (err) {
-    // P2002 = unique constraint failed (email already exists)
-    if (err.code === 'P2002') {
-      return res.status(409).json({ error: 'A user with that email already exists' });
-    }
-    console.error(err);
-    res.status(500).json({ error: 'Something went wrong' });
+  if (![email, password, roleId, departmentId].every((v) => typeof v === 'string' && v)) {
+    reject(400, 'email, password, role_id and department_id are required');
   }
-}
+  if (!EMAIL_RE.test(email)) {
+    reject(400, 'Invalid email address');
+  }
+  const passwordErrors = validatePassword(password);
+  if (passwordErrors.length) {
+    reject(400, passwordErrors.join(' '), { code: 'WEAK_PASSWORD' });
+  }
+  const [department, role] = await Promise.all([
+    db.department.findFirst({
+      where: { id: departmentId, workspace: { id: req.user.workspace_id, org_id: req.user.org_id } },
+      select: { id: true },
+    }),
+    findAssignableRole(db, req.user, roleId, attempt),
+  ]);
+  if (!department) {
+    reject(404, 'Department not found');
+  }
+  const departmentAccessError = validateManagedDepartment(department.id, req);
+  if (departmentAccessError) reject(403, departmentAccessError);
+  const assignmentError = validateRoleAssignment(role, department.id, req);
+  if (assignmentError) reject(403, assignmentError);
+
+  let normalizedAdditionalIds = [];
+  if (additionalDepartmentIds !== undefined) {
+    if (!Array.isArray(additionalDepartmentIds) || additionalDepartmentIds.some((id) => typeof id !== 'string' || !id)) {
+      reject(400, 'additional_department_ids must be an array of department IDs');
+    }
+    normalizedAdditionalIds = [...new Set(additionalDepartmentIds.filter((id) => id !== departmentId))];
+    const inaccessibleDepartment = normalizedAdditionalIds.find(
+      (id) => validateManagedDepartment(id, req)
+    );
+    if (inaccessibleDepartment) {
+      reject(403, 'You cannot grant access to departments outside your scope');
+    }
+    if (normalizedAdditionalIds.length) {
+      const validDepartments = await db.department.findMany({
+        where: { id: { in: normalizedAdditionalIds }, workspace: { id: req.user.workspace_id, org_id: req.user.org_id } },
+        select: { id: true },
+      });
+      if (validDepartments.length !== normalizedAdditionalIds.length) {
+        reject(404, 'One or more additional departments were not found');
+      }
+    }
+  }
+
+  const password_hash = await bcrypt.hash(password, 10);
+
+  const user = await db.user.create({
+    data: {
+      email: email.trim().toLowerCase(),
+      password_hash,
+      role_id: role.id,
+      department_id: department.id,
+      authorized_departments: {
+        create: normalizedAdditionalIds.map((id) => ({ department_id: id })),
+      },
+    },
+    select: {
+      id: true,
+      email: true,
+      role_id: true,
+      role: { select: { id: true, name: true } },
+      department_id: true,
+      authorized_departments: { select: { department_id: true } },
+      active: true,
+    },
+  });
+
+  attempt.resource.id = user.id;
+  await writeHierarchyAudit(db, req, attempt);
+  await audit.write(db, req, 'user.create', attempt.resource);
+  return { status: 201, body: {
+    user: {
+      ...user,
+      additional_department_ids: user.authorized_departments.map((grant) => grant.department_id),
+      role: role.name,
+      role_is_owner: false,
+      role_scope: role.scope,
+      role_department_id: role.department_id,
+    },
+  } };
+});
 // GET /admin/users
 // Optional filters: ?department_id=...&role_id=...&limit=50&offset=0
 async function listUsers(req, res) {
@@ -250,9 +248,12 @@ async function listUsers(req, res) {
           id: true,
           email: true,
           role_id: true,
+          owned_organization: { select: { id: true } },
           role: {
             select: {
               id: true,
+              org_id: true,
+              position: true,
               name: true,
               is_owner: true,
               scope: true,
@@ -272,7 +273,7 @@ async function listUsers(req, res) {
     ]);
 
     res.json({
-      users: users.map(({ role, authorized_departments, ...user }) => ({
+      users: users.map(({ role, owned_organization, authorized_departments, ...user }) => ({
         ...user,
         additional_department_ids: (authorized_departments || []).map((grant) => grant.department_id),
         additional_departments: (authorized_departments || []).map((grant) => ({
@@ -284,6 +285,8 @@ async function listUsers(req, res) {
         role_scope: role.scope,
         role_department_id: role.department_id,
         role_department: role.department?.name ?? null,
+        can_manage: !role.is_owner && owned_organization?.id !== req.user.org_id &&
+          belowUser(req.user, { org_id: role.org_id, role_position: role.position }),
       })),
       total,
       limit,
@@ -429,203 +432,147 @@ async function updateWorkspace(req, res) {
 }
 
 // PATCH /admin/users/:id
-async function updateUser(req, res) {
-  try {
-    const target = await findUserInWorkspace(req.params.id, req.user);
-    if (!target) return res.status(404).json({ error: 'User not found' });
+const updateUserAction = (req) => req.body?.role_id === undefined ? 'user.update' : 'role.assign';
+const updateUser = userMutation(updateUserAction, async (db, req, attempt) => {
+  const target = await managedUser(db, req, attempt, 'The organization Owner account cannot be changed here');
+  const { email, role_id: roleId, department_id: departmentId, additional_department_ids: additionalDepartmentIds } = req.body || {};
+  const data = {};
 
-    if (await isOrganizationOwner(target.id, req.user.org_id)) {
-      return res.status(403).json({ error: 'The organization Owner account cannot be changed here' });
+  if (email !== undefined) {
+    if (typeof email !== 'string' || !EMAIL_RE.test(email)) {
+      reject(400, 'Invalid email address');
     }
+    data.email = email.trim().toLowerCase();
+  }
 
-    const { email, role_id: roleId, department_id: departmentId, additional_department_ids: additionalDepartmentIds } = req.body || {};
-    const data = {};
+  let nextRole = target.role;
+  if (roleId !== undefined) {
+    nextRole = await findAssignableRole(db, req.user, roleId, attempt);
+    data.role_id = nextRole.id;
+  }
 
-    if (email !== undefined) {
-      if (typeof email !== 'string' || !EMAIL_RE.test(email)) {
-        return res.status(400).json({ error: 'Invalid email address' });
-      }
-      data.email = email.trim().toLowerCase();
+  if (departmentId !== undefined) {
+    const dept = await db.department.findFirst({
+      where: { id: departmentId, workspace: { id: req.user.workspace_id, org_id: req.user.org_id } },
+    });
+    if (!dept) reject(404, 'Department not found');
+    const departmentAccessError = validateManagedDepartment(dept.id, req);
+    if (departmentAccessError) reject(403, departmentAccessError);
+    data.department_id = departmentId;
+    data.authorized_departments = { deleteMany: { department_id: departmentId } };
+  }
+
+  const assignmentError = validateRoleAssignment(
+    nextRole,
+    departmentId !== undefined ? departmentId : target.department_id,
+    req
+  );
+  if (assignmentError) reject(403, assignmentError);
+
+  if (additionalDepartmentIds !== undefined) {
+    if (!Array.isArray(additionalDepartmentIds) || additionalDepartmentIds.some((id) => typeof id !== 'string' || !id)) {
+      reject(400, 'additional_department_ids must be an array of department IDs');
     }
-
-    let nextRole = target.role;
-    if (roleId !== undefined) {
-      if (target.id === req.user.user_id) {
-        return res.status(400).json({ error: 'You cannot change your own role' });
-      }
-      const role = await findAssignableRole(roleId, req.user.org_id);
-      if (!role) return res.status(404).json({ error: 'Role not found' });
-      nextRole = role;
-      if (!permissionsWithinActor(role.permissions, req)) {
-        return res.status(403).json({ error: 'You cannot assign a role with permissions you do not have' });
-      }
-      data.role_id = role.id;
-    }
-
-    if (departmentId !== undefined) {
-      const dept = await prisma.department.findFirst({
-        where: { id: departmentId, workspace: { id: req.user.workspace_id, org_id: req.user.org_id } },
-      });
-      if (!dept) return res.status(404).json({ error: 'Department not found' });
-      const departmentAccessError = validateManagedDepartment(dept.id, req);
-      if (departmentAccessError) return res.status(403).json({ error: departmentAccessError });
-      data.department_id = departmentId;
-      data.authorized_departments = { deleteMany: { department_id: departmentId } };
-    }
-
-    const assignmentError = validateRoleAssignment(
-      nextRole,
-      departmentId !== undefined ? departmentId : target.department_id,
-      req
+    const primaryDepartmentId = departmentId !== undefined ? departmentId : target.department_id;
+    const normalizedAdditionalIds = [...new Set(additionalDepartmentIds.filter((id) => id !== primaryDepartmentId))];
+    const inaccessibleDepartment = normalizedAdditionalIds.find(
+      (id) => validateManagedDepartment(id, req)
     );
-    if (assignmentError) return res.status(403).json({ error: assignmentError });
-
-    if (additionalDepartmentIds !== undefined) {
-      if (!Array.isArray(additionalDepartmentIds) || additionalDepartmentIds.some((id) => typeof id !== 'string' || !id)) {
-        return res.status(400).json({ error: 'additional_department_ids must be an array of department IDs' });
-      }
-      const primaryDepartmentId = departmentId !== undefined ? departmentId : target.department_id;
-      const normalizedAdditionalIds = [...new Set(additionalDepartmentIds.filter((id) => id !== primaryDepartmentId))];
-      const inaccessibleDepartment = normalizedAdditionalIds.find(
-        (id) => validateManagedDepartment(id, req)
-      );
-      if (inaccessibleDepartment) {
-        return res.status(403).json({ error: 'You cannot grant access to departments outside your scope' });
-      }
-      if (normalizedAdditionalIds.length) {
-        const validDepartments = await prisma.department.findMany({
-          where: { id: { in: normalizedAdditionalIds }, workspace: { id: req.user.workspace_id, org_id: req.user.org_id } },
-          select: { id: true },
-        });
-        if (validDepartments.length !== normalizedAdditionalIds.length) {
-          return res.status(404).json({ error: 'One or more additional departments were not found' });
-        }
-      }
-      data.authorized_departments = {
-        deleteMany: {},
-        create: normalizedAdditionalIds.map((id) => ({ department_id: id })),
-      };
+    if (inaccessibleDepartment) {
+      reject(403, 'You cannot grant access to departments outside your scope');
     }
-
-    if (!Object.keys(data).length) {
-      return res.status(400).json({ error: 'Nothing to update' });
+    if (normalizedAdditionalIds.length) {
+      const validDepartments = await db.department.findMany({
+        where: { id: { in: normalizedAdditionalIds }, workspace: { id: req.user.workspace_id, org_id: req.user.org_id } },
+        select: { id: true },
+      });
+      if (validDepartments.length !== normalizedAdditionalIds.length) {
+        reject(404, 'One or more additional departments were not found');
+      }
     }
+    data.authorized_departments = {
+      deleteMany: {},
+      create: normalizedAdditionalIds.map((id) => ({ department_id: id })),
+    };
+  }
 
-    const user = await prisma.user.update({
-      where: { id: target.id },
-      data,
-      select: {
-        id: true,
-        email: true,
-        role_id: true,
-        role: {
-          select: {
-            id: true,
-            name: true,
-            is_owner: true,
-            scope: true,
-            department_id: true,
-            department: { select: { name: true } },
-          },
+  if (!Object.keys(data).length) {
+    reject(400, 'Nothing to update');
+  }
+
+  const user = await db.user.update({
+    where: { id: target.id },
+    data,
+    select: {
+      id: true,
+      email: true,
+      role_id: true,
+      role: {
+        select: {
+          id: true,
+          name: true,
+          is_owner: true,
+          scope: true,
+          department_id: true,
+          department: { select: { name: true } },
         },
-        department_id: true,
-        authorized_departments: { select: { department_id: true } },
-        active: true,
       },
-    });
-    await audit.logChange(req, 'user.access.update', { type: 'user', id: user.id },
-      userAccessAuditValues(target), userAccessAuditValues(user));
-    await audit.log(req, 'user.update', { type: 'user', id: user.id });
-    res.json({
-      user: {
-        ...user,
-        additional_department_ids: (user.authorized_departments || []).map((grant) => grant.department_id),
-        role: user.role.name,
-        role_is_owner: user.role.is_owner,
-        role_scope: user.role.scope,
-        role_department_id: user.role.department_id,
-        role_department: user.role.department?.name ?? null,
-      },
-    });
-  } catch (err) {
-    if (err.code === 'P2002') {
-      return res.status(409).json({ error: 'A user with that email already exists' });
-    }
-    console.error(err);
-    res.status(500).json({ error: 'Something went wrong' });
+      department_id: true,
+      authorized_departments: { select: { department_id: true } },
+      active: true,
+    },
+  });
+  const before = userAccessAuditValues(target);
+  const after = userAccessAuditValues(user);
+  if (!isDeepStrictEqual(before, after)) {
+    await audit.write(db, req, 'user.access.update', attempt.resource, { before, after });
   }
-}
-
+  if (roleId !== undefined) await writeHierarchyAudit(db, req, attempt);
+  await audit.write(db, req, 'user.update', attempt.resource);
+  return { body: {
+    user: {
+      ...user,
+      additional_department_ids: (user.authorized_departments || []).map((grant) => grant.department_id),
+      role: user.role.name,
+      role_is_owner: user.role.is_owner,
+      role_scope: user.role.scope,
+      role_department_id: user.role.department_id,
+      role_department: user.role.department?.name ?? null,
+    },
+  } };
+});
 // POST /admin/users/:id/reset-password  (Admin only)
-async function resetPassword(req, res) {
-  try {
-    const target = await findUserInWorkspace(req.params.id, req.user);
-    if (!target) return res.status(404).json({ error: 'User not found' });
-    if (
-      target.role.is_owner ||
-      await isOrganizationOwner(target.id, req.user.org_id)
-    ) {
-      return res.status(403).json({ error: 'The organization Owner must change their own password' });
-    }
-    if (target.id === req.user.user_id) {
-      return res.status(400).json({ error: 'Use self-service password change for your account' });
-    }
-
-    const tempPassword = crypto.randomBytes(9).toString('base64url');
-    const password_hash = await bcrypt.hash(tempPassword, 10);
-
-    await prisma.$transaction([
-      // A reset also clears any account lock, so the user can log in
-      // with the new password right away
-      prisma.user.update({
-        where: { id: target.id },
-        data: { password_hash, failed_login_attempts: 0, locked_until: null },
-      }),
-      prisma.refreshToken.deleteMany({ where: { user_id: target.id } }),
-    ]);
-    await audit.log(req, 'admin.password_reset', { type: 'user', id: target.id });
-
-    res.json({ temp_password: tempPassword, message: 'Share this with the user securely.' });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Something went wrong' });
+const resetPassword = userMutation('admin.password_reset', async (db, req, attempt) => {
+  const target = await managedUser(db, req, attempt, 'The organization Owner must change their own password');
+  if (!holdsPermissions(req.user, target.role.permissions)) {
+    reject(403, 'You cannot reset the password for a role with permissions you do not have');
   }
-}
 
+  const tempPassword = crypto.randomBytes(9).toString('base64url');
+  const password_hash = await bcrypt.hash(tempPassword, 10);
+
+  // A reset also clears any account lock, so the user can log in
+  // with the new password right away
+  await db.user.update({
+    where: { id: target.id },
+    data: { password_hash, failed_login_attempts: 0, locked_until: null },
+  });
+  await db.refreshToken.deleteMany({ where: { user_id: target.id } });
+  await audit.write(db, req, attempt.action, attempt.resource);
+
+  return { body: { temp_password: tempPassword, message: 'Share this with the user securely.' } };
+});
 // Shared by deactivate and reactivate
-async function setActive(req, res, active) {
-  try {
-    const target = await findUserInWorkspace(req.params.id, req.user);
-    if (!target) return res.status(404).json({ error: 'User not found' });
-    if (
-      target.role.is_owner ||
-      await isOrganizationOwner(target.id, req.user.org_id)
-    ) {
-      return res.status(403).json({ error: 'The organization Owner account cannot be deactivated' });
-    }
+const setActive = (active) => userMutation(active ? 'user.reactivate' : 'user.deactivate', async (db, req, attempt) => {
+  const target = await managedUser(db, req, attempt, 'The organization Owner account cannot be deactivated');
 
-    if (!active && target.id === req.user.user_id) {
-      return res.status(400).json({ error: 'You cannot deactivate your own account' });
-    }
-
-    if (active) {
-      await prisma.user.update({ where: { id: target.id }, data: { active: true } });
-    } else {
-      await prisma.$transaction([
-        prisma.user.update({ where: { id: target.id }, data: { active: false } }),
-        prisma.refreshToken.deleteMany({ where: { user_id: target.id } }),
-      ]);
-    }
-    await audit.log(req, active ? 'user.reactivate' : 'user.deactivate', { type: 'user', id: target.id });
-    res.json({ message: active ? 'User reactivated.' : 'User deactivated.' });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Something went wrong' });
-  }
-}
-
-const deactivateUser = (req, res) => setActive(req, res, false);
-const reactivateUser = (req, res) => setActive(req, res, true);
+  await db.user.update({ where: { id: target.id }, data: { active } });
+  if (!active) await db.refreshToken.deleteMany({ where: { user_id: target.id } });
+  await audit.write(db, req, attempt.action, attempt.resource);
+  return { body: { message: active ? 'User reactivated.' : 'User deactivated.' } };
+});
+const deactivateUser = setActive(false);
+const reactivateUser = setActive(true);
 // GET /admin/analytics/queries  (Admin only)
 // Questions asked per day over the last 7 days (UTC), for the admin's own organization
 async function queryAnalytics(req, res) {

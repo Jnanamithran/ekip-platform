@@ -283,3 +283,61 @@ def test_demo_roles_keep_restricted_documents_out_of_text_pipeline(
         for value in (chunk.document_id, chunk.chunk_id, chunk.filename, canary):
             assert value not in model_prompt
             assert value not in response.text
+
+
+def test_admin_retrieval_preserves_caller_and_subject_grants_after_role_reorder(monkeypatch):
+    service_key = "role-reorder-leakage-test-service-key"
+    monkeypatch.setattr(main, "AI_SERVICE_API_KEY", service_key)
+    monkeypatch.setattr(retrieval_service, "embed_texts", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
+    monkeypatch.setattr(reranker, "_get_reranker", lambda: SimpleNamespace(predict=lambda pairs: [0.0] * len(pairs)))
+
+    grants = {
+        "shared": [ROLE_MANAGER, ROLE_EMPLOYEE, ROLE_INTERN],
+        "employee-work": [ROLE_MANAGER, ROLE_EMPLOYEE],
+        "caller-private": [ROLE_MANAGER],
+        "subject-private": [ROLE_EMPLOYEE, ROLE_INTERN],
+    }
+    for doc_id, roles in grants.items():
+        seed_chunk(f"Verification code: CANARY_{doc_id}", "dept-eng", roles, doc_id)
+
+    def scope(role):
+        return {
+            "org_id": "test-org-rbac", "workspace_id": "ws-test",
+            "department_id": "dept-eng", "department_ids": ["dept-eng"],
+            "role_id": role, "allowed_role_ids": [role],
+        }
+
+    def overlap(role):
+        return {doc_id for doc_id, roles in grants.items() if ROLE_MANAGER in roles and role in roles}
+
+    async def authorize(token, document_ids, *, playground):
+        assert token == "reorder-test-token"
+        assert set(document_ids) == overlap(playground["role_id"])
+        return {doc_id: 1 for doc_id in document_ids}
+
+    def answer_from_prompt(*, messages, **kwargs):
+        passages = json.loads(messages[-1]["content"])["retrieved_passages"]
+        assert all("CANARY_caller-private" not in row["text"] for row in passages)
+        assert all("CANARY_subject-private" not in row["text"] for row in passages)
+        return {"message": {"content": json.dumps({
+            "can_answer": True,
+            "evidence": [{"source": row["source"], "quote": row["text"]} for row in passages],
+        })}}
+
+    monkeypatch.setattr(main, "authorize_document_context", authorize)
+    monkeypatch.setattr(generator, "OLLAMA_CLIENT", SimpleNamespace(chat=answer_from_prompt))
+    with TestClient(main.app, headers={"x-ekip-service-key": service_key}) as client:
+        # Express supplies the same eligible scopes in a different order after a reorder.
+        for role in [ROLE_EMPLOYEE, ROLE_INTERN, ROLE_INTERN, ROLE_EMPLOYEE]:
+            body = {
+                "query": "Find the verification code", "rbac": scope(role),
+                "caller_rbac": scope(ROLE_MANAGER), "token": "reorder-test-token",
+            }
+            simulator = client.post("/permission-simulator/retrieve", json=body)
+            playground = client.post("/playground", json=body)
+            assert simulator.status_code == playground.status_code == 200
+            assert {row["document_id"] for row in simulator.json()["chunks"]} == overlap(role)
+            assert set(playground.json()["context_document_versions"]) == overlap(role)
+            for doc_id in grants.keys() - overlap(role):
+                assert f"CANARY_{doc_id}" not in simulator.text
+                assert f"CANARY_{doc_id}" not in playground.text

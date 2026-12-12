@@ -4,6 +4,9 @@ const request = require('supertest');
 const jwt = require('jsonwebtoken');
 
 const mockPrisma = {
+  $transaction: jest.fn((callback) => callback(mockPrisma)),
+  $queryRaw: jest.fn(),
+  auditLog: { create: jest.fn() },
   user: {
     findUnique: jest.fn(),
     count: jest.fn(),
@@ -13,6 +16,7 @@ const mockPrisma = {
     findFirst: jest.fn(),
   },
   organizationRole: {
+    updateMany: jest.fn(),
     create: jest.fn(),
     findFirst: jest.fn(),
     update: jest.fn(),
@@ -48,6 +52,8 @@ function makeAuthUser() {
     department_id: 'dept-1',
     role: {
       id: 'role-admin',
+      org_id: 'org-1',
+      position: 4,
       name: 'Admin',
       permissions: PERMISSIONS,
       is_owner: false,
@@ -191,6 +197,7 @@ describe('department-scoped roles', () => {
       name: 'HR Admin',
       permissions: [],
       is_owner: false,
+      position: 1,
       scope: 'department',
       department_id: 'dept-2',
     });
@@ -247,7 +254,9 @@ describe('department-scoped roles', () => {
 
   it('does not assign a quarantined role to a new user', async () => {
     mockPrisma.department.findFirst.mockResolvedValue({ id: 'dept-1' });
-    mockPrisma.organizationRole.findFirst.mockResolvedValue(null);
+    mockPrisma.organizationRole.findFirst.mockResolvedValue({
+      id: 'legacy-role', org_id: 'org-1', position: 1, scope_review_required: true,
+    });
 
     const response = await request(app)
       .post('/admin/users')
@@ -261,9 +270,7 @@ describe('department-scoped roles', () => {
 
     expect(response.status).toBe(404);
     expect(mockPrisma.organizationRole.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ scope_review_required: false }),
-      })
+      expect.objectContaining({ where: { id: 'legacy-role', org_id: 'org-1' } })
     );
     expect(mockPrisma.user.create).not.toHaveBeenCalled();
   });
@@ -281,6 +288,8 @@ describe('department-scoped roles', () => {
       scope: 'organization',
       department_id: null,
       scope_review_required: true,
+      position: 1,
+      _count: { users: 0, document_access: 0 },
     });
     mockPrisma.user.count.mockResolvedValue(0);
     mockPrisma.documentRoleAccess.count.mockResolvedValue(0);
@@ -320,6 +329,8 @@ describe('department-scoped roles', () => {
     mockPrisma.department.findFirst.mockResolvedValue({ id: 'dept-1' });
     mockPrisma.organizationRole.findFirst.mockResolvedValue({
       id: 'role-hr-admin',
+      org_id: 'org-1',
+      position: 1,
       name: 'HR Admin',
       permissions: [],
       scope: 'department',
@@ -345,6 +356,8 @@ describe('department-scoped roles', () => {
     mockPrisma.department.findFirst.mockResolvedValue({ id: 'dept-1' });
     mockPrisma.organizationRole.findFirst.mockResolvedValue({
       id: 'role-finance',
+      org_id: 'org-1',
+      position: 1,
       name: 'Finance Analyst',
       permissions: ['documents:search'],
       scope: 'department',
@@ -381,6 +394,8 @@ describe('department-scoped roles', () => {
       is_owner: false,
       scope: 'department',
       department_id: 'dept-1',
+      position: 1,
+      _count: { users: 1, document_access: 0 },
     });
     mockPrisma.department.findFirst.mockResolvedValue({ id: 'dept-2' });
     mockPrisma.user.count.mockResolvedValue(1);

@@ -53,11 +53,7 @@ export default function ManageUsers() {
   ));
   function assignableRolesForDepartment(departmentId) {
     return roles.filter((role) => {
-      if (
-        role.is_owner ||
-        (!currentUser?.is_owner &&
-          !role.permissions.every((permission) => currentUser?.permissions?.includes(permission)))
-      ) return false;
+      if (!role.can_assign) return false;
       if (role.scope !== "department") return true;
       return role.department_id === departmentId && (
         currentUser?.is_owner ||
@@ -79,19 +75,15 @@ export default function ManageUsers() {
       setRoles(rolesData.roles ?? []);
       setNewUser((current) => ({
         ...current,
-        role_id: current.role_id || rolesData.roles.find((role) =>
-          !role.is_owner &&
-          role.scope !== "department" &&
-          (currentUser?.is_owner ||
-            role.permissions.every((permission) => currentUser?.permissions?.includes(permission)))
-        )?.id || "",
+        role_id: rolesData.roles.find((role) => role.id === current.role_id && role.can_assign)?.id ||
+          rolesData.roles.find((role) => role.can_assign && role.scope !== "department")?.id || "",
       }));
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [currentUser]);
+  }, []);
 
   useEffect(() => {
     load();
@@ -157,7 +149,7 @@ export default function ManageUsers() {
     setBusyId("new-user");
     try {
       const { user: created } = await createAdminUser(newUser);
-      setUsers((previous) => [created, ...previous]);
+      setUsers((previous) => [{ ...created, can_manage: true }, ...previous]);
       setNewUser({
         email: "",
         password: "",
@@ -385,6 +377,10 @@ export default function ManageUsers() {
                             disabled={user.id === currentUser?.user_id}
                             onChange={(e) => setForm({ ...form, role_id: e.target.value })}
                           >
+                            {!assignableRolesForDepartment(form.department_id || user.department_id)
+                              .some((role) => role.id === user.role_id) && (
+                                <option value={user.role_id} disabled>{user.role}</option>
+                            )}
                             {assignableRolesForDepartment(form.department_id || user.department_id).map((role) => (
                               <option key={role.id} value={role.id}>
                                 {role.name}{role.scope === "department" ? ` — ${deptName(role.department_id)}` : ""}
@@ -444,7 +440,7 @@ export default function ManageUsers() {
                           </button>
                         </div>
                       </div>
-                    ) : !user.role_is_owner && user.id !== currentUser?.user_id ? (
+                    ) : user.can_manage && user.id !== currentUser?.user_id ? (
                         <div className="flex flex-wrap gap-x-4 gap-y-2 sm:pl-10">
                           <button className={linkBtn} disabled={busy} onClick={() => startEdit(user)}>
                             Edit

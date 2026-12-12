@@ -4,6 +4,9 @@ const request = require('supertest');
 const jwt = require('jsonwebtoken');
 
 const mockPrisma = {
+  $transaction: jest.fn((callback) => callback(mockPrisma)),
+  $queryRaw: jest.fn(),
+  auditLog: { create: jest.fn() },
   user: { findUnique: jest.fn() },
   userAuthorizedDepartment: { count: jest.fn() },
   department: {
@@ -217,6 +220,10 @@ describe('Department management & validation', () => {
     mockPrisma.user.findUnique.mockResolvedValue(makeUser());
     mockPrisma.organizationRole.findFirst.mockResolvedValue({
       id: 'role-member',
+      org_id: 'org-1',
+      name: 'Member',
+      permissions: [],
+      position: 0,
       is_owner: false,
       _count: { users: 1, document_access: 0 },
     });

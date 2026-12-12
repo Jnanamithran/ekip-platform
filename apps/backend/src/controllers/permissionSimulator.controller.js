@@ -2,6 +2,7 @@ const axios = require('axios');
 const { PrismaClient } = require('@prisma/client');
 const { documentAccessWhere } = require('../services/documentAuthorization');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
+const { belowRoleWhere, belowUser, currentPrincipal } = require('../services/roleHierarchy');
 const {
   SEARCH_PERMISSION, departmentWhere, roleOptions, resolveRole, toRbac, validId, validRoleSelection,
 } = require('../services/adminRetrievalScope');
@@ -20,6 +21,7 @@ function can(user, permission) {
 function usersWhere(caller) {
   return {
     department: departmentWhere(caller),
+    role: belowRoleWhere(caller),
     ...(!caller.is_owner && { owned_organization: { is: null } }),
   };
 }
@@ -59,7 +61,7 @@ async function subject(db, caller, selection) {
   });
   if (!member) return null;
   const principal = principalFromUser(member);
-  if (principal.is_owner && !caller.is_owner) return null;
+  if (!belowUser(caller, principal)) return null;
   return { principal, label: member.email, active: member.active };
 }
 
@@ -154,21 +156,25 @@ async function run(req, res) {
   }
 
   try {
-    const selected = await subject(prisma, req.user, selection);
-    if (!selected) return res.status(403).json({ error: 'The selected subject is outside your simulator access' });
+    const initial = await prisma.$transaction(async (db) => {
+      const caller = await currentPrincipal(db, req.user);
+      if (!caller || !can(caller, SEARCH_PERMISSION)) return null;
+      const selected = await subject(db, caller, selection);
+      return selected && { caller, selected };
+    }, { isolationLevel: 'RepeatableRead' });
+    if (!initial) return res.status(403).json({ error: 'Choose a subject below your role and within your simulator access' });
+    const { caller, selected } = initial;
     const retrieval = searchBlock(selected) ? { chunks: [] }
-      : await retrieve(query, selected.principal, req.user, req.headers?.['x-ai-token']);
+      : await retrieve(query, selected.principal, caller, req.headers?.['x-ai-token']);
 
     const result = await prisma.$transaction(async (db) => {
-      const record = await db.user.findUnique({ where: { id: req.user.user_id }, select: principalSelect });
-      if (!record?.active) return null;
-      const caller = principalFromUser(record);
-      if ((!caller.is_owner && caller.role_scope_review_required) || !can(caller, SEARCH_PERMISSION) ||
-          stableScope(caller) !== stableScope(req.user)) return null;
-      const current = await subject(db, caller, selection);
+      const freshCaller = await currentPrincipal(db, caller);
+      if (!freshCaller || !can(freshCaller, SEARCH_PERMISSION) ||
+          stableScope(freshCaller) !== stableScope(caller)) return null;
+      const current = await subject(db, freshCaller, selection);
       if (!current || searchBlock(current) !== searchBlock(selected) ||
           stableScope(current.principal) !== stableScope(selected.principal)) return null;
-      return visibleResults(db, caller, current, retrieval, after);
+      return visibleResults(db, freshCaller, current, retrieval, after);
     }, { isolationLevel: 'RepeatableRead' });
     if (!result) return res.status(409).json({ error: 'Access changed during the simulation. Run it again.' });
     return res.set('Cache-Control', 'no-store').json(result);
