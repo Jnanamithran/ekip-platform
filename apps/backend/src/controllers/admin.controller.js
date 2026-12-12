@@ -2,7 +2,6 @@ const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 const crypto = require('crypto');
 const { validatePassword } = require('../utils/passwordPolicy');
-const { PERMISSIONS } = require('../utils/permissions');
 const audit = require('../utils/audit');
 const { isDeepStrictEqual } = require('node:util');
 const {
@@ -83,7 +82,8 @@ async function findAssignableRole(db, user, roleId, attempt) {
   const role = await db.organizationRole.findFirst({ where: { id: roleId, org_id: user.org_id } });
   if (!role) reject(404, 'Role not found');
   attempt.after = roleAssignment(role);
-  if (role.is_owner || role.scope_review_required || !belowRole(user, role)) {
+  if (role.scope_review_required) reject(404, 'Role not found');
+  if (role.is_owner || !belowRole(user, role)) {
     reject(403, 'You can only assign available roles below your own role');
   }
   if (!holdsPermissions(user, role.permissions)) {

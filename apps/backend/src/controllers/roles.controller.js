@@ -76,7 +76,7 @@ async function validateRoleDepartment(db, user, scope, departmentId) {
   const department = await db.department.findFirst({
     where: {
       id: departmentId,
-      workspace: { org_id: user.org_id, ...(!user.is_owner && { id: user.workspace_id }) },
+      workspace: { id: user.workspace_id, org_id: user.org_id },
     },
     select: { id: true },
   });
@@ -166,6 +166,7 @@ async function managedRole(db, req, attempt) {
   });
   if (!role) reject(404, 'Role not found');
   attempt.before = roleAuditValues(role);
+  if (attempt.action === 'role.update') attempt.after = { position: role.position };
   const error = roleManagementError(req.user, role);
   if (error) reject(403, error);
   return role;
@@ -230,8 +231,10 @@ const updateRole = roleMutation('role.update', async (db, req, attempt) => {
   if (permissionsChanged && !holdsPermissions(req.user, nextPermissions)) {
     reject(403, 'You cannot grant permissions that you do not have');
   }
-  const department_id = await validateRoleDepartment(db, req.user, nextScope, nextDepartmentId);
-  if (role.scope_review_required || role.scope !== nextScope || role.department_id !== department_id) {
+  const scopeChanged = role.scope_review_required || role.scope !== nextScope || role.department_id !== nextDepartmentId;
+  let department_id = role.department_id;
+  if (scopeChanged) {
+    department_id = await validateRoleDepartment(db, req.user, nextScope, nextDepartmentId);
     verifyNoRoleGrants(role, 'Reassign users and access grants before changing a role’s scope or department');
   }
   const updated = await db.organizationRole.update({
