@@ -96,7 +96,7 @@ jobs:
           EKIP_DOCUMENT_CONTEXT_TEST_DSN: postgresql://postgres:document_context_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/ekip_permission_test
         run: |
           DATABASE_URL="$EKIP_DOCUMENT_CONTEXT_TEST_DSN" npx --no-install prisma migrate deploy
-          npm test -- --ci --runInBand
+          EKIP_ROLE_HIERARCHY_TEST_DSN="$EKIP_DOCUMENT_CONTEXT_TEST_DSN" npm test -- --ci --runInBand
 
   backend-lint:
     name: Backend — Lint
