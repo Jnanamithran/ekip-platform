@@ -46,13 +46,21 @@ and an organization **Owner** flag (`is_owner`):
   roles built from `PERMISSIONS` (`data:query`, `documents:search`,
   `documents:upload`, `documents:delete`, `documents:reindex`,
   `documents:manage_access`, `drive:connect`, `drive:import`, `users:manage`,
-  `roles:manage`, `departments:manage`, `workspace:manage`, `analytics:view`).
+  `roles:manage`, `departments:manage`, `workspace:manage`, `analytics:view`,
+  `playground:run`, `permissions:simulate_roles`, `permissions:simulate_users`).
 - **Owner (`is_owner`)**: Protected organization owner created at signup; holds
   `OWNER_PERMISSIONS` (all `PERMISSIONS` plus `audit:view`).
 
 Protected route groups apply `authenticate`, `requirePermission`, and
 `requireAnyPermission` middleware. The Google OAuth callback is the sole public
 exception on `/integrations`, checking identity via signed OAuth state.
+
+Manage Roles groups the Playground and both Simulator modes under **Testing
+tools**. Each grant requires document search for the tool to open. The backend
+applies tenant, department, and hierarchy checks to the selected target. The
+permission migration grants existing roles the testing tools they already had
+access to. `roles:manage` covers creating, editing, deleting, and reordering
+roles subject to hierarchy rules.
 
 ### Authentication and role endpoints
 
@@ -65,6 +73,7 @@ exception on `/integrations`, checking identity via signed OAuth state.
 | `GET /auth/me` | Return the authenticated user's identity |
 | `POST /auth/change-password` | Change current user's password |
 | `GET`, `POST /roles`, `PATCH`, `DELETE /roles/:id` | List or manage custom roles |
+| `PATCH /roles/:id/reorder` | Reorder roles subject to the caller's rank |
 
 Password policy and account lockout are enforced when setting credentials and
 logging in. Refresh tokens are stored hashed, and successful refresh replaces
@@ -112,8 +121,8 @@ for internal AI-service job callbacks):
 | `GET /ai/sql/sources`, `POST /ai/sql/ask` | List queryable PostgreSQL sources and run NL-to-SQL queries |
 | `POST /ai/ask/progress`, `GET /ai/ask/progress/:requestId` | Report/read answer progress |
 | `GET /ai/history`, `DELETE /ai/history` | List or clear the current user's document/SQL answer history |
-| `GET /ai/playground/options`, `POST /ai/playground`, `POST /ai/playground/authorize-context` | Role-scoped RAG Playground trace and context recheck |
-| `GET /ai/permission-simulator/options`, `POST /ai/permission-simulator` | Zero-LLM Permission Simulator eligibility and chunk check |
+| `GET /ai/playground/options`, `POST /ai/playground`, `POST /ai/playground/authorize-context` | Role-scoped Playground and context recheck, gated by `documents:search` and `playground:run` |
+| `GET /ai/permission-simulator/options`, `POST /ai/permission-simulator` | Document eligibility and passage check, gated by `documents:search` and the caller's `permissions:simulate_users` or `permissions:simulate_roles` grant |
 | `POST /ai/ingest` | Upload a document (`202` queued job, or `200` on SHA-256 unchanged match) |
 | `POST /ai/documents/:id/reindex` | Queue a durable reindex job (`202`), preserving active version until publish |
 | `GET /ai/documents/:id/versions`, `PATCH /ai/documents/:id/supersedes` | List publication editions and set **Supersedes** target |

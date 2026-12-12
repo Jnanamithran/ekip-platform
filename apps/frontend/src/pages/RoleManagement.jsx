@@ -22,6 +22,11 @@ const emptyDraft = {
 };
 
 const PERMISSION_DETAILS = {
+  "data:query": {
+    label: "Query connected data",
+    group: "Data sources",
+    description: "Ask questions about data covered by the role’s table and row grants",
+  },
   "documents:search": {
     label: "Search documents",
     group: "Documents",
@@ -43,9 +48,24 @@ const PERMISSION_DETAILS = {
     description: "Re-run text/visual pipeline on existing documents",
   },
   "documents:manage_access": {
-    label: "Manage document access",
+    label: "Manage folder and document access",
     group: "Documents",
-    description: "Control role-based document access rules",
+    description: "Set role grants on documents and folders, including inherited folder permissions",
+  },
+  "playground:run": {
+    label: "Run RAG Playground",
+    group: "Testing tools",
+    description: "Test an answer as an eligible role and review its sources. Requires Search documents.",
+  },
+  "permissions:simulate_roles": {
+    label: "Simulate role access",
+    group: "Testing tools",
+    description: "Check which documents an eligible role can retrieve. Requires Search documents.",
+  },
+  "permissions:simulate_users": {
+    label: "Simulate user access",
+    group: "Testing tools",
+    description: "Check which documents an eligible user can retrieve. Requires Search documents.",
   },
   "drive:connect": {
     label: "Connect Google Drive",
@@ -60,12 +80,12 @@ const PERMISSION_DETAILS = {
   "users:manage": {
     label: "Manage users",
     group: "Administration",
-    description: "Create, edit, deactivate users, and reset user passwords",
+    description: "Create users and manage role assignments and accounts below your rank",
   },
   "roles:manage": {
-    label: "Manage roles",
+    label: "Manage roles and hierarchy",
     group: "Administration",
-    description: "Create and update custom roles and permission configurations",
+    description: "Create, edit, delete, and reorder roles below your rank",
   },
   "departments:manage": {
     label: "Manage departments",
@@ -75,7 +95,7 @@ const PERMISSION_DETAILS = {
   "workspace:manage": {
     label: "Manage workspace",
     group: "Administration",
-    description: "Manage organization workspace profile and overall settings",
+    description: "Manage workspace settings and configure data sources",
   },
   "analytics:view": {
     label: "View analytics",

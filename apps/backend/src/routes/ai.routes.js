@@ -6,6 +6,7 @@ const playground = require('../controllers/playground.controller');
 const permissionSimulator = require('../controllers/permissionSimulator.controller');
 const documentVersions = require('../controllers/documentVersions.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
+const { PLAYGROUND_RUN, SIMULATE_ROLES, SIMULATE_USERS } = require('../utils/permissions');
 const {
   authenticate,
   requirePermission,
@@ -34,11 +35,11 @@ router.patch(
   '/documents/:id/supersedes', requirePermission('documents:search'),
   requirePermission('documents:reindex'), documentVersions.setSupersedes
 );
-const playgroundPermissions = [requirePermission('documents:search'), requirePermission('roles:manage')];
+const playgroundPermissions = [requirePermission('documents:search'), requirePermission(PLAYGROUND_RUN)];
 router.get('/playground/options', ...playgroundPermissions, playground.options);
 router.post('/playground', ...playgroundPermissions, queryLimiter, playground.run);
 router.post('/playground/authorize-context', ...playgroundPermissions, playground.authorizeContext);
-const simulatorPermissions = [requirePermission('documents:search'), requireAnyPermission('roles:manage', 'users:manage')];
+const simulatorPermissions = [requirePermission('documents:search'), requireAnyPermission(SIMULATE_ROLES, SIMULATE_USERS)];
 router.get('/permission-simulator/options', ...simulatorPermissions, permissionSimulator.options);
 router.post('/permission-simulator', ...simulatorPermissions, queryLimiter, permissionSimulator.run);
 router.post(

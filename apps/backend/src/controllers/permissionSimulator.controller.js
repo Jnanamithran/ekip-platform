@@ -3,6 +3,7 @@ const { PrismaClient } = require('@prisma/client');
 const { documentAccessWhere } = require('../services/documentAuthorization');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
 const { belowRoleWhere, belowUser, currentPrincipal } = require('../services/roleHierarchy');
+const { SIMULATE_ROLES, SIMULATE_USERS } = require('../utils/permissions');
 const {
   SEARCH_PERMISSION, departmentWhere, roleOptions, resolveRole, toRbac, validId, validRoleSelection,
 } = require('../services/adminRetrievalScope');
@@ -27,8 +28,8 @@ function usersWhere(caller) {
 }
 
 async function options(req, res) {
-  const canSimulateUsers = can(req.user, 'users:manage');
-  const canSimulateRoles = can(req.user, 'roles:manage');
+  const canSimulateUsers = can(req.user, SIMULATE_USERS);
+  const canSimulateRoles = can(req.user, SIMULATE_ROLES);
   const search = typeof req.query.user_query === 'string' ? req.query.user_query.trim().slice(0, 128) : '';
   try {
     const [roleList, users] = await Promise.all([
@@ -51,11 +52,11 @@ async function options(req, res) {
 
 async function subject(db, caller, selection) {
   if (selection.kind === 'role') {
-    if (!can(caller, 'roles:manage')) return null;
+    if (!can(caller, SIMULATE_ROLES)) return null;
     const role = await resolveRole(db, caller, selection, { searchOnly: false });
     return role && { principal: role, label: role.role, active: true };
   }
-  if (!can(caller, 'users:manage')) return null;
+  if (!can(caller, SIMULATE_USERS)) return null;
   const member = await db.user.findFirst({
     where: { id: selection.user_id, ...usersWhere(caller) }, select: principalSelect,
   });

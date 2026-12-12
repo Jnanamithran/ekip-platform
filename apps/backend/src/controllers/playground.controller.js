@@ -5,6 +5,7 @@ const { PrismaClient } = require('@prisma/client');
 const { documentAccessWhere } = require('../services/documentAuthorization');
 const { roleOptions, validId, validRoleSelection, resolveRole, toRbac } = require('../services/adminRetrievalScope');
 const { currentPrincipal, holdsPermissions } = require('../services/roleHierarchy');
+const { PLAYGROUND_RUN } = require('../utils/permissions');
 
 const prisma = new PrismaClient();
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
@@ -33,7 +34,7 @@ async function documentVersions(db, caller, selected, ids) {
 
 async function readSelection(db, user, selection) {
   const caller = await currentPrincipal(db, user);
-  if (!caller || !holdsPermissions(caller, ['roles:manage', 'documents:search'])) return null;
+  if (!caller || !holdsPermissions(caller, [PLAYGROUND_RUN, 'documents:search'])) return null;
   const selected = await resolveRole(db, caller, selection);
   return selected && { caller, selected };
 }
