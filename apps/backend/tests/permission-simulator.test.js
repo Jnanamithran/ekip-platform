@@ -21,10 +21,10 @@ const PATH = '/ai/permission-simulator';
 const USER_SELECTION = { kind: 'user', user_id: 'reader' };
 const ROLE_SELECTION = { kind: 'role', role_id: 'auditor-role', department_id: 'ops' };
 
-function member(id, role, permissions, grants = []) {
+function member(id, role, permissions, grants = [], position = 1) {
   return {
     id, email: `${id}@example.test`, active: true, role_id: role, department_id: 'ops',
-    role: { id: role, name: role, scope: 'organization', permissions },
+    role: { id: role, name: role, scope: 'organization', permissions, org_id: 'org', position },
     department: {
       name: 'Operations', workspace_id: 'workspace',
       workspace: { org_id: 'org', organization: { owner_user_id: 'owner' } },
@@ -35,7 +35,8 @@ function member(id, role, permissions, grants = []) {
   };
 }
 
-const admin = member('operator', 'admin-role', ['documents:search', 'users:manage', 'roles:manage'], [['finance', 'workspace'], ['support', 'workspace']]);
+const admin = member('operator', 'admin-role', ['documents:search', 'users:manage', 'roles:manage'],
+  [['finance', 'workspace'], ['support', 'workspace']], 3);
 const reader = member('reader', 'reader-role', ['documents:search'], [['finance', 'workspace'], ['outside', 'foreign']]);
 
 function document(id, departmentId = 'ops', count = 2) {
@@ -151,8 +152,10 @@ test('gives only user options to a user-management admin', async () => {
 });
 
 test('withholds a result if the caller loses access during retrieval', async () => {
-  mockPrisma.user.findUnique.mockResolvedValueOnce(admin).mockResolvedValueOnce({ ...admin, active: false });
-  axios.post.mockResolvedValue({ data: { chunks: [candidate('allowed')] } });
+  axios.post.mockImplementationOnce(async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...admin, active: false });
+    return { data: { chunks: [candidate('allowed')] } };
+  });
   const result = await run(USER_SELECTION).expect(409);
   expect(result.body).not.toHaveProperty('documents');
   expect(result.body).not.toHaveProperty('chunks');

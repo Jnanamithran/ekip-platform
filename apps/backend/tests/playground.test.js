@@ -6,6 +6,7 @@ const jwt = require('jsonwebtoken');
 const request = require('supertest');
 
 const mockPrisma = {
+  $transaction: jest.fn(),
   user: { findUnique: jest.fn() },
   department: { findFirst: jest.fn(), findMany: jest.fn() },
   organizationRole: { findFirst: jest.fn(), findMany: jest.fn() },
@@ -22,7 +23,7 @@ const SELECTION = { role_id: 'reader', department_id: 'operations' };
 function user(permissions) {
   return {
     id: 'admin', active: true, role_id: 'editor', department_id: 'operations',
-    role: { id: 'editor', name: 'Editor', scope: 'organization', permissions },
+    role: { id: 'editor', name: 'Editor', scope: 'organization', permissions, org_id: 'org', position: 2 },
     department: {
       workspace_id: 'main', workspace: { org_id: 'org', organization: { owner_user_id: 'owner' } },
     },
@@ -45,6 +46,7 @@ function post(path, body) {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockPrisma.$transaction.mockImplementation((callback) => callback(mockPrisma));
   mockPrisma.user.findUnique.mockResolvedValue(user(['documents:search', 'roles:manage']));
   mockPrisma.organizationRole.findFirst.mockResolvedValue(ROLE);
   mockPrisma.department.findFirst.mockResolvedValue({ id: 'operations' });
@@ -71,7 +73,8 @@ test('lists only selectable roles and limits departments to the caller workspace
     workspace: { id: 'main', org_id: 'org' }, id: { in: ['operations', 'support'] },
   });
   expect(mockPrisma.organizationRole.findMany.mock.calls[0][0].where).toMatchObject({
-    org_id: 'org', scope_review_required: false, OR: [{ is_owner: false, permissions: { has: 'documents:search' } }],
+    org_id: 'org', position: { lt: 2 }, scope_review_required: false,
+    OR: [{ is_owner: false, permissions: { has: 'documents:search' } }],
     AND: [{ OR: [{ scope: 'organization' }, { scope: 'department', department_id: { in: ['operations'] } }] }],
   });
 });

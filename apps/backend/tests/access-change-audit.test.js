@@ -1,10 +1,12 @@
 const mockPrisma = {
+  $transaction: jest.fn(),
+  $queryRaw: jest.fn(),
   auditLog: { create: jest.fn() },
   organization: { findFirst: jest.fn() },
-  organizationRole: { findFirst: jest.fn(), update: jest.fn(), create: jest.fn(), delete: jest.fn(), count: jest.fn() },
+  organizationRole: { findFirst: jest.fn(), update: jest.fn(), updateMany: jest.fn(), create: jest.fn(), delete: jest.fn(), count: jest.fn() },
   department: { findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(), create: jest.fn(), delete: jest.fn() },
-  user: { findFirst: jest.fn(), update: jest.fn(), count: jest.fn() },
-  document: { count: jest.fn() },
+  user: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn(), count: jest.fn() },
+  document: { count: jest.fn(), findMany: jest.fn() },
   userAuthorizedDepartment: { count: jest.fn() },
 };
 jest.mock('@prisma/client', () => ({
@@ -22,6 +24,7 @@ const oldRole = {
   scope: 'organization',
   department_id: null,
   scope_review_required: false,
+  position: 1,
 };
 const oldDepartment = { name: 'Finance', description: 'Accounting' };
 
@@ -48,11 +51,18 @@ function expectAudit(action, type, id, before, after) {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockPrisma.$transaction.mockImplementation((callback) => callback(mockPrisma));
+  mockPrisma.user.findUnique.mockResolvedValue({
+    id: 'owner', active: true, role_id: 'owner-role', department_id: 'dept',
+    role: { name: 'Owner', org_id: 'org', position: 2 },
+    department: { workspace_id: 'workspace', workspace: { org_id: 'org', organization: { owner_user_id: 'owner' } } },
+  });
+  mockPrisma.document.findMany.mockResolvedValue([]);
 });
 
 test('records permissions and role details before and after editing a role', async () => {
   const newRole = { ...oldRole, name: 'Uploader', permissions: ['documents:upload'] };
-  mockPrisma.organizationRole.findFirst.mockResolvedValue({ id: 'role', ...oldRole });
+  mockPrisma.organizationRole.findFirst.mockResolvedValue({ id: 'role', org_id: 'org', ...oldRole });
   mockPrisma.organizationRole.update.mockResolvedValue({ id: 'role', ...newRole });
 
   await invoke(updateRole, 'role', { name: ' Uploader ', permissions: newRole.permissions });
@@ -60,8 +70,8 @@ test('records permissions and role details before and after editing a role', asy
   expectAudit('role.update', 'role', 'role', oldRole, newRole);
 });
 
-test('ignores permission reordering when no role setting changes', async () => {
-  const role = { id: 'role', ...oldRole, permissions: ['documents:search', 'documents:upload'] };
+test('records the role edit without refreshing document ACLs for permission ordering alone', async () => {
+  const role = { id: 'role', org_id: 'org', ...oldRole, permissions: ['documents:search', 'documents:upload'] };
   const reordered = [...role.permissions].reverse();
   mockPrisma.organizationRole.findFirst.mockResolvedValue(role);
   mockPrisma.organizationRole.update.mockResolvedValue({ ...role, permissions: reordered });
@@ -69,7 +79,9 @@ test('ignores permission reordering when no role setting changes', async () => {
   const res = await invoke(updateRole, 'role', { permissions: reordered });
 
   expect(res.status).not.toHaveBeenCalled();
-  expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+  const saved = { ...oldRole, permissions: role.permissions };
+  expectAudit('role.update', 'role', 'role', saved, saved);
+  expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
 });
 
 test('records membership changes including removal of a redundant department grant', async () => {
@@ -78,9 +90,12 @@ test('records membership changes including removal of a redundant department gra
   mockPrisma.user.findFirst.mockResolvedValue({
     id: 'target',
     ...before,
+    role: { id: 'old-role', org_id: 'org', position: 0 },
     authorized_departments: [{ department_id: 'new-dept' }],
   });
-  mockPrisma.organizationRole.findFirst.mockResolvedValue({ id: 'new-role', scope: 'organization' });
+  mockPrisma.organizationRole.findFirst.mockResolvedValue({
+    id: 'new-role', org_id: 'org', scope: 'organization', position: 1, permissions: [],
+  });
   mockPrisma.department.findFirst.mockResolvedValue({ id: 'new-dept' });
   mockPrisma.user.update.mockResolvedValue({
     id: 'target', ...after, role: { name: 'Reader', scope: 'organization' }, authorized_departments: [],
@@ -89,7 +104,8 @@ test('records membership changes including removal of a redundant department gra
   await invoke(updateUser, 'target', { role_id: 'new-role', department_id: 'new-dept' });
 
   expectAudit('user.access.update', 'user', 'target', before, after);
-  expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(2);
+  expectAudit('role.assign', 'user', 'target', { role_id: 'old-role', position: 0 }, { role_id: 'new-role', position: 1 });
+  expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(3);
   expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
     data: expect.objectContaining({ action: 'user.update', resource_id: 'target' }),
   });
@@ -106,12 +122,13 @@ test('records stored department metadata after normalization', async () => {
 });
 
 test('records a role lifecycle with null on the absent side', async () => {
+  mockPrisma.organizationRole.findFirst.mockResolvedValueOnce({ position: 1 });
   mockPrisma.organizationRole.create.mockResolvedValue({ id: 'role', ...oldRole });
   await invoke(createRole, 'role', oldRole);
   expectAudit('role.create', 'role', 'role', null, oldRole);
   mockPrisma.auditLog.create.mockClear();
   mockPrisma.organizationRole.findFirst.mockResolvedValue({
-    id: 'role', _count: { users: 0, document_access: 0 }, ...oldRole,
+    id: 'role', org_id: 'org', _count: { users: 0, document_access: 0 }, ...oldRole,
   });
   mockPrisma.organizationRole.delete.mockResolvedValue({ id: 'role', ...oldRole });
   await invoke(deleteRole, 'role');

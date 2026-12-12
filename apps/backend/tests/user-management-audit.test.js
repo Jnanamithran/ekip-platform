@@ -1,13 +1,14 @@
 jest.mock('bcryptjs', () => ({ hash: jest.fn().mockResolvedValue('password-hash') }));
 jest.mock('@prisma/client', () => {
   const db = {
-    user: { create: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+    user: { create: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     department: { findFirst: jest.fn() },
     organization: { findFirst: jest.fn() },
     organizationRole: { findFirst: jest.fn() },
     refreshToken: { deleteMany: jest.fn() },
     auditLog: { create: jest.fn() },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
   return { PrismaClient: jest.fn(() => db) };
 });
@@ -16,7 +17,7 @@ const { PrismaClient } = require('@prisma/client');
 const { createUser, updateUser, deactivateUser, reactivateUser } = require('../src/controllers/admin.controller');
 
 const db = new PrismaClient();
-const role = { id: 'role-1', name: 'Member', scope: 'organization', is_owner: false };
+const role = { id: 'role-1', name: 'Member', scope: 'organization', is_owner: false, org_id: 'org-1', position: 1 };
 const target = { id: 'target-1', department_id: 'dept-1', role, authorized_departments: [] };
 const actor = { user_id: 'actor-1', org_id: 'org-1', workspace_id: 'workspace-1', is_owner: true };
 
@@ -28,7 +29,15 @@ beforeEach(() => {
   db.organization.findFirst.mockResolvedValue(null);
   db.organizationRole.findFirst.mockResolvedValue(role);
   db.department.findFirst.mockResolvedValue({ id: 'dept-1' });
-  db.$transaction.mockResolvedValue([]);
+  db.$transaction.mockImplementation((callback) => callback(db));
+  db.user.findUnique.mockResolvedValue({
+    id: actor.user_id, active: true, role_id: 'owner', department_id: 'dept-1',
+    role: { name: 'Owner', position: 2, org_id: actor.org_id },
+    department: {
+      workspace_id: actor.workspace_id,
+      workspace: { org_id: actor.org_id, organization: { owner_user_id: actor.user_id } },
+    },
+  });
   db.auditLog.create.mockResolvedValue({});
 });
 
@@ -48,7 +57,7 @@ test.each([
 
   expect(res.status.mock.calls).toEqual(handler === createUser ? [[201]] : []);
   expect(res.json).toHaveBeenCalledTimes(1);
-  expect(db.auditLog.create).toHaveBeenCalledTimes(1);
+  expect(db.auditLog.create).toHaveBeenCalledTimes(handler === createUser ? 2 : 1);
   expect(db.auditLog.create).toHaveBeenCalledWith({
     data: expect.objectContaining({
       actor_id: actor.user_id,
@@ -61,12 +70,15 @@ test.each([
   });
 });
 
-test('a rejected user-management request creates no success audit row', async () => {
+test('a rejected user-management action produces a failure audit entry', async () => {
   db.user.findFirst.mockResolvedValue(null);
   const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
 
   await deactivateUser({ user: actor, params: { id: target.id } }, res);
 
   expect(res.status).toHaveBeenCalledWith(404);
-  expect(db.auditLog.create).not.toHaveBeenCalled();
+  expect(db.auditLog.create).toHaveBeenCalledTimes(1);
+  expect(db.auditLog.create).toHaveBeenCalledWith({
+    data: expect.objectContaining({ action: 'user.deactivate', status: 'failed', resource_id: target.id }),
+  });
 });

@@ -14,6 +14,7 @@ const mockPrisma = {
   organization: { findFirst: jest.fn() },
   auditLog: { create: jest.fn(), findMany: jest.fn() },
   $transaction: jest.fn(),
+  $queryRaw: jest.fn(),
   refreshToken: {
     create: jest.fn(),
     findUnique: jest.fn(),
@@ -965,10 +966,13 @@ describe('Authentication audit events', () => {
   });
 
   test('logs the admin and target without the generated password', async () => {
+    mockPrisma.$transaction.mockImplementation((callback) => callback(mockPrisma));
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({
-      role: { ...ROLE_MANAGER, permissions: ['users:manage'] },
+      role: { ...ROLE_MANAGER, permissions: ['users:manage'], position: 2, org_id: 'org-1' },
     }));
-    mockPrisma.user.findFirst.mockResolvedValue({ id: 'user-2', role: ROLE_MANAGER });
+    mockPrisma.user.findFirst.mockResolvedValue({
+      id: 'user-2', role: { ...ROLE_INTERN, permissions: [], position: 1, org_id: 'org-1' },
+    });
     mockPrisma.organization.findFirst.mockResolvedValue(null);
 
     const response = await request(app).post('/admin/users/user-2/reset-password')
