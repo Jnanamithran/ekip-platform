@@ -65,6 +65,21 @@ test('opens the saved connection, verifies the role is read-only and closes the 
   expect(client.end).toHaveBeenCalledTimes(1);
 });
 
+test('enforces the connector allowlist and uses verified TLS for approved hosts', async () => {
+  const env = process.env;
+  process.env = { ...env, SQL_SOURCE_ALLOWED_HOSTS: 'another-db.example.test', SQL_SOURCE_REQUIRE_TLS: 'true' };
+  try {
+    await testConnection().expect(403);
+    expect(Client).not.toHaveBeenCalled();
+
+    process.env.SQL_SOURCE_ALLOWED_HOSTS = config.host.toUpperCase();
+    await testConnection().expect(200);
+    expect(Client).toHaveBeenCalledWith(expect.objectContaining({ ssl: { rejectUnauthorized: true } }));
+  } finally {
+    process.env = env;
+  }
+});
+
 test('rejects a writable role with instructions to use read-only credentials', async () => {
   client.query.mockResolvedValue({ rows: [{ can_write: true }] });
 

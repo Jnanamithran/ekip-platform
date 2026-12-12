@@ -7,8 +7,9 @@ answering questions from content a signed-in user is permitted to see. The
 project combines a browser application, API, relational database, vector
 search, and local language models.
 
-The current deliverable is a working prototype for local development and
-evaluation. It is not a claim of production readiness.
+EKIP provides a self-hosted reference stack and an automated regression suite.
+Review the [deployment checks](10_Deployment_Handbook.md#production-deployment-checks)
+before configuring it for organizational data.
 
 ## Repository map
 
@@ -75,4 +76,4 @@ step-by-step [README](../README.md).
 - [AI handbook](08_AI_Handbook.md)
 - [Deployment handbook](10_Deployment_Handbook.md)
 - [Roadmap](11_Project_Roadmap.md)
-- [Documentation and update plan](EKIP_Documentation_and_Update_Plan.md)
+- [Project roadmap](11_Project_Roadmap.md)

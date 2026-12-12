@@ -80,6 +80,7 @@ test('an unhandled route error returns JSON without exposing private details', a
     expect(res.status).toBe(500);
     expect(res.headers['content-type']).toMatch(/^application\/json\b/);
     expect(res.body).toEqual({ error: 'Internal Server Error' });
+    expect(log).toHaveBeenCalledWith('[backend] Unhandled request error', { status: 500 });
   } finally {
     log.mockRestore();
   }

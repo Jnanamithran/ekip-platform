@@ -11,6 +11,14 @@ RUN pip install --no-cache-dir --default-timeout=300 --retries 5 \
     torch torchvision
 RUN pip install --no-cache-dir --default-timeout=300 --retries 5 -r requirements.txt
 
-COPY . .
+COPY main.py ./
+COPY chunking ./chunking
+COPY citations ./citations
+COPY data_sources ./data_sources
+COPY embeddings ./embeddings
+COPY generation ./generation
+COPY ingestion ./ingestion
+COPY reranking ./reranking
+COPY retrieval ./retrieval
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

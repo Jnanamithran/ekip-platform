@@ -4,11 +4,13 @@
 
 EKIP (Enterprise Knowledge Intelligence Platform) is a local-first, multi-tenant document workspace for search and question answering over uploaded files. It consists of a React + Vite frontend, an Express + Prisma backend, a FastAPI text AI service, an optional FastAPI visual AI service (ColPali + Qwen2-VL), PostgreSQL, Qdrant, and Ollama.
 
-Current branch: `roadmap/11-document-deletion-revocation` (post-`v0.2`, Phase 1 complete). Project stage: functional local development prototype (see `PROJECT_PROGRESS.md`).
+Use the [roadmap](docs/11_Project_Roadmap.md) for planned work and the
+[deployment handbook](docs/10_Deployment_Handbook.md) for operational requirements.
 
 ## Implemented features
 
-Every item below is backed by working code (a route, module, component, or function) found in the repository. Status is `working` unless a caveat is noted.
+The inventory links to implementation paths. Validate model quality, capacity,
+and external integrations in the intended deployment.
 
 ### Ingestion and document processing
 
@@ -24,7 +26,8 @@ Every item below is backed by working code (a route, module, component, or funct
 - **Upload deduplication & clean version replacement**: Compares SHA-256 hashes within scope (name, uploader, department, folder, role grants); unchanged indexed files return `200`, identical pending uploads reuse the queued job, and updated files stage a new index version before atomically switching and retiring old vectors, page images, and files. *Evidence:* `apps/backend/src/controllers/ai.controller.js` (`ingest`, `reindexDocument`), `apps/ai-service/retrieval/rbac_filter.py`, `apps/frontend/src/pages/Upload.jsx`.
 - **Document editions & supersession tracking**: Tracks numbered publication editions (`DocumentVersion`) surviving old-asset cleanup, attaches edition labels to citations and previews, and supports **Supersedes** links between readable current editions. *Evidence:* `apps/backend/src/controllers/documentVersions.controller.js`, `apps/backend/src/prisma/schema.prisma` (`DocumentVersion`), `apps/frontend/src/components/documents/DocumentVersions.jsx`, `apps/ai-service/citations/extractor.py`.
 - **Ingest sanitization**: Strips supported hidden content at parse time (nonpainting/transparent PDF text, hidden DOCX runs/styles, hidden XLSX sheets/rows/columns/hide-all formats) and removes recognizable model-directed instruction spans while keeping legitimate document text. *Evidence:* `apps/ai-service/ingestion/sanitization.py`, `apps/ai-service/ingestion/service.py`, `apps/ai-service/ingestion/parsers/`.
-- **Propagated deletion & ACL revocation**: Deletion removes the PostgreSQL document record and queues cleanup (`DocumentIndexCleanup`) across all three Qdrant collections (`ekip_documents`, `ekip_visual_documents`, `ekip_visual_documents_maxsim`), rendered page images, and active/staged/retired source files; grant updates queue ACL-revision-guarded index operations (`DocumentIndexOperation`), and page-image responses disable browser caching. *Evidence:* `apps/backend/src/services/documentIndexOperations.js`, `apps/backend/src/prisma/schema.prisma` (`DocumentIndexCleanup`, `DocumentIndexOperation`), `apps/ai-service-visual/main.py` (`/visual/document/{document_id}`).
+- **Department document library**: Group files and folders by department, preserve nested drag-and-drop paths, search by filename or folder, filter by indexing status, and sort by name or date. *Evidence:* `apps/frontend/src/components/documents/DocumentLibrary.jsx`, `apps/frontend/src/lib/documentDrop.js`, `apps/backend/src/controllers/ai.controller.js`.
+- **Propagated deletion and ACL revocation**: Document and folder removal queue `DocumentIndexOperation` cleanup across the text and visual Qdrant collections, page images, and retained source files. Folder deletion checks access to the whole subtree before removal. Grant updates queue ACL-revision-guarded propagation. *Evidence:* `apps/backend/src/controllers/ai.controller.js`, `apps/backend/src/services/documentIndexOperations.js`, `apps/backend/src/prisma/schema.prisma`.
 - **Ingestion progress reporting**: Reports stage/progress (parse, chunk, embed, write) to the backend via `/ai/ingestion-jobs/{id}/progress` and `/ai/documents/{id}/progress`. *Evidence:* `apps/ai-service/main.py` (`/ingest`), `apps/backend/src/controllers/ai.controller.js` (`updateIngestionProgress`, `updateDocumentProgress`).
 ### Retrieval and ranking
 
@@ -86,7 +89,7 @@ Every item below is backed by working code (a route, module, component, or funct
 - **Docker Compose**: `docker-compose.yml` defines frontend, backend, ai-service, ai-service-visual (ai profile), qdrant, postgres, ollama services with persistent volumes (`qdrant_data`, `postgres_data`, `ollama_data`, `document_uploads`, `hf-cache`), NVIDIA device reservation for the visual service, and json-file log rotation (10 MB x 3). *Evidence:* `docker-compose.yml`, `docker-compose.dev.yml`.
 - **Per-service Dockerfiles**: `apps/ai-service/Dockerfile`, `apps/ai-service-visual/Dockerfile`, `apps/backend/Dockerfile`, `apps/frontend/Dockerfile` (multi-stage: Vite build served by nginx). *Evidence:* each `Dockerfile`, `apps/frontend/nginx/default.conf`.
 - **.dockerignore per service**: Excludes venvs, node_modules, tests, logs, and runtime artifacts from build contexts. *Evidence:* `apps/*/.dockerignore`.
-- **Prisma migrations**: Versioned SQL migrations under `apps/backend/src/prisma/migrations`, applied at backend startup (`prisma migrate deploy`). *Evidence:* `apps/backend/src/prisma/schema.prisma`, `apps/backend/src/index.js`, `LOCAL_RUNNING.md`.
+- **Prisma migrations**: The dedicated Compose `migrate` service applies the versioned SQL migrations before the backend starts. *Evidence:* `apps/backend/src/prisma/migrations`, `apps/backend/Dockerfile`, `docker-compose.yml`.
 - **Seed script**: Optional admin seeding via `SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD` and `node src/prisma/seed.js`. *Evidence:* `apps/backend/src/prisma/seed.js`, `LOCAL_RUNNING.md`.
 - **CI (GitHub Actions)**: Core CI (`.github/workflows/ci.yml`) runs AI flake8 + full `pytest tests`, PostgreSQL schema integration tests, backend `oxlint` + Jest/supertest with PostgreSQL, and frontend `oxlint` + build. Dedicated workflows also run RAG fixture evaluation (`ci_eval.yml`), NL-to-SQL fixture scoring (`nl-to-sql-ci.yml`), and visual AI tests (`visual-ci.yml`).
 - **RAG evaluation harness & demo corpus**: Fixed multi-format demo corpus (PDF, DOCX, XLSX, TXT) and evaluation scripts (`evaluate.py`, `compare_metrics.py`, `test_evaluate.py`) checking baseline retrieval/citation metrics, agreement, supersession, and conflict citation coverage. *Evidence:* `evaluate.py`, `compare_metrics.py`, `question_set.json`, `question_set_versions.json`, `baseline/`, `apps/ai-service/tests/fixtures/demo_corpus/`.
@@ -139,6 +142,6 @@ The following appear in README/planning docs or comments but have no working cod
 - The `ai-service-visual` Dockerfile installs torch CUDA (`cu124`) as a multi-GB layer; models (ColPali/Qwen2-VL) download at runtime into `HF_HOME`, not at build time.
 - The Owner account and Owner permissions are treated as immutable in backend/frontend code but there is no separate database-level enforcement beyond application checks.
 - Password reset issues a temporary password displayed once in the UI; no email delivery (local-only).
-- `docs/EKIP_Documentation_and_Update_Plan.md` Phases 2–3 describe remaining future work (contextual/structure-aware retrieval, persistent sparse index, multi-turn chat threads/streaming, connectors, air-gapped packaging, backup/restore).
+- The [roadmap](docs/11_Project_Roadmap.md) tracks retrieval improvements, multi-turn chat, connectors, and production operations.
 - `apps/ai-service-visual/.env` and root `.env` defaults for Windows host paths do not apply inside Linux containers; Compose overrides `HF_HOME` to `/mnt/hf-cache`.
 - Live end-to-end tests and some benchmark scripts require running PostgreSQL/Qdrant/Ollama or Google OAuth credentials (`LOCAL_RUNNING.md` #Tests).

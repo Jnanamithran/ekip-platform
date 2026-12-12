@@ -15,6 +15,7 @@ if os.path.exists(_env_file):
                 os.environ[_key] = _val
 
 import json
+import logging
 import secrets
 import tempfile
 import uuid
@@ -47,6 +48,7 @@ from qdrant_client.models import Filter, FieldCondition, MatchAny, MatchValue
 from qdrant_client.http.exceptions import UnexpectedResponse
 
 app = FastAPI(title='EKIP AI Service', version='0.1.0')
+logger = logging.getLogger(__name__)
 
 
 @app.get('/health')
@@ -89,6 +91,26 @@ class DataSourceConnection(BaseModel):
     user: str
     password: SecretStr
 
+    def connection_options(self) -> dict:
+        allowed = {
+            item.strip().lower()
+            for item in os.getenv('SQL_SOURCE_ALLOWED_HOSTS', '').split(',')
+            if item.strip()
+        }
+        if allowed and self.host.lower() not in allowed:
+            raise HTTPException(status_code=403, detail='This data source host is not allowed')
+        tls = {'sslmode': 'verify-full'} if os.getenv('SQL_SOURCE_REQUIRE_TLS') == 'true' else {}
+        return {
+            'host': self.host,
+            'port': self.port,
+            'dbname': self.database,
+            'user': self.user,
+            'password': self.password.get_secret_value(),
+            'connect_timeout': 5,
+            'options': '-c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog',
+            **tls,
+        }
+
 
 @app.post('/data-sources/introspect')
 def get_data_source_schema(
@@ -96,15 +118,7 @@ def get_data_source_schema(
     _service_key: None = Depends(require_backend_service_key),
 ):
     try:
-        with psycopg.connect(
-            host=source.host,
-            port=source.port,
-            dbname=source.database,
-            user=source.user,
-            password=source.password.get_secret_value(),
-            connect_timeout=5,
-            options='-c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog',
-        ) as connection:
+        with psycopg.connect(**source.connection_options()) as connection:
             return introspect_schema(connection)
     except psycopg.Error as exc:
         raise HTTPException(status_code=502, detail='Could not introspect data source schema') from exc
@@ -583,16 +597,7 @@ def get_sql_data_source(
     if request.source.authorization_mode == 'UNCONFIGURED':
         raise HTTPException(status_code=403, detail='The data source has no active authorization policy')
 
-    connection = request.source.connection
-    dsn = psycopg.conninfo.make_conninfo(
-        host=connection.host,
-        port=connection.port,
-        dbname=connection.database,
-        user=connection.user,
-        password=connection.password.get_secret_value(),
-        connect_timeout=5,
-        options="-c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog",
-    )
+    dsn = psycopg.conninfo.make_conninfo(**request.source.connection.connection_options())
     try:
         with psycopg.connect(dsn) as database:
             schema = introspect_schema(database)
@@ -706,15 +711,15 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
 
         if isinstance(text_result, Exception):
             if isinstance(visual_result, Exception):
-                print(
-                    f'[ai-service] text and visual answer pipelines failed: '
-                    f'text={text_result}; visual={visual_result}'
+                logger.error(
+                    'Text and visual answer pipelines failed (%s, %s)',
+                    type(text_result).__name__, type(visual_result).__name__,
                 )
                 raise HTTPException(
                     status_code=502,
                     detail='Both text and visual answer services failed.',
                 )
-            print(f'[ai-service] text answer pipeline failed: {text_result}')
+            logger.warning('Text answer pipeline failed (%s)', type(text_result).__name__)
             return AskResponse(
                 answer=visual_result['answer'],
                 sources=visual_result['sources'],
@@ -726,7 +731,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
             )
 
         if isinstance(visual_result, Exception):
-            print(f'[ai-service] visual answer pipeline failed: {visual_result}')
+            logger.warning('Visual answer pipeline failed (%s)', type(visual_result).__name__)
             if text_result['sources']:
                 return AskResponse(
                     answer=text_result['answer'],
@@ -849,11 +854,9 @@ async def ingest(
                 ingest_result.file_type == FileType.PDF
                 and getattr(ingest_result, 'has_scanned_pages', False)
             )
-            print(
-                f'[ai-service] ingest detection: filename={filename!r} '
-                f'file_type={ingest_result.file_type.value} '
-                f'needs_visual_index={needs_visual_index} '
-                f'is_scanned_or_empty={ingest_result.is_scanned_or_empty}'
+            logger.debug(
+                'Parsed %s pages of %s, visual indexing required: %s',
+                page_count, ingest_result.file_type.value, needs_visual_index,
             )
             await update_document(
                 f'Parsed {page_count} page(s)',
@@ -866,7 +869,6 @@ async def ingest(
                     'Routing scanned pages to the visual pipeline (ColPali)',
                     40,
                 )
-                print(f'[ai-service] sending {filename!r} to visual ingestion')
                 visual_rbac = {
                     'org_id':        rbac_info.org_id,
                     'workspace_id':  rbac_info.workspace_id,
@@ -911,16 +913,10 @@ async def ingest(
                         visual_indexed = pages_indexed > 0
                         if not visual_indexed:
                             visual_warning = 'Visual ingest failed to index any pages.'
-                        print(
-                            f'[ai-service] visual ingestion completed for '
-                            f'{filename!r}: pages_indexed={pages_indexed}'
-                        )
+                        logger.debug('Visual ingestion indexed %s pages', pages_indexed)
                 except Exception as exc:
                     visual_warning = 'Visual ingest failed.'
-                    print(
-                        f'[ai-service] visual ingest failed for '
-                        f'{document_id}: {type(exc).__name__}: {exc}'
-                    )
+                    logger.warning('Visual ingestion failed (%s)', type(exc).__name__)
 
             visual_required = (
                 (index_version is not None and not allow_visual_fallback)
@@ -989,8 +985,8 @@ async def ingest(
     except HTTPException:
         raise
     except Exception as exc:
-        print(f'[ai-service] ingest error: {exc}')
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error('Document ingestion failed (%s)', type(exc).__name__)
+        raise HTTPException(status_code=500, detail='Document indexing failed') from exc
 
 
 @app.post('/preview')
@@ -1025,5 +1021,5 @@ async def preview(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail='File could not be previewed') from exc
     except Exception as exc:
-        print(f'[ai-service] preview error for {filename}: {exc}')
+        logger.warning('Document preview failed (%s)', type(exc).__name__)
         raise HTTPException(status_code=422, detail='File could not be previewed') from exc

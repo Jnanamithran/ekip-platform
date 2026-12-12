@@ -71,6 +71,23 @@ def test_data_source_introspection_requires_service_auth_and_returns_schema(sql_
     introspect.assert_called_once_with(connect.return_value.__enter__.return_value)
 
 
+def test_data_source_introspection_enforces_host_policy_and_verified_tls(sql_ask_client, monkeypatch):
+    connect = MagicMock()
+    monkeypatch.setattr(main.psycopg, 'connect', connect)
+    monkeypatch.setattr(main, 'introspect_schema', Mock(return_value={'tables': []}))
+    monkeypatch.setenv('SQL_SOURCE_ALLOWED_HOSTS', 'reports.example.test')
+    monkeypatch.setenv('SQL_SOURCE_REQUIRE_TLS', 'true')
+    source = {'host': 'blocked.example.test', 'port': 5432, 'database': 'sales',
+              'user': 'reader', 'password': 'test-password'}
+
+    assert sql_ask_client.post('/data-sources/introspect', json=source).status_code == 403
+    connect.assert_not_called()
+
+    source['host'] = 'reports.example.test'
+    assert sql_ask_client.post('/data-sources/introspect', json=source).status_code == 200
+    assert connect.call_args.kwargs['sslmode'] == 'verify-full'
+
+
 @pytest.mark.parametrize(
     ('model_queries', 'expected_status'),
     [

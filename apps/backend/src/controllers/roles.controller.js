@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const { PrismaClient } = require('@prisma/client');
 const { isDeepStrictEqual } = require('node:util');
 const { PERMISSIONS } = require('../utils/permissions');
@@ -121,7 +122,7 @@ async function listRoles(req, res) {
       permissions: PERMISSIONS,
     });
   } catch (err) {
-    console.error('[roles] list failed:', err.message);
+    logInternalError('[roles] list failed', err);
     res.status(500).json({ error: 'Could not load organization roles' });
   }
 }

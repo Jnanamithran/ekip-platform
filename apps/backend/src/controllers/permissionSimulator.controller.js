@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const axios = require('axios');
 const { PrismaClient } = require('@prisma/client');
 const { documentAccessWhere } = require('../services/documentAuthorization');
@@ -45,7 +46,7 @@ async function options(req, res) {
       can_simulate_users: canSimulateUsers, can_simulate_roles: canSimulateRoles,
     });
   } catch (error) {
-    console.error('[permission-simulator] options failed:', error.message);
+    logInternalError('[permission-simulator] options failed', error);
     return res.status(500).json({ error: 'Could not load simulator options' });
   }
 }
@@ -180,7 +181,7 @@ async function run(req, res) {
     if (!result) return res.status(409).json({ error: 'Access changed during the simulation. Run it again.' });
     return res.set('Cache-Control', 'no-store').json(result);
   } catch (error) {
-    console.error('[permission-simulator] run failed:', error.message);
+    logInternalError('[permission-simulator] run failed', error);
     return res.status(502).json({ error: 'Could not complete the permission simulation' });
   }
 }

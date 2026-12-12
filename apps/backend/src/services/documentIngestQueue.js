@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const { randomUUID } = require('node:crypto');
 
 const MAX_ATTEMPTS = 3;
@@ -51,7 +52,7 @@ async function runDocumentJob(prisma, processJob, retryDetails) {
   }
   const heartbeat = setInterval(() => {
     renew().catch((error) => {
-      if (!(error instanceof IngestLeaseLost)) console.error('[ingest-worker] lease renewal failed:', error.message);
+      if (!(error instanceof IngestLeaseLost)) logInternalError('[ingest-worker] lease renewal failed', error);
     });
   }, HEARTBEAT_MS);
   heartbeat.unref();
@@ -113,7 +114,7 @@ function startDocumentWorker(run, name = 'ingest-worker') {
     try {
       await run();
     } catch (error) {
-      console.error(`[${name}] poll failed:`, error.message);
+      logInternalError(`[${name}] poll failed`, error);
     } finally {
       setTimeout(poll, 1000).unref();
     }

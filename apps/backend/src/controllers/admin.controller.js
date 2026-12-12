@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 const crypto = require('crypto');
@@ -293,7 +294,7 @@ async function listUsers(req, res) {
       offset,
     });
   } catch (err) {
-    console.error(err);
+    logInternalError('[admin] user mutation failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }
@@ -319,7 +320,7 @@ async function createWorkspace(req, res) {
 
     res.status(201).json({ workspace });
   } catch (err) {
-    console.error(err);
+    logInternalError('[admin] workspace creation failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }
@@ -336,7 +337,7 @@ async function listWorkspaces(req, res) {
 
     res.json({ workspaces });
   } catch (err) {
-    console.error(err);
+    logInternalError('[admin] workspace lookup failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }
@@ -399,7 +400,7 @@ async function getWorkspaceDashboard(req, res) {
       },
     });
   } catch (err) {
-    console.error('[admin] workspace dashboard lookup failed:', err.message);
+    logInternalError('[admin] workspace dashboard lookup failed', err);
     res.status(500).json({ error: 'Failed to load workspace dashboard' });
   }
 }
@@ -426,7 +427,7 @@ async function updateWorkspace(req, res) {
     });
     res.json({ workspace });
   } catch (err) {
-    console.error('[admin] workspace update failed:', err.message);
+    logInternalError('[admin] workspace update failed', err);
     res.status(500).json({ error: 'Failed to update workspace' });
   }
 }
@@ -624,7 +625,7 @@ async function queryAnalytics(req, res) {
 
     res.json({ data });
   } catch (err) {
-    console.error('[admin] query analytics failed:', err.message);
+    logInternalError('[admin] query analytics failed', err);
     res.status(500).json({ error: 'Failed to load query analytics' });
   }
 }
@@ -668,7 +669,7 @@ async function listDepartments(req, res) {
 
     res.json({ departments });
   } catch (err) {
-    console.error('[admin] list departments failed:', err.message);
+    logInternalError('[admin] list departments failed', err);
     res.status(500).json({ error: 'Failed to load departments' });
   }
 }
@@ -714,7 +715,7 @@ async function getDepartment(req, res) {
 
     res.json({ department });
   } catch (err) {
-    console.error('[admin] get department failed:', err.message);
+    logInternalError('[admin] get department failed', err);
     res.status(500).json({ error: 'Failed to load department' });
   }
 }
@@ -769,7 +770,7 @@ async function createDepartment(req, res) {
       departmentAuditValues(department));
     res.status(201).json({ department });
   } catch (err) {
-    console.error('[admin] create department failed:', err.message);
+    logInternalError('[admin] create department failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }
@@ -841,7 +842,7 @@ async function updateDepartment(req, res) {
       departmentAuditValues(department), departmentAuditValues(updatedDept));
     res.json({ department: updatedDept });
   } catch (err) {
-    console.error('[admin] update department failed:', err.message);
+    logInternalError('[admin] update department failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }
@@ -898,7 +899,7 @@ async function deleteDepartment(req, res) {
 
     res.json({ message: 'Department deleted successfully', id: departmentId });
   } catch (err) {
-    console.error('[admin] delete department failed:', err.message);
+    logInternalError('[admin] delete department failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }

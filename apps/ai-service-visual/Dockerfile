@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir \
     --index-url https://download.pytorch.org/whl/cu124
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY main.py ./
+COPY visual ./visual
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001"]

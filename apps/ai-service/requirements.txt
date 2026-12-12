@@ -14,5 +14,3 @@ ollama==0.3.3
 sqlglot==30.26.0
 numpy
 easyocr
-sentence-transformers==3.0.0
-qdrant-client==1.9.1

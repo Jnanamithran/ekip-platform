@@ -1,5 +1,7 @@
 # EKIP Project Report — Technical Source Pack
 
+> Historical reference. Use the [current roadmap](../11_Project_Roadmap.md) for release status and the [deployment handbook](../10_Deployment_Handbook.md) for setup.
+
 Generated from repository inspection. This is a documentation-only report and does not change application code. Status labels: **Implemented**, **Partial**, **Optional**, **Future**.
 
 ## 1. Executive Summary

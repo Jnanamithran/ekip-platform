@@ -1,7 +1,8 @@
+const { logInternalError } = require('../utils/logging');
 const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 const { validatePassword } = require('../utils/passwordPolicy');
-const { OWNER_PERMISSIONS } = require('../utils/permissions');
+const { bootstrapOrganization } = require('../services/organizationBootstrap');
 
 const prisma = new PrismaClient();
 
@@ -41,53 +42,12 @@ async function createOrganization(req, res) {
       return res.status(400).json({ error: passwordErrors.join(' '), code: 'WEAK_PASSWORD' });
     }
 
-    const password_hash = await bcrypt.hash(admin_password, 10);
-
-    // One nested create: either everything is saved or nothing is
-    const organization = await prisma.$transaction(async (tx) => {
-      const org = await tx.organization.create({
-        data: {
-          name: organization_name.trim(),
-          workspaces: {
-            create: {
-              name: workspace_name.trim(),
-              departments: {
-                create: {
-                  name: department_name.trim(),
-                  is_default: true,
-                },
-              },
-            },
-          },
-        },
-        include: { workspaces: { include: { departments: true } } },
-      });
-
-      const workspace = org.workspaces[0];
-      const department = workspace.departments[0];
-      const ownerRole = await tx.organizationRole.create({
-        data: {
-          org_id: org.id,
-          name: 'Owner',
-          permissions: OWNER_PERMISSIONS,
-          is_owner: true,
-          position: 0,
-        },
-      });
-      const owner = await tx.user.create({
-        data: {
-          email: admin_email.trim().toLowerCase(),
-          password_hash,
-          role_id: ownerRole.id,
-          department_id: department.id,
-        },
-        select: { id: true, email: true, role_id: true },
-      });
-      await tx.organization.update({
-        where: { id: org.id },
-        data: { owner_user_id: owner.id },
-      });
-      return { org, workspace, department, owner };
+    const organization = await bootstrapOrganization(prisma, {
+      organizationName: organization_name.trim(),
+      workspaceName: workspace_name.trim(),
+      departmentName: department_name.trim(),
+      email: admin_email.trim().toLowerCase(),
+      passwordHash: await bcrypt.hash(admin_password, 10),
     });
 
     res.status(201).json({
@@ -101,7 +61,7 @@ async function createOrganization(req, res) {
     if (err.code === 'P2002') {
       return res.status(409).json({ error: 'A user with that email already exists' });
     }
-    console.error(err);
+    logInternalError('[organization] signup failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }

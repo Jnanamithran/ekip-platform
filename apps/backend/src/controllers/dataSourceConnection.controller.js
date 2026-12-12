@@ -1,6 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
 const { Client } = require('pg');
 const { decryptToken } = require('../utils/integrationSecurity');
+const { isSqlSourceHostAllowed, sqlSourceTlsOptions } = require('../utils/sqlSourceConnection');
 const {
   hasPostgresWritePrivileges,
   hasPostgresRlsBypassPrivileges,
@@ -43,6 +44,9 @@ async function testDataSourceConnection(req, res, next) {
       select: { host: true, port: true, database: true, user: true, encrypted_password: true },
     });
     if (!source) return res.status(404).json({ error: 'Data source not found' });
+    if (!isSqlSourceHostAllowed(source.host)) {
+      return res.status(403).json({ error: 'This data source host is not allowed' });
+    }
     password = decryptToken(source.encrypted_password);
   } catch {
     return res.status(500).json({ error: 'Could not read saved data source credentials' });
@@ -62,6 +66,7 @@ async function testDataSourceConnection(req, res, next) {
       password,
       connectionTimeoutMillis: TIMEOUT_MS,
       query_timeout: TIMEOUT_MS,
+      ...sqlSourceTlsOptions(),
     });
     await client.connect();
     connected = true;

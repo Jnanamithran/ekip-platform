@@ -14,6 +14,7 @@ Endpoints:
 import os
 import asyncio
 import httpx
+import logging
 
 # Auto-load apps/ai-service-visual/.env if present (uvicorn does not load .env by itself).
 _env_file = os.path.join(os.path.dirname(__file__), ".env")
@@ -28,14 +29,6 @@ if os.path.exists(_env_file):
             _val = _val.strip()
             if _key and _key not in os.environ:
                 os.environ[_key] = _val
-
-print(
-    "[visual-ai] Hugging Face cache: "
-    + os.environ.get(
-        "HF_HOME",
-        os.path.join(os.path.expanduser("~"), ".cache", "huggingface"),
-    )
-)
 
 import secrets
 import tempfile
@@ -57,6 +50,7 @@ from visual.qwen_generator import QWEN_MODEL, VisualPageUsed, answer_from_images
 from PIL import Image
 
 app = FastAPI(title="EKIP Visual AI Service", version="0.1.0")
+logger = logging.getLogger(__name__)
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:5000").rstrip("/")
 _visual_model_lock = asyncio.Lock()
@@ -207,7 +201,7 @@ async def ingest(
         rbac_info   = RBACInfo.model_validate_json(rbac)
         document_id = str(uuid.UUID(document_id))
     except (ValidationError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail="Invalid visual ingestion metadata") from exc
     if staged and not index_version:
         raise HTTPException(status_code=422, detail="Staged ingestion requires an index version")
 
@@ -264,8 +258,8 @@ async def ingest(
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[visual-ai] ingest error: {exc}")
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error("Visual ingestion failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Visual indexing failed") from exc
     finally:
         if tmp_path.exists():
             tmp_path.unlink()
@@ -316,8 +310,8 @@ async def search(
         return VisualSearchResponse(results=results, query=req.query)
 
     except Exception as exc:
-        print(f"[visual-ai] search error: {exc}")
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error("Visual search failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Visual search failed") from exc
 
 
 @app.post("/visual/ask", response_model=VisualQAResponse)
@@ -332,7 +326,6 @@ async def ask_visual(
       3. Qwen2-VL generates grounded answer from page images
     """
     try:
-        print("[visual] /visual/ask received")
         rbac = {
             "org_id":        req.org_id,
             "workspace_id":  req.workspace_id,
@@ -473,8 +466,8 @@ async def ask_visual(
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[visual-ai] ask error: {exc}")
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error("Visual answering failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Visual answering failed") from exc
 
 
 @app.delete("/visual/document/{document_id}")
@@ -494,5 +487,5 @@ def delete_document(
             "deleted":     deleted,
         }
     except Exception as exc:
-        print(f"[visual-ai] delete error: {exc}")
-        raise HTTPException(status_code=500, detail=str(exc))
+        logger.error("Visual deletion failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="Visual deletion failed") from exc

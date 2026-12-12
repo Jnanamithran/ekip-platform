@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const path = require('path');
 const { google } = require('googleapis');
 const { PrismaClient } = require('@prisma/client');
@@ -71,7 +72,7 @@ async function getDrive(userId) {
           ...(t.refresh_token && { refresh_token: encryptToken(t.refresh_token) }),
         },
       })
-      .catch((e) => console.error('[integrations] could not save refreshed token:', e.message));
+      .catch((e) => logInternalError('[integrations] could not save refreshed token', e));
   });
 
   return google.drive({ version: 'v3', auth: client });
@@ -110,7 +111,7 @@ async function callback(req, res) {
   let userId;
   try {
     userId = verifyOAuthState(String(state || ''));
-  } catch (err) {
+  } catch {
     return res.status(400).send('Invalid or expired connection request. Please try connecting again.');
   }
   if (!code) return res.status(400).send('Missing authorization code.');
@@ -165,7 +166,7 @@ async function callback(req, res) {
     await audit.log(req, 'drive.connect', { type: 'integration', id: PROVIDER });
     return back('connected=google');
   } catch (err) {
-    console.error('[integrations] callback failed:', err.message);
+    logInternalError('[integrations] callback failed', err);
     return back('error=connect_failed');
   }
 }
@@ -228,7 +229,7 @@ async function listFolders(req, res) {
     if (err.message === 'Invalid Google Drive folder ID') {
       return res.status(400).json({ error: err.message });
     }
-    console.error('[integrations] folder listing failed:', err.message);
+    logInternalError('[integrations] folder listing failed', err);
     res.status(500).json({ error: 'Failed to list Google Drive folders' });
   }
 }
@@ -255,7 +256,7 @@ async function listFiles(req, res) {
     if (err.message === 'Invalid Google Drive folder ID') {
       return res.status(400).json({ error: err.message });
     }
-    console.error('[integrations] list failed:', err.message);
+    logInternalError('[integrations] list failed', err);
     res.status(500).json({ error: 'Failed to list Google Drive files' });
   }
 }
@@ -421,7 +422,7 @@ async function importFiles(req, res) {
           results.push({ file_id: selection.file.id, status: 'error', error: err.message });
           continue;
         }
-        console.error('[integrations] import failed for one file:', err.message);
+        logInternalError('[integrations] import failed for one file', err);
         results.push({ file_id: selection.file.id, status: 'error', error: 'Could not import this file' });
       }
     }
@@ -432,7 +433,7 @@ async function importFiles(req, res) {
       skipped_count: results.filter((result) => result.status === 'error').length,
     });
   } catch (err) {
-    console.error('[integrations] import failed:', err.message);
+    logInternalError('[integrations] import failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }
@@ -448,7 +449,7 @@ async function disconnect(req, res) {
     }
     res.json({ message: 'Google Drive disconnected.' });
   } catch (err) {
-    console.error('[integrations] disconnect failed:', err.message);
+    logInternalError('[integrations] disconnect failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }

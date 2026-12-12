@@ -24,7 +24,7 @@ Set `VITE_API_URL` in `.env` to the backend URL used by the browser, normally
 ```powershell
 npm run lint
 npm run build
-node --test tests/*.test.js
+npm test
 ```
 
 For full-stack setup, Docker, environment configuration, and user instructions,

@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const { verifyAccessToken } = require('../utils/jwt');
 const { PrismaClient } = require('@prisma/client');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
@@ -41,7 +42,7 @@ async function authenticate(req, res, next) {
     if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {
       return res.status(401).json({ error: 'Invalid or expired token' });
     }
-    console.error('[auth] request authentication failed:', err.message);
+    logInternalError('[auth] request authentication failed', err);
     return res.status(500).json({ error: 'Could not authenticate request' });
   }
 }

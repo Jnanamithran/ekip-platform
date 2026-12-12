@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 const { signAccessToken } = require('../utils/jwt');
@@ -127,7 +128,7 @@ async function login(req, res) {
     await auditLogin(req, user, 'success');
     res.json(tokens);
   } catch (err) {
-    console.error(err);
+    logInternalError('[auth] login failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }
@@ -191,7 +192,7 @@ async function changePassword(req, res) {
       message: 'Password changed successfully.',
     });
   } catch (err) {
-    console.error('[auth] password change failed:', err.message);
+    logInternalError('[auth] password change failed', err);
     res.status(500).json({ error: 'Could not change password' });
   }
 }
@@ -237,7 +238,7 @@ async function refresh(req, res) {
       refresh_token: await createRefreshToken(record.user_id),
     });
   } catch (err) {
-    console.error(err);
+    logInternalError('[auth] session refresh failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }
@@ -270,7 +271,7 @@ async function logout(req, res) {
 
     res.json({ message: 'Logged out' });
   } catch (err) {
-    console.error(err);
+    logInternalError('[auth] logout failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
 }

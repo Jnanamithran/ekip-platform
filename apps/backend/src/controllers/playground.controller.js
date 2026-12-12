@@ -1,3 +1,4 @@
+const { logInternalError } = require('../utils/logging');
 const axios = require('axios');
 const { timingSafeEqual } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
@@ -16,7 +17,7 @@ async function options(req, res) {
   try {
     res.set('Cache-Control', 'no-store').json(await roleOptions(prisma, req.user));
   } catch (error) {
-    console.error('[playground] options failed:', error.message);
+    logInternalError('[playground] options failed', error);
     res.status(500).json({ error: 'Could not load playground access options' });
   }
 }
@@ -67,7 +68,7 @@ async function authorizeContext(req, res) {
     if (!documents) return res.status(403).json({ error: 'Choose a role below your role and within your playground access' });
     return res.set('Cache-Control', 'no-store').json({ documents });
   } catch (error) {
-    console.error('[playground] authorization failed:', error.message);
+    logInternalError('[playground] authorization failed', error);
     return res.status(500).json({ error: 'Could not verify playground document access' });
   }
 }
@@ -129,7 +130,7 @@ async function run(req, res) {
     if (status === 403 || status === 409) {
       return res.status(409).json({ error: 'Access changed while the playground was running. Run the query again.' });
     }
-    console.error('[playground] run failed:', error.message);
+    logInternalError('[playground] run failed', error);
     return res.status(502).json({ error: 'Could not complete the playground query' });
   }
 }

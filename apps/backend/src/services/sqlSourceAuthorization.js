@@ -1,4 +1,5 @@
 const { decryptToken } = require('../utils/integrationSecurity');
+const { isSqlSourceHostAllowed } = require('../utils/sqlSourceConnection');
 
 async function resolveSqlSource(prisma, user, sourceId) {
   const { org_id, workspace_id, role_id, is_owner, role_scope_review_required } = user;
@@ -27,6 +28,7 @@ async function resolveSqlSource(prisma, user, sourceId) {
     },
   });
   if (!stored) return { status: 404 };
+  if (!isSqlSourceHostAllowed(stored.host)) return { status: 403 };
   if (!stored.is_active || stored.authorization_mode === 'UNCONFIGURED') {
     return { status: 409, code: 'DATA_SOURCE_POLICY_REQUIRED' };
   }

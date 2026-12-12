@@ -632,7 +632,7 @@ def test_ingest_large_document_upserts_in_batches(monkeypatch, time_out_second_b
     if time_out_second_batch:
         assert batch_sizes == [128, 128, 128]
         assert response.status_code == 500
-        assert response.json()['detail'] == 'Second batch timed out'
+        assert response.json() == {'detail': 'Document indexing failed'}
         assert client.count(qdrant_client.COLLECTION_NAME, exact=True).count == 0
     else:
         assert batch_sizes == [128, 128, 1]

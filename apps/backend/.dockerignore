@@ -2,8 +2,16 @@ node_modules
 npm-debug.log
 .env
 .env.*
-!.env.example
 uploads/
+tests/
+coverage/
+backups/
+secrets/
+*.dump
+*.pgdump
+*.key
+*.p12
+*.pfx
 
 # Belt-and-suspenders: never ship git metadata, build output, or logs.
 .git
