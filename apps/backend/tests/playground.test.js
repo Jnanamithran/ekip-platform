@@ -47,20 +47,31 @@ function post(path, body) {
 beforeEach(() => {
   jest.resetAllMocks();
   mockPrisma.$transaction.mockImplementation((callback) => callback(mockPrisma));
-  mockPrisma.user.findUnique.mockResolvedValue(user(['documents:search', 'roles:manage']));
+  mockPrisma.user.findUnique.mockResolvedValue(user(['documents:search', 'playground:run']));
   mockPrisma.organizationRole.findFirst.mockResolvedValue(ROLE);
   mockPrisma.department.findFirst.mockResolvedValue({ id: 'operations' });
   mockPrisma.document.findMany.mockResolvedValue([{ id: 'allowed', access_version: 2 }]);
 });
 
-test('requires authentication and both permissions for the playground', async () => {
+test('requires document search and a dedicated playground grant on all endpoints', async () => {
   await request(app).get('/ai/playground/options').expect(401);
-  for (const permission of ['documents:search', 'roles:manage']) {
-    mockPrisma.user.findUnique.mockResolvedValue(user([permission]));
+  for (const permissions of [['documents:search'], ['playground:run'], ['documents:search', 'roles:manage']]) {
+    mockPrisma.user.findUnique.mockResolvedValue(user(permissions));
     await request(app).get('/ai/playground/options').set('Authorization', `Bearer ${TOKEN}`).expect(403);
     await post('/ai/playground', { ...SELECTION, query: 'Question' }).expect(403);
+    await post('/ai/playground/authorize-context', { ...SELECTION, document_ids: [] })
+      .set('x-ekip-service-key', process.env.AI_SERVICE_API_KEY).expect(403);
   }
   expect(axios.post).not.toHaveBeenCalled();
+});
+
+test('withholds an in-flight trace after the playground grant is removed', async () => {
+  axios.post.mockImplementationOnce(async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(user(['documents:search', 'roles:manage']));
+    return { data: trace() };
+  });
+  const result = await post('/ai/playground', { ...SELECTION, query: 'Question' }).expect(409);
+  expect(result.body).not.toHaveProperty('answer');
 });
 
 test('lists only selectable roles and limits departments to the caller workspace and grants', async () => {

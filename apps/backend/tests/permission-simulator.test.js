@@ -35,7 +35,7 @@ function member(id, role, permissions, grants = [], position = 1) {
   };
 }
 
-const admin = member('operator', 'admin-role', ['documents:search', 'users:manage', 'roles:manage'],
+const admin = member('operator', 'admin-role', ['documents:search', 'permissions:simulate_users', 'permissions:simulate_roles'],
   [['finance', 'workspace'], ['support', 'workspace']], 3);
 const reader = member('reader', 'reader-role', ['documents:search'], [['finance', 'workspace'], ['outside', 'foreign']]);
 
@@ -126,8 +126,10 @@ test('runs a department-scoped role query with the role department', async () =>
   expect(result.body.chunks[0].document_id).toBe('finance-doc');
 });
 
-test('limits target selection to the assigned management permission and current workspace', async () => {
-  mockPrisma.user.findUnique.mockResolvedValue({ ...admin, role: { ...admin.role, permissions: ['documents:search', 'roles:manage'] } });
+test('limits target selection to the assigned simulation permission and current workspace', async () => {
+  mockPrisma.user.findUnique.mockResolvedValue({
+    ...admin, role: { ...admin.role, permissions: ['documents:search', 'permissions:simulate_roles'] },
+  });
   await run(USER_SELECTION).expect(403);
   expect(mockPrisma.user.findFirst).not.toHaveBeenCalled();
   mockPrisma.user.findUnique.mockResolvedValue(admin);
@@ -139,8 +141,10 @@ test('limits target selection to the assigned management permission and current 
   expect(axios.post).not.toHaveBeenCalled();
 });
 
-test('gives only user options to a user-management admin', async () => {
-  mockPrisma.user.findUnique.mockResolvedValue({ ...admin, role: { ...admin.role, permissions: ['documents:search', 'users:manage'] } });
+test('gives only user options to a caller with the user simulation grant', async () => {
+  mockPrisma.user.findUnique.mockResolvedValue({
+    ...admin, role: { ...admin.role, permissions: ['documents:search', 'permissions:simulate_users'] },
+  });
   mockPrisma.user.findMany.mockResolvedValue([{ id: 'reader', email: reader.email, active: true }]);
   const result = await request(app).get(`${PATH}/options`).query({ user_query: 'reader' })
     .set('Authorization', `Bearer ${token}`).expect(200);
@@ -148,6 +152,19 @@ test('gives only user options to a user-management admin', async () => {
   expect(mockPrisma.user.findMany.mock.calls[0][0].where.email).toEqual({ contains: 'reader', mode: 'insensitive' });
   expect(mockPrisma.organizationRole.findMany).not.toHaveBeenCalled();
   await run(ROLE_SELECTION).expect(403);
+  expect(axios.post).not.toHaveBeenCalled();
+});
+
+test('requires document search and a dedicated simulator grant', async () => {
+  for (const permissions of [
+    ['documents:search', 'roles:manage', 'users:manage'],
+    ['permissions:simulate_roles', 'permissions:simulate_users'],
+  ]) {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...admin, role: { ...admin.role, permissions } });
+    await request(app).get(`${PATH}/options`).set('Authorization', `Bearer ${token}`).expect(403);
+    await run(ROLE_SELECTION).expect(403);
+    await run(USER_SELECTION).expect(403);
+  }
   expect(axios.post).not.toHaveBeenCalled();
 });
 
@@ -160,4 +177,15 @@ test('withholds a result if the caller loses access during retrieval', async () 
   expect(result.body).not.toHaveProperty('documents');
   expect(result.body).not.toHaveProperty('chunks');
   expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
+});
+
+test('withholds an in-flight user simulation when the user grant is removed', async () => {
+  axios.post.mockImplementationOnce(async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      ...admin, role: { ...admin.role, permissions: ['documents:search', 'permissions:simulate_roles'] },
+    });
+    return { data: { chunks: [candidate('allowed')] } };
+  });
+  const result = await run(USER_SELECTION).expect(409);
+  expect(result.body).not.toHaveProperty('chunks');
 });

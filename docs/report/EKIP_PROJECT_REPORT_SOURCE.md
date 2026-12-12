@@ -221,8 +221,8 @@ Frontend routes in `apps/frontend/src/App.jsx`:
 | `/app` | DashboardLayout | Authenticated |
 | `/app/account` | AccountSettings | All authenticated users |
 | `/app/ask` | Ask (Documents & SQL) | `documents:search` or `data:query` |
-| `/app/playground` | RagPlayground | `documents:search` and `roles:manage` |
-| `/app/permission-simulator` | PermissionSimulator | `documents:search` and (`users:manage` or `roles:manage`) |
+| `/app/playground` | RagPlayground | `documents:search` and `playground:run` |
+| `/app/permission-simulator` | PermissionSimulator | `documents:search` and the mode grant `permissions:simulate_users` or `permissions:simulate_roles` |
 | `/app/upload` | Upload (Documents, folders, versions) | Document management permissions |
 | `/app/users` | ManageUsers | `users:manage` |
 | `/app/roles` | RoleManagement | `roles:manage` |

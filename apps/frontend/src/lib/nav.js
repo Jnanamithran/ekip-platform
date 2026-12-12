@@ -9,13 +9,13 @@ export const NAV_ITEMS = [
   {
     label: "RAG Playground",
     path: "/app/playground",
-    permissions: ["documents:search", "roles:manage"],
+    permissions: ["documents:search", "playground:run"],
     requireAll: true,
   },
   {
     label: "Permission Simulator",
     path: "/app/permission-simulator",
-    permissions: ["users:manage", "roles:manage"],
+    permissions: ["permissions:simulate_users", "permissions:simulate_roles"],
     requiredPermissions: ["documents:search"],
   },
   {

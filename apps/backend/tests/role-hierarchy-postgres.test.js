@@ -35,7 +35,10 @@ integration('organization role hierarchy over the HTTP API', () => {
       const { id } = await tx.organization.create({ data: { name: 'Hierarchy test' } });
       const workspace = await tx.workspace.create({ data: { org_id: id, name: 'Main' } });
       const department = await tx.department.create({ data: { workspace_id: workspace.id, name: 'Ops' } });
-      const managerPermissions = ['roles:manage', 'users:manage', 'documents:search'];
+      const managerPermissions = [
+        'roles:manage', 'users:manage', 'documents:search',
+        'playground:run', 'permissions:simulate_roles', 'permissions:simulate_users',
+      ];
       const roles = {};
       for (const [position, name, permissions] of [
         [0, 'Default', []],
@@ -126,6 +129,50 @@ integration('organization role hierarchy over the HTTP API', () => {
     } finally {
       await client.end();
     }
+  });
+
+  test('backfills testing grants according to the previous access rules', async () => {
+    const client = new Client({ connectionString: process.env.EKIP_ROLE_HIERARCHY_TEST_DSN });
+    const migration = readFileSync(join(__dirname,
+      '../src/prisma/migrations/20261219000000_add_testing_tool_permissions/migration.sql'), 'utf8');
+    try {
+      await client.connect();
+      await client.query('SET search_path TO pg_temp');
+      await client.query(`
+        CREATE TEMP TABLE "OrganizationRole" (id text PRIMARY KEY, permissions text[], is_owner boolean);
+        INSERT INTO "OrganizationRole" VALUES
+          ('owner', ARRAY['audit:view'], true),
+          ('roles', ARRAY['documents:search', 'roles:manage'], false),
+          ('users', ARRAY['documents:search', 'users:manage'], false),
+          ('manager', ARRAY['roles:manage', 'users:manage'], false),
+          ('reader', ARRAY['documents:search'], false);
+      `);
+      await client.query(migration);
+      await client.query(migration);
+      const { rows } = await client.query('SELECT id, permissions FROM "OrganizationRole"');
+      expect(Object.fromEntries(rows.map(({ id, permissions }) => [id, permissions]))).toEqual({
+        owner: ['audit:view', 'permissions:simulate_roles', 'permissions:simulate_users', 'playground:run'],
+        roles: ['documents:search', 'roles:manage', 'permissions:simulate_roles', 'playground:run'],
+        users: ['documents:search', 'users:manage', 'permissions:simulate_users'],
+        manager: ['roles:manage', 'users:manage'],
+        reader: ['documents:search'],
+      });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('allows an Owner to delegate testing tools without granting management', async () => {
+    const owner = org.users.owner;
+    const permissions = ['documents:search', 'playground:run', 'permissions:simulate_roles'];
+    const { body } = await call('get', '/roles', owner).expect(200);
+    expect(body.permissions).toEqual(expect.arrayContaining([...permissions, 'permissions:simulate_users']));
+    await call('patch', rolePath('Administrator'), owner).send({ permissions }).expect(200);
+    await call('get', '/ai/playground/options').expect(200);
+    const options = await call('get', '/ai/permission-simulator/options').expect(200);
+    expect(options.body).toMatchObject({ can_simulate_roles: true, can_simulate_users: false, users: [] });
+    await call('patch', rolePath('Junior')).send({ name: 'Changed' }).expect(403);
+    await call('patch', `/admin/users/${org.users.junior.id}`).send({ email: 'changed@example.test' }).expect(403);
   });
 
   test.each(['Administrator', 'Lead'])('rejects direct edits, deletes, assignments and moves at rank %s', async (name) => {
