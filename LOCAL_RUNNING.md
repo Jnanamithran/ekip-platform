@@ -24,7 +24,7 @@ cd "$env:USERPROFILE\Desktop"
 ```powershell
 ollama serve
 ```
-*(Model `llama3.2:3b` must already be pulled; no network available.)*
+*(Models `llama3.2:3b` and `qwen2.5-coder:7b` must already be pulled; no network available.)*
 
 ### Terminal 4 — Backend
 ```powershell
@@ -64,7 +64,7 @@ Install these once:
 - **Python 3.11** and pip
 - **PostgreSQL 16** (running locally on `:5432`)
 - **Qdrant** binary (runs on `:6333`)
-- **Ollama** (runs on `:11434`) with model `llama3.2:3b`
+- **Ollama** (runs on `:11434`) with models `llama3.2:3b` (document answers) and `qwen2.5-coder:7b` (SQL generation)
 - Optional for visual service: NVIDIA GPU + CUDA + torch
 
 ## 2. Environment files
@@ -179,6 +179,7 @@ Use another terminal to download the model.
 
 ```powershell
 ollama pull llama3.2:3b
+ollama pull qwen2.5-coder:7b
 ```
 
 ## 6. Backend (Express + Prisma)
@@ -397,7 +398,7 @@ python -m uvicorn main:app --host 0.0.0.0 --port 8000
 - **Backend cannot reach AI service**: check `AI_SERVICE_URL` and `AI_SERVICE_API_KEY` match in both `.env` files.
 - **AI service returns 503 on internal calls**: `AI_SERVICE_API_KEY` is missing or shorter than 32 characters in the AI service env.
 - **Qdrant connection refused**: ensure `qdrant.exe` is running on port `6333`.
-- **Ollama errors**: ensure `ollama serve` is running and `llama3.2:3b` is pulled.
+- **Ollama errors**: ensure `ollama serve` is running and both `llama3.2:3b` and `qwen2.5-coder:7b` are pulled.
 - **Prisma migration errors**: verify PostgreSQL is running and `DATABASE_URL` is correct.
 - **Frontend cannot reach backend**: verify `VITE_API_URL` and backend `FRONTEND_ORIGINS`.
 

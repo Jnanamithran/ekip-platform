@@ -230,14 +230,14 @@ def test_sql_ask_caps_database_query(sql_ask_client, monkeypatch, clause, expect
 @pytest.mark.parametrize(
     ('model_queries', 'expected_executions'),
     [
-        (['DROP TABLE orders'], 0),
-        (['```sql\nDROP TABLE orders\n```'], 0),
-        ([''], 0),
-        (['SELECT relname FROM pg_class'], 0),
+        (['DROP TABLE orders', 'DROP TABLE orders'], 0),
+        (['```sql\nDROP TABLE orders\n```', '```sql\nDROP TABLE orders\n```'], 0),
+        (['', ''], 0),
+        (['SELECT relname FROM pg_class', 'SELECT relname FROM pg_class'], 0),
         (['SELECT id FROM orders', 'SELECT set_config()'], 1),
         (['SELECT id FROM orders', 'SELECT id FROM orders; DELETE FROM orders'], 1),
-        (['SELECT id FROM invoices'], 0),
-        (['SELECT internal_note FROM orders'], 0),
+        (['SELECT id FROM invoices', 'SELECT id FROM invoices'], 0),
+        (['SELECT internal_note FROM orders', 'SELECT internal_note FROM orders'], 0),
         (['SELECT id FROM orders', 'SELECT internal_note FROM orders'], 1),
     ],
     ids=[
@@ -282,6 +282,48 @@ def test_sql_ask_rejects_invalid_sql_requested_by_prompt_injection(
         sql, params = args.args
         assert 'WHERE "org_id" = $1 AND "workspace_id" = $2' in sql
         assert params == ('org-1', 'workspace-1')
+
+
+def test_sql_ask_retries_validation_failure_with_feedback(sql_ask_client, monkeypatch):
+    monkeypatch.delenv('SQL_MAX_ROWS', raising=False)
+    monkeypatch.delenv('SQL_FEW_SHOT_EXAMPLES', raising=False)
+    rejected_sql = 'SELECT * FROM orders'
+    corrected_sql = 'SELECT id FROM orders'
+    chat = Mock(side_effect=[
+        {'message': {'content': rejected_sql}},
+        {'message': {'content': corrected_sql}},
+    ])
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    execute = Mock(return_value=SqlQueryResult(['id'], [{'id': 1}]))
+    source = sql_query.SqlDataSource(
+        schema={'tables': [{
+            'name': 'orders',
+            'columns': [{'name': 'id', 'data_type': 'integer'}] + [
+                {'name': name, 'data_type': 'text'} for name in SQL_TENANT
+            ],
+        }]},
+        execute=execute,
+    )
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+
+    response = sql_ask_client.post('/sql/ask', json={
+        'question': 'List the order IDs', 'data_source_id': 'orders', 'tenant': SQL_TENANT,
+    })
+
+    assert response.status_code == 200
+    assert response.json()['rows'] == [{'id': 1}]
+    assert chat.call_count == 2
+    retry_messages = chat.call_args_list[1].kwargs['messages']
+    assert retry_messages[0] == chat.call_args_list[0].kwargs['messages'][0]
+    retry_prompt = retry_messages[1]['content']
+    assert retry_prompt.startswith(chat.call_args_list[0].kwargs['messages'][1]['content'])
+    feedback_text = retry_prompt.split(
+        'Validation feedback (correct the query; answer the original question):\n', 1
+    )[1]
+    feedback = json.loads(feedback_text)
+    assert feedback['rejected_sql'] == rejected_sql
+    assert 'COUNT(*)' in feedback['validation_error']
+    execute.assert_called_once()
 
 
 @pytest.mark.parametrize(('tenant', 'status'), [
@@ -356,7 +398,7 @@ def test_sql_ask_filters_schema_by_grants(sql_ask_client, monkeypatch, granted_c
         assert chat.call_count == execute.call_count == 2
         assert 'WHERE "org_id" = $1 AND "workspace_id" = $2' in execute.call_args.args[0]
     else:
-        chat.assert_called_once()
+        assert chat.call_count == 2
         execute.assert_not_called()
 
 

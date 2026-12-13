@@ -24,6 +24,7 @@
 | Feature | What it does |
 | --- | --- |
 | **Document Q&A** | Index PDF, DOCX, XLSX, and TXT files. Ask questions using a locally hosted model and follow citations back to the source. |
+| **Natural-language SQL** | Ask questions about a connected PostgreSQL source, inspect the read-only SQL and results, and export results as CSV. |
 | **Workspace administration** | Manage users, departments, and custom organization-wide or department-scoped roles. |
 | **Google Drive import** | Bring supported files into EKIP with Google OAuth. Imported copies use the access rules you assign in EKIP. |
 | **Scanned PDFs** | Add the optional visual service to index scanned pages and answer questions about them. |
@@ -96,6 +97,7 @@ Start the frontend and text AI service along with their dependencies. The backen
 docker compose up --build -d frontend ai-service
 docker compose --profile ai ps
 docker compose --profile ai exec ollama ollama pull llama3.2:3b
+docker compose --profile ai exec ollama ollama pull qwen2.5-coder:7b
 ```
 
 Open **[http://localhost:5173](http://localhost:5173)** when the services are ready. The first upload and search may download the embedding and reranking models.
