@@ -86,6 +86,10 @@ def reciprocal_rank_fusion(
                 filename    = original.filename,
                 page_num    = original.page_num,
                 text        = original.text,
+                parent_id   = original.parent_id,
+                parent_text = original.parent_text,
+                section_title = original.section_title,
+                structure_type = original.structure_type,
                 score       = round(rrf_scores[chunk_id], 6),  # RRF score replaces raw score
                 sheet_name  = original.sheet_name,
                 source      = "hybrid",   # marks this as a fused result

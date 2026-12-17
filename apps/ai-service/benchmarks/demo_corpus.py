@@ -23,7 +23,7 @@ def load_corpus(directory):
     for spec in manifest["documents"]:
         filename = spec["file"]
         parsed = ingest_document(str(folder / filename), filename)
-        passages = chunk_document(parsed, spec["id"])
+        passages = chunk_document(parsed, spec["id"], strategy="sliding")
         if len(passages) != 1:
             raise ValueError(f"{filename} must produce one labeled passage")
         [chunk] = passages

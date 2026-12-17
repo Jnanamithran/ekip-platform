@@ -64,7 +64,16 @@ or sheet content; PDF pages with little native text can use EasyOCR. Image-only
 PDFs remain eligible for visual indexing even when OCR successfully extracts
 text, so those documents can be searched by both text and visual content.
 
-Content is split into word-based chunks without crossing page boundaries.
+Content is split into small child chunks at detected headings, sections, and
+table rows without crossing page boundaries. Each child carries a parent ID and
+bounded parent text from the same section, table, or sheet row group. The child
+is retrieved and cited. Parent text can help interpret it during generation,
+but is not citation evidence. It comes from the same authorized document
+version as its child. `CHUNKING_STRATEGY=sliding` selects the legacy baseline.
+Parent expansion is disabled by default; set `PARENT_CONTEXT_ENABLED=true` to
+pass parent text to the answer model. See the
+[chunking ablation](../apps/ai-service/benchmarks/parent_child/README.md).
+
 Chunks are embedded and stored in the `ekip_documents` Qdrant collection with
 citation metadata and access-control payload fields.
 
@@ -85,6 +94,10 @@ The `/ask` flow:
 4. Reranks candidates with a cross-encoder.
 5. Asks Ollama to select exact supporting quotations from the retrieved context.
 6. Extracts source markers into document/page citations.
+
+When parent expansion is enabled, the prompt carries bounded parent text beside
+each child. The model must quote only child text, and quote verification checks
+the original child before release.
 
 The text service returns only quotations that the backend can verify are
 present in the retrieved chunks; malformed or unsupported quotations produce
@@ -252,6 +265,8 @@ page-image previews.
 | --- | --- | --- |
 | `QDRANT_URL` | `http://localhost:6333` | Qdrant service URL |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama service URL |
+| `CHUNKING_STRATEGY` | `structure` | `structure` for section/table-aware children, `sliding` for baseline windows |
+| `PARENT_CONTEXT_ENABLED` | `false` | Pass authorized parent text as interpretation context during generation |
 | `BACKEND_URL` | `http://localhost:5000` | Progress callback target |
 | `VISUAL_SERVICE_URL` | `http://localhost:8001` | Optional visual-service URL |
 | `AI_SERVICE_API_KEY` | private shared value | Authenticates backend-to-AI and text-to-visual requests |

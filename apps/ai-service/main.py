@@ -49,6 +49,7 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 
 app = FastAPI(title='EKIP AI Service', version='0.1.0')
 logger = logging.getLogger(__name__)
+CHUNKING_STRATEGY = os.getenv("CHUNKING_STRATEGY", "structure")
 
 
 @app.get('/health')
@@ -942,7 +943,9 @@ async def ingest(
             )
 
             await update_document('Splitting pages into searchable chunks', 45)
-            chunks = await asyncio.to_thread(chunk_document, ingest_result, document_id=document_id)
+            chunks = await asyncio.to_thread(
+                chunk_document, ingest_result, document_id=document_id, strategy=CHUNKING_STRATEGY,
+            )
             await update_document(
                 f'Created {len(chunks)} chunk(s)',
                 60,

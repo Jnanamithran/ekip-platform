@@ -42,6 +42,28 @@ def test_generation_returns_only_verified_document_quotes(monkeypatch):
     assert client.request["format"] == "json"
 
 
+def test_parent_context_interprets_child_but_cannot_be_quoted(monkeypatch):
+    chunk = make_chunk("They expire 45 days after the return date.")
+    chunk.parent_text = "Accommodation vouchers are issued for overnight work travel. They expire 45 days after the return date."
+    client = FakeOllama(json.dumps({"can_answer": True, "evidence": [
+        {"source": 1, "quote": "They expire 45 days after the return date."},
+    ]}))
+    monkeypatch.setattr(generator, "PARENT_CONTEXT_ENABLED", True)
+    monkeypatch.setattr(generator, "OLLAMA_CLIENT", client)
+
+    result = generator.generate_answer("When do the vouchers expire?", [chunk])
+
+    passage = json.loads(result.prompt)["retrieved_passages"][0]
+    assert passage["text"] == chunk.text
+    assert "Accommodation vouchers" in passage["parent_context"]
+    assert chunk.text in result.answer
+
+    client.content = json.dumps({"can_answer": True, "evidence": [
+        {"source": 1, "quote": "Accommodation vouchers are issued for overnight work travel."},
+    ]})
+    assert generator.generate_answer("What receives vouchers?", [chunk]).answer == generator.NO_DOCUMENT_ANSWER
+
+
 def test_generation_refuses_unverified_or_missing_evidence(monkeypatch):
     chunk = make_chunk("Annual leave is 20 days per year.")
     client = FakeOllama(

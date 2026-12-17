@@ -51,6 +51,10 @@ class RetrievedChunk(BaseModel):
     filename: str
     page_num: int
     text: str
+    parent_id: str | None = None
+    parent_text: str = ""
+    section_title: str | None = None
+    structure_type: str = "text"
     score: float                 # BM25 relevance score for this query
     sheet_name: str | None = None
     source: str = "sparse"       # will matter once Step 6 fuses with "dense"

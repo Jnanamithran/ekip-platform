@@ -18,7 +18,8 @@ if str(SVC_DIR) not in sys.path:
 rank_bm25 = pytest.importorskip("rank_bm25", reason="rank-bm25 not installed")
 
 from retrieval.sparse_search import bm25_search  # noqa: E402
-from retrieval.schema import RBACContext  # noqa: E402
+from retrieval.schema import RBACContext, RetrievedChunk  # noqa: E402
+from retrieval.hybrid_search import reciprocal_rank_fusion  # noqa: E402
 
 
 def make_chunks(texts):
@@ -49,6 +50,40 @@ def test_zero_score_chunks_excluded():
     # Zero-score results should be excluded
     for r in results:
         assert r.score > 0
+
+
+def test_bm25_returns_child_with_parent_metadata():
+    chunks = make_chunks([
+        "They expire after 45 days.",
+        "Quarterly revenue is reviewed monthly.",
+        "Office hours are Monday through Friday.",
+    ])
+    chunks[0].update({
+        "parent_id": "parent-1",
+        "parent_text": "Travel vouchers are issued for approved overnight trips. They expire after 45 days.",
+        "section_title": "Travel voucher policy",
+        "structure_type": "text",
+    })
+
+    results = bm25_search("travel vouchers expire after trip", chunks, top_k=3)
+
+    assert results[0].chunk_id == "c0"
+    assert results[0].parent_id == "parent-1"
+    assert results[0].parent_text == chunks[0]["parent_text"]
+
+
+def test_hybrid_fusion_preserves_parent_metadata():
+    chunk = RetrievedChunk(
+        chunk_id="c1", document_id="doc1", filename="policy.pdf", page_num=1,
+        text="They expire after 45 days.", parent_id="parent-1",
+        parent_text="Travel vouchers expire 45 days after return.",
+        section_title="Travel vouchers", structure_type="text", score=0.7, source="dense",
+    )
+
+    fused = reciprocal_rank_fusion([chunk], [], top_k=1)
+
+    assert fused[0].parent_id == chunk.parent_id
+    assert fused[0].parent_text == chunk.parent_text
 
 
 def test_rbac_filter_uses_organization_and_custom_role_ids():

@@ -412,6 +412,7 @@ def evaluate(args, fixture, digest):
             model_info["judge_prompt_sha256"] = hashlib.sha256(JUDGE_PROMPT.encode()).hexdigest()
             model_info["generation_prompt_sha256"] = hashlib.sha256(generator.SYSTEM_PROMPT.encode()).hexdigest()
 
+        stack.enter_context(patch.object(generator, "PARENT_CONTEXT_ENABLED", args.parent_context))
         vectors = embed([p["text"] for p in passages])
         points = []
         for passage, vector in zip(passages, vectors, strict=True):
@@ -419,6 +420,10 @@ def evaluate(args, fixture, digest):
             payload = {
                 **passage.get("rbac", RBAC), "document_id": ids[pid], "filename": pid,
                 "page_num": passage.get("page_num", 1), "text": passage["text"],
+                "parent_id": passage.get("parent_id"),
+                "parent_text": passage.get("parent_text", ""),
+                "section_title": passage.get("section_title"),
+                "structure_type": passage.get("structure_type", "text"),
             }
             if passage.get("sheet_name") is not None:
                 payload["sheet_name"] = passage["sheet_name"]
@@ -460,6 +465,8 @@ def main():
     parser.add_argument("--ollama-url")
     parser.add_argument("--reranker-path", help="Local copy of the production cross-encoder weights")
     parser.add_argument("--hardware")
+    parser.add_argument("--parent-context", action=argparse.BooleanOptionalAction, default=True,
+                        help="Pass parent text to generation as interpretation context")
     args = parser.parse_args()
     args.repeats = args.repeats if args.repeats is not None else (3 if args.mode == "live" else 1)
     if not 1 <= args.k <= 12 or args.repeats < (2 if args.mode == "live" else 1):

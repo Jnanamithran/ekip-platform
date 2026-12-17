@@ -9,6 +9,8 @@ services:
       - QDRANT_URL=http://qdrant:6333
       - QDRANT_WRITE_TIMEOUT=${QDRANT_WRITE_TIMEOUT:-60}
       - OLLAMA_URL=http://ollama:11434
+      - CHUNKING_STRATEGY=${CHUNKING_STRATEGY:-structure}
+      - PARENT_CONTEXT_ENABLED=${PARENT_CONTEXT_ENABLED:-false}
       - BACKEND_URL=http://backend:5000
       - VISUAL_SERVICE_URL=http://ai-service-visual:8001
       - VISUAL_INGEST_MIN_TIMEOUT=${VISUAL_INGEST_MIN_TIMEOUT:-120}

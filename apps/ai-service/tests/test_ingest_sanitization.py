@@ -59,6 +59,22 @@ def test_docx_omits_hidden_runs_and_retains_policy_and_table_text(tmp_path):
     assert "Hidden Word text was omitted." in result.warning
 
 
+def test_docx_keeps_tables_between_paragraphs_in_source_order(tmp_path):
+    path = tmp_path / "ordered.docx"
+    doc = Document()
+    doc.add_paragraph("FIELD OPERATIONS")
+    table = doc.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "Item"
+    table.cell(0, 1).text = "Limit"
+    table.cell(1, 0).text = "Travel"
+    table.cell(1, 1).text = "40 km"
+    doc.add_paragraph("Keep receipts after travel.")
+    doc.save(path)
+
+    result = ingest_document(str(path), path.name)
+    assert extracted(result) == "FIELD OPERATIONS\nItem | Limit\nTravel | 40 km\nKeep receipts after travel."
+
+
 def test_xlsx_omits_hidden_data_and_keeps_visible_row_coordinates(tmp_path):
     path = tmp_path / "mixed.xlsx"
     workbook = Workbook()

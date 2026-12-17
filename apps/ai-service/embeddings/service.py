@@ -57,6 +57,10 @@ def embed_and_upsert(
             "page_num": chunk.page_num,
             "chunk_index": chunk.chunk_index,
             "text": chunk.text,
+            "parent_id": getattr(chunk, "parent_id", None),
+            "parent_text": getattr(chunk, "parent_text", ""),
+            "section_title": getattr(chunk, "section_title", None),
+            "structure_type": getattr(chunk, "structure_type", "text"),
             # RBAC fields (Step 5 filters on these BEFORE any search runs)
             **rbac.as_payload(),
         }
