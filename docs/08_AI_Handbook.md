@@ -64,6 +64,13 @@ or sheet content; PDF pages with little native text can use EasyOCR. Image-only
 PDFs remain eligible for visual indexing even when OCR successfully extracts
 text, so those documents can be searched by both text and visual content.
 
+PDF tables are extracted into cell rows and Markdown. Each table records its
+page and PDF point-space bounding box; table text is removed from the prose
+before the Markdown representation is added. PDF parsing runs inside the
+persistent ingestion job and on a worker thread. The optional PyMuPDF/Docling
+fidelity, speed, and memory harness is in
+`apps/ai-service/benchmarks/table_extraction/`.
+
 Content is split into word-based chunks without crossing page boundaries.
 Chunks are embedded and stored in the `ekip_documents` Qdrant collection with
 citation metadata and access-control payload fields.
