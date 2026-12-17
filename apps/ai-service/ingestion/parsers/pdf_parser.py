@@ -131,21 +131,42 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
     doc = pymupdf.open(file_path)
     try:
         for page_num, page in enumerate(doc, start=1):
-            text, hidden_on_page = _visible_page_text(page)
-            hidden_text |= hidden_on_page
-            # Blank pages have no drawing operations and do not count as scans.
-            if len(text) < SCANNED_DOC_CHAR_THRESHOLD and page.get_bboxlog():
-                scanned_page_count += 1
-                # Try OCR before giving up on this page. OCR must never break
-                # ingestion, so any failure falls back to the original (empty) text.
-                try:
-                    ocr_text = try_ocr_page(file_path, page_num, doc=doc)
-                except Exception:
-                    ocr_text = ""
-                if len(ocr_text) > SCANNED_DOC_CHAR_THRESHOLD:
-                    text = ocr_text  # OCR succeeded — use OCR text instead
+            routing_method = "text"
+            routing_warning = None
+            try:
+                text, hidden_on_page = _visible_page_text(page)
+                hidden_text |= hidden_on_page
+                has_page_content = bool(page.get_bboxlog())
+            except Exception:
+                text = ""
+                has_page_content = True
+                routing_method = "visual"
+                routing_warning = "Page text extraction failed; visual indexing selected."
 
-            pages.append(PageContent(page_num=page_num, text=text))
+            if len(text) < SCANNED_DOC_CHAR_THRESHOLD:
+                if has_page_content:
+                    scanned_page_count += 1
+                    # OCR sparse pages before routing unresolved content to ColPali.
+                    try:
+                        ocr_text = try_ocr_page(file_path, page_num, doc=doc)
+                    except Exception:
+                        ocr_text = ""
+                    if len(ocr_text) > SCANNED_DOC_CHAR_THRESHOLD:
+                        text = ocr_text
+                        routing_method = "ocr"
+                        routing_warning = None
+                    else:
+                        routing_method = "visual"
+                        routing_warning = "OCR found no usable text; visual indexing selected."
+                else:
+                    routing_warning = "No text or page drawing found; page has no searchable content."
+
+            pages.append(PageContent(
+                page_num=page_num,
+                text=text,
+                routing_method=routing_method,
+                routing_warning=routing_warning,
+            ))
     finally:
         doc.close()
 
