@@ -31,9 +31,10 @@ from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, 
 
 from retrieval.schema import IndexScope, RBACContext
 from retrieval.playground import PlaygroundSettings, run_playground
+from retrieval.confidence import assess_retrieval_confidence
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
-from generation.generator import generate_answer
+from generation.generator import DEFAULT_MODEL, NO_DOCUMENT_ANSWER, generate_answer, rewrite_query
 from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
 from generation.sql_validation import SqlValidationError
 from generation.tenant_sql import SqlTableRowPolicy, SqlTenantScope
@@ -64,6 +65,7 @@ VISUAL_COLLECTIONS = ("ekip_visual_documents_maxsim", "ekip_visual_documents")
 VISUAL_SERVICE_URL = os.getenv("VISUAL_SERVICE_URL", "http://ai-service-visual:8001")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
 VISUAL_ASK_TIMEOUT = float(os.getenv("VISUAL_ASK_TIMEOUT", "1800"))
+MAX_QUERY_RETRIES = 1
 SQL_RESULT_ROW_LIMIT = 100
 # Qwen's instructed no-answer reply and the visual service's fallback replies.
 VISUAL_NO_ANSWER_MESSAGES = {
@@ -455,50 +457,96 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
 
     # --- Step 6: hybrid retrieval (dense + sparse + RRF fusion) ---
     # Runs in a thread: Qdrant network calls + embedding encode are blocking.
-    await update_search('Searching your authorized documents')
-    chunks = await asyncio.to_thread(
-        hybrid_retrieve, query=query, rbac=rbac, top_k=12
-    )
-    await update_search('Ranking relevant passages')
-    initial_versions = await authorize_chunks(chunks)
-    chunks = [chunk for chunk in chunks if chunk.document_id in initial_versions]
-    supersession = rbac.index_scope.matched_supersession(initial_versions) if rbac.index_scope else {}
-    dependencies = {chunk.document_id: chunk for chunk in chunks if chunk.document_id in supersession}
-    if supersession:
-        replaced = set(supersession.values())
-        chunks = [chunk for chunk in chunks if chunk.document_id not in replaced]
+    async def retrieve_ranked(search_query: str):
+        await update_search('Searching your authorized documents')
+        candidates = await asyncio.to_thread(
+            hybrid_retrieve, query=search_query, rbac=rbac, top_k=12
+        )
+        await update_search('Ranking relevant passages')
+        initial_versions = await authorize_chunks(candidates)
+        candidates = [chunk for chunk in candidates if chunk.document_id in initial_versions]
+        supersession = rbac.index_scope.matched_supersession(initial_versions) if rbac.index_scope else {}
+        dependencies = {chunk.document_id: chunk for chunk in candidates if chunk.document_id in supersession}
+        if supersession:
+            replaced = set(supersession.values())
+            candidates = [chunk for chunk in candidates if chunk.document_id not in replaced]
 
-    # --- Step 7: cross-encoder rerank ---
-    # CPU-bound model inference — offload so the event loop stays free.
-    reranked = await asyncio.to_thread(rerank, query=query, chunks=chunks, top_n=4)
-    reranked = [chunk for chunk in reranked if getattr(chunk, 'source', None) != 'reranked' or chunk.score >= 0]
-    await update_search('Drafting an answer from the selected passages')
-    latest_versions = await authorize_chunks(reranked + list(dependencies.values()))
-    if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in dependencies):
-        raise HTTPException(409, 'Document supersession changed. Run the query again.')
-    context_versions = {
-        document_id: latest_versions[document_id]
-        for document_id in {chunk.document_id for chunk in reranked}
-        if document_id in latest_versions
-        and initial_versions.get(document_id) == latest_versions[document_id]
-    }
-    reranked = [
-        chunk for chunk in reranked
-        if chunk.document_id in context_versions
-    ]
-    context_versions.update({doc_id: latest_versions[doc_id] for doc_id in dependencies})
+        ranked = await asyncio.to_thread(rerank, query=search_query, chunks=candidates, top_n=4)
+        await update_search('Drafting an answer from the selected passages')
+        latest_versions = await authorize_chunks(ranked + list(dependencies.values()))
+        if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in dependencies):
+            raise HTTPException(409, 'Document supersession changed. Run the query again.')
+        versions = {
+            document_id: latest_versions[document_id]
+            for document_id in {chunk.document_id for chunk in ranked}
+            if document_id in latest_versions
+            and initial_versions.get(document_id) == latest_versions[document_id]
+        }
+        ranked = [chunk for chunk in ranked if chunk.document_id in versions]
+        versions.update({doc_id: latest_versions[doc_id] for doc_id in dependencies})
+        return ranked, versions
 
-    # --- Step 8: Ollama LLM generation ---
-    # Ollama chat is a blocking HTTP call — run off the event loop.
-    generation_result = await asyncio.to_thread(
-        generate_answer,
-        query=query,
-        chunks=reranked,
-    )
+    async def rewrite_once(search_query: str) -> str:
+        try:
+            rewritten = await asyncio.to_thread(rewrite_query, search_query)
+        except Exception as error:
+            logger.warning('Query rewrite failed (%s)', type(error).__name__)
+            return search_query
+        return rewritten if rewritten != search_query else search_query
 
-    # --- Step 9: citation extraction ---
-    await update_search('Checking the answer and its source citations')
-    cited = extract_citations(generation_result, query)
+    async def generate_and_check(search_query: str, selected_chunks):
+        generated = await asyncio.to_thread(
+            generate_answer, query=search_query, chunks=selected_chunks,
+        )
+        await update_search('Checking the answer and its source citations')
+        return extract_citations(generated, search_query)
+
+    active_query = query
+    retry_count = 0
+    reranked, context_versions = await retrieve_ranked(active_query)
+    retrieval_confidence = assess_retrieval_confidence(reranked)
+    if not retrieval_confidence.confident:
+        rewritten = await rewrite_once(active_query)
+        if rewritten != active_query:
+            retry_count += 1
+            active_query = rewritten
+            await update_search('Retrying with a rewritten query')
+            reranked, context_versions = await retrieve_ranked(active_query)
+            retrieval_confidence = assess_retrieval_confidence(reranked)
+
+    if not retrieval_confidence.confident:
+        return {
+            'answer': NO_DOCUMENT_ANSWER,
+            'sources': [],
+            'model': DEFAULT_MODEL,
+            'has_answer': False,
+            'conflict': False,
+            'pipeline': 'text',
+            'context_document_versions': context_versions,
+        }
+
+    cited = await generate_and_check(active_query, reranked)
+    if not (cited.has_answer or getattr(cited, 'conflict', False)) and retry_count < MAX_QUERY_RETRIES:
+        rewritten = await rewrite_once(active_query)
+        if rewritten != active_query:
+            retry_count += 1
+            active_query = rewritten
+            await update_search('Retrying after the answer failed its support check')
+            reranked, context_versions = await retrieve_ranked(active_query)
+            retrieval_confidence = assess_retrieval_confidence(reranked)
+            if retrieval_confidence.confident:
+                cited = await generate_and_check(active_query, reranked)
+
+    if not retrieval_confidence.confident or not (cited.has_answer or getattr(cited, 'conflict', False)):
+        return {
+            'answer': NO_DOCUMENT_ANSWER,
+            'sources': [],
+            'model': cited.model,
+            'has_answer': False,
+            'conflict': False,
+            'pipeline': 'text',
+            'context_document_versions': context_versions,
+        }
 
     # Map citations to the frontend shape (AnswerResult.jsx / CitationTab.jsx)
     sources = [
