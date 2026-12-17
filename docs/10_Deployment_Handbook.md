@@ -34,7 +34,6 @@ Then build and start:
 docker compose up --build -d backend frontend ai-service
 docker compose --profile ai ps
 docker compose --profile ai exec ollama ollama pull llama3.2:3b
-docker compose --profile ai exec ollama ollama pull qwen2.5-coder:7b
 ```
 
 The dedicated `migrate` container runs the lockfile-installed Prisma CLI.

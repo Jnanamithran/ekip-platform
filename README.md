@@ -98,7 +98,6 @@ Start the frontend and text AI service along with their dependencies. Compose ru
 docker compose up --build -d frontend ai-service
 docker compose --profile ai ps
 docker compose --profile ai exec ollama ollama pull llama3.2:3b
-docker compose --profile ai exec ollama ollama pull qwen2.5-coder:7b
 ```
 
 Open **[http://localhost:5173](http://localhost:5173)** when the services are ready. The first upload and search may download the embedding and reranking models.

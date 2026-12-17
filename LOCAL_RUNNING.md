@@ -20,8 +20,8 @@ commands.
    the working directory you use for its configuration and stored data, then
    run `.\qdrant.exe`. Check its collections at
    `http://127.0.0.1:6333/collections`.
-3. Start Ollama with `ollama serve` and pull `llama3.2:3b` and
-   `qwen2.5-coder:7b` in a second terminal.
+3. Start Ollama with `ollama serve` and run `ollama pull llama3.2:3b` in a
+   second terminal.
 
 ## Configure each application
 

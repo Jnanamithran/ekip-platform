@@ -247,14 +247,14 @@ def test_sql_ask_caps_database_query(sql_ask_client, monkeypatch, clause, expect
 @pytest.mark.parametrize(
     ('model_queries', 'expected_executions'),
     [
-        (['DROP TABLE orders', 'DROP TABLE orders'], 0),
-        (['```sql\nDROP TABLE orders\n```', '```sql\nDROP TABLE orders\n```'], 0),
-        (['', ''], 0),
-        (['SELECT relname FROM pg_class', 'SELECT relname FROM pg_class'], 0),
+        (['DROP TABLE orders'], 0),
+        (['```sql\nDROP TABLE orders\n```'], 0),
+        ([''], 0),
+        (['SELECT relname FROM pg_class'], 0),
         (['SELECT id FROM orders', 'SELECT set_config()'], 1),
         (['SELECT id FROM orders', 'SELECT id FROM orders; DELETE FROM orders'], 1),
-        (['SELECT id FROM invoices', 'SELECT id FROM invoices'], 0),
-        (['SELECT internal_note FROM orders', 'SELECT internal_note FROM orders'], 0),
+        (['SELECT id FROM invoices'], 0),
+        (['SELECT internal_note FROM orders'], 0),
         (['SELECT id FROM orders', 'SELECT internal_note FROM orders'], 1),
     ],
     ids=[
@@ -373,7 +373,7 @@ def test_sql_ask_filters_schema_by_grants(sql_ask_client, monkeypatch, granted_c
         assert chat.call_count == execute.call_count == 2
         assert 'WHERE "org_id" = $1 AND "workspace_id" = $2' in execute.call_args.args[0]
     else:
-        assert chat.call_count == 2
+        chat.assert_called_once()
         execute.assert_not_called()
 
 
