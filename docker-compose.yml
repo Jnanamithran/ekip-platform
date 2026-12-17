@@ -45,6 +45,7 @@ services:
       - QDRANT_URL=http://qdrant:6333
       - BACKEND_URL=http://backend:5000
       - VISUAL_MIN_SCORE=${VISUAL_MIN_SCORE:-0.5}
+      - VISUAL_DEVICE=${VISUAL_DEVICE:-auto}
       - AI_SERVICE_API_KEY=${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in the project root .env file}
       - HF_HOME=/mnt/hf-cache
       - USE_HUB_KERNELS=NO

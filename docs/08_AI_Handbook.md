@@ -259,6 +259,7 @@ page-image previews.
 | `VISUAL_INGEST_TIMEOUT` | `600` | Maximum visual-ingestion request timeout in seconds |
 | `VISUAL_ASK_TIMEOUT` | `1800` | Visual-answer timeout, including initial model load |
 | `COLPALI_MODEL` | `vidore/colpali-v1.2` | Visual embedding model |
+| `VISUAL_DEVICE` | `auto` | `auto`, `cuda`, or `cpu`; CPU uses FP32 model inference |
 | `QWEN_MODEL` | `Qwen/Qwen2-VL-2B-Instruct` | Visual QA model |
 | `VISUAL_STORAGE` | `uploads/visual` | Rendered visual page storage |
 | `RENDER_DPI` | `150` | PDF rendering resolution |
@@ -266,6 +267,22 @@ page-image previews.
 In Compose, service-to-service URLs use the Compose service names rather than
 `localhost`. See the [deployment handbook](10_Deployment_Handbook.md) for
 complete startup commands.
+
+### CPU and text-only fallback
+
+The visual service supports CPU inference with `VISUAL_DEVICE=cpu`. For a
+CPU-only Python installation, install the CPU build of PyTorch before the
+visual requirements, set that variable, and run the service with
+`uvicorn main:app --host 0.0.0.0 --port 8001` from
+`apps/ai-service-visual`. CPU inference uses FP32 and can be substantially
+slower and more memory intensive than the CUDA path. The default Compose image
+installs CUDA PyTorch and reserves an NVIDIA device; use a CPU-built local
+service when no NVIDIA runtime is available.
+
+The backend also runs text retrieval when visual pages are available. If the
+visual service fails and authorized text passages exist, the `/ask` response
+falls back to those passages. This text-only path depends on extracted text;
+it cannot answer content present only in page images.
 
 ## Run the text service locally
 
