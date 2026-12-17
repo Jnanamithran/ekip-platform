@@ -86,6 +86,11 @@ The `/ask` flow:
 5. Asks Ollama to select exact supporting quotations from the retrieved context.
 6. Extracts source markers into document/page citations.
 
+Sparse retrieval still uses per-query `rank_bm25` over authorized chunks. The
+Qdrant 1.20.0 persistent BM25 and native sparse-vector comparison is isolated
+in `apps/ai-service/benchmarks/sparse_index/`; production retrieval stays on
+the current path until that evaluation and its access-lifecycle checks pass.
+
 The text service returns only quotations that the backend can verify are
 present in the retrieved chunks; malformed or unsupported quotations produce
 an abstention. It does not return a generated paraphrase as factual prose.
@@ -168,8 +173,9 @@ document access versions on cache hits, including every context document.
 | `ekip_visual_documents` | Visual pages indexed before MaxSim | One 128-dimensional vector |
 
 Collections are created by their respective embedding services as needed.
-Payload indexes support access filters and document operations. Qdrant data is
-persisted by the Compose volume in the Docker setup.
+Keyword payload indexes support tenant, workspace, department, role, and
+document filters. Startup creates missing indexes on existing collections.
+Qdrant data is persisted by the Compose volume in the Docker setup.
 
 Visual search ranks new pages by Qdrant MaxSim. It divides the sum of the
 best per-query-token cosine matches by the query token count for reporting.
