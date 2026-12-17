@@ -49,6 +49,9 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 
 app = FastAPI(title='EKIP AI Service', version='0.1.0')
 logger = logging.getLogger(__name__)
+CONTEXTUAL_RETRIEVAL_ENABLED = (
+    os.getenv("CONTEXTUAL_RETRIEVAL_ENABLED", "false").lower() in {"1", "true", "yes"}
+)
 
 
 @app.get('/health')
@@ -953,6 +956,15 @@ async def ingest(
                     status_code=422,
                     detail=warning or 'No searchable content was extracted from this document.',
                 )
+            if chunks and CONTEXTUAL_RETRIEVAL_ENABLED:
+                from contextualization import contextualize_chunks
+
+                await update_document(
+                    f'Generating retrieval context for {len(chunks)} chunk(s)',
+                    65,
+                    chunk_count=len(chunks),
+                )
+                await asyncio.to_thread(contextualize_chunks, chunks)
             await update_document(
                 f'Generating embeddings for {len(chunks)} chunk(s)',
                 70,
