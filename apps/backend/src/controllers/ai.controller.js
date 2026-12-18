@@ -428,6 +428,8 @@ async function ask(req, res) {
         sources,
         model: resp.data.model,
         has_answer: resp.data.has_answer,
+        org_id: req.user.org_id ?? null,
+        workspace_id: req.user.workspace_id ?? null,
       },
       select: { id: true, created_at: true },
     });
@@ -439,6 +441,7 @@ async function ask(req, res) {
       sources,
       model: resp.data.model,
       has_answer: resp.data.has_answer,
+      unsupported_sentences: resp.data.unsupported_sentences || [],
       ...(conflict && { conflict }),
       answer_summary: answerSummary,
     });
@@ -680,7 +683,7 @@ function documentFailureStage(err) {
   const detail = err.response?.data?.detail;
   if (
     err.config?.url === `${AI_SERVICE_URL}/ingest`
-    && err.response?.status === 422
+    && [422, 502].includes(err.response?.status)
     && typeof detail === 'string'
   ) {
     return detail;

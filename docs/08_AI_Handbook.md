@@ -60,9 +60,10 @@ the accelerator with indexing and can acquire it between page embeddings.
 
 The text service accepts PDF, DOCX, XLSX, and TXT. The detector checks file
 type signatures in addition to the filename extension. Parsers extract page
-or sheet content; PDF pages with little native text can use EasyOCR. Image-only
-PDFs remain eligible for visual indexing even when OCR successfully extracts
-text, so those documents can be searched by both text and visual content.
+or sheet content. Each PDF page records a route: native text, EasyOCR, or visual
+indexing. Pages with little native text try EasyOCR first; only unresolved
+pages go to ColPali. The ingest response returns page route and outcome, and
+the document stage records a compact per-page routing summary.
 
 Content is split into small child chunks at detected headings, sections, and
 table rows without crossing page boundaries. Each child carries a parent ID and
@@ -102,9 +103,11 @@ metadata and access-control payload fields.
 
 PDF extraction omits nonpainting and fully transparent text. DOCX extraction respects hidden runs and their styles. XLSX extraction skips hidden sheets, rows, columns, and values with the hide-all number format. Ingestion reports these omissions and removes recognizable model-directed instructions while retaining normal document procedures. Re-index previously uploaded files to apply parser-level filtering to their stored chunks.
 
-For scanned/image-based PDFs, the AI service can forward the file to the visual
-service's `POST /visual/ingest`. Visual indexing failures are logged and do
-not necessarily prevent text ingestion from completing.
+For scanned/image-based PDFs, the AI service sends only visual-routed page
+numbers to `POST /visual/ingest`. The visual service indexes pages independently
+and returns indexed and failed page numbers. Failures appear in the document
+stage and response; text and OCR pages remain indexed when visual page handling
+fails.
 
 ### Answering
 
@@ -300,6 +303,8 @@ page-image previews.
 | `BACKEND_URL` | `http://localhost:5000` | Progress callback target |
 | `VISUAL_SERVICE_URL` | `http://localhost:8001` | Optional visual-service URL |
 | `AI_SERVICE_API_KEY` | private shared value | Authenticates backend-to-AI and text-to-visual requests |
+| `RAG_MIN_RERANKER_SCORE` | `6.62` | Minimum cross-encoder score from labeled question calibration |
+| `RAG_MIN_RERANKER_MARGIN` | `0.19` | Minimum top-two score gap from labeled question calibration |
 | `VISUAL_INGEST_SECONDS_PER_PAGE` | `10` | Seconds budgeted per PDF page for visual indexing |
 | `VISUAL_INGEST_TIMEOUT` | `600` | Maximum visual-ingestion request timeout in seconds |
 | `VISUAL_ASK_TIMEOUT` | `1800` | Visual-answer timeout, including initial model load |
@@ -308,6 +313,13 @@ page-image previews.
 | `QWEN_MODEL` | `Qwen/Qwen2-VL-2B-Instruct` | Visual QA model |
 | `VISUAL_STORAGE` | `uploads/visual` | Rendered visual page storage |
 | `RENDER_DPI` | `150` | PDF rendering resolution |
+
+Text answers require reranker score `6.62` or higher, a top-two score gap of
+`0.19` or higher, and evidence that passes the exact-quote citation check.
+Low retrieval confidence or an unsupported draft permits one rewritten-query
+retry. The pipeline returns the unable-to-answer response if the retry remains
+low-confidence or lacks verified support. Thresholds were calibrated on the
+11-question synthetic demo set; see the [calibration report](../apps/ai-service/benchmarks/confidence/README.md).
 
 In Compose, service-to-service URLs use the Compose service names rather than
 `localhost`. See the [deployment handbook](10_Deployment_Handbook.md) for

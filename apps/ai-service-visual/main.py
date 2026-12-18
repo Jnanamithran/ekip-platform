@@ -4,7 +4,7 @@ FastAPI microservice for ColPali visual document embedding and retrieval.
 Runs on port 8001 (separate from the text AI service on port 8000).
 
 Endpoints:
-  POST /visual/ingest   — render + embed all pages of a scanned PDF
+  POST /visual/ingest   — render + embed selected pages of a PDF
   POST /visual/search   — search visual collection with RBAC filter
   POST /visual/ask      — ColPali retrieve + Qwen2-VL answer (visual QA)
   DELETE /visual/document/{document_id} — remove all pages for a document
@@ -41,6 +41,7 @@ from qdrant_client.models import Filter
 
 from visual.colpali_embedder import (
     embed_and_upsert_visual,
+    index_visual_pages,
     embed_image,
     search_visual,
     delete_visual_document,
@@ -113,6 +114,8 @@ class IngestResponse(BaseModel):
     document_id: str
     filename:    str
     pages_upserted: int
+    indexed_pages: list[int] = Field(default_factory=list)
+    failed_pages: list[dict] = Field(default_factory=list)
     pipeline:    str = "visual"
 
 
@@ -188,13 +191,13 @@ async def ingest(
     file:        UploadFile = File(...),
     index_version: uuid.UUID | None = Form(None),
     staged: bool = Form(False),
+    page_nums: str | None = Form(None),
 ):
     """
-    Receive a scanned PDF, render every page as an image,
+    Receive a PDF, render selected pages as images,
     embed with ColPali, and upsert into Qdrant with RBAC metadata.
 
-    Called by the main AI service when ingest_document() returns
-    is_scanned_or_empty = True.
+    Called by the main AI service for PDF pages routed to visual indexing.
     """
     # Validate inputs
     try:
@@ -204,6 +207,16 @@ async def ingest(
         raise HTTPException(status_code=422, detail="Invalid visual ingestion metadata") from exc
     if staged and not index_version:
         raise HTTPException(status_code=422, detail="Staged ingestion requires an index version")
+    requested_pages = None
+    if page_nums is not None:
+        try:
+            requested_pages = [int(value) for value in page_nums.split(",") if value.strip()]
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid visual page numbers") from exc
+        if not requested_pages or any(number < 1 for number in requested_pages):
+            raise HTTPException(status_code=422, detail="Invalid visual page numbers")
+        if len(set(requested_pages)) != len(requested_pages):
+            raise HTTPException(status_code=422, detail="Duplicate visual page numbers")
 
     filename = os.path.basename((file.filename or "upload").replace("\\", "/"))
 
@@ -234,6 +247,17 @@ async def ingest(
                 total_pages = len(doc)
             if not total_pages:
                 raise HTTPException(status_code=422, detail="PDF has zero pages — nothing to embed.")
+            if requested_pages is not None:
+                return index_visual_pages(
+                    pdf_path=str(tmp_path),
+                    document_id=document_id,
+                    filename=filename,
+                    rbac=rbac_dict,
+                    page_numbers=requested_pages,
+                    encode_page=lambda image: asyncio.run_coroutine_threadsafe(embed_page(image), loop).result(),
+                    **({"index_version": str(index_version)} if index_version else {}),
+                    **({"index_pending": True} if staged else {}),
+                )
             return embed_and_upsert_visual(
                 pdf_path=str(tmp_path),
                 document_id=document_id,
@@ -248,11 +272,21 @@ async def ingest(
         async with _visual_ingest_lock:
             pages_upserted = await asyncio.to_thread(index_pdf)
 
+        if isinstance(pages_upserted, dict):
+            indexed_pages = pages_upserted["indexed_pages"]
+            failed_pages = pages_upserted["failed_pages"]
+            pages_upserted_count = len(indexed_pages)
+        else:
+            indexed_pages = []
+            failed_pages = []
+            pages_upserted_count = pages_upserted
         return IngestResponse(
             message        = "Visual document processed successfully",
             document_id    = document_id,
             filename       = filename,
-            pages_upserted = pages_upserted,
+            pages_upserted = pages_upserted_count,
+            indexed_pages = indexed_pages,
+            failed_pages = failed_pages,
         )
 
     except HTTPException:
