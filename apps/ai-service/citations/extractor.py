@@ -38,7 +38,7 @@ we control it. Regex is the right tool.
 
 import re
 from typing import List, Dict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from generation.generator import GenerationResult
 
@@ -84,6 +84,7 @@ class CitedAnswer:
     query:      str
     has_answer: bool
     conflict: bool = False
+    unsupported_sentences: List[str] = field(default_factory=list)
 
 
 # ── Regex pattern ─────────────────────────────────────────────────────────────
@@ -94,6 +95,46 @@ _SOURCE_PATTERN = re.compile(
     r'\[SOURCE\s+(\d+(?:[,\-]\s*(?:SOURCE\s+)?\d+)*)(?:\s*\|[^\]]*)?\]',
     re.IGNORECASE,
 )
+_SENTENCE_BOUNDARY = re.compile(
+    r"(?<=\])\s+(?=[A-Z0-9\"“'])|"
+    r"(?<=[.!?])[\"”’']?\s+(?=(?:[A-Z0-9\"“'])(?!\[SOURCE\b))"
+)
+_NON_CLAIM_LINES = {
+    "From your authorized documents:",
+    "The cited sources disagree:",
+}
+
+
+def _sentence_support(answer: str, chunks: List[object]) -> List[str]:
+    """Return sentences that lack a full exact match in one of their cited chunks."""
+    unsupported = []
+    chunk_map = {index + 1: chunk for index, chunk in enumerate(chunks)}
+    for line in answer.splitlines():
+        for sentence in _SENTENCE_BOUNDARY.split(line.strip()):
+            sentence = sentence.strip()
+            if not sentence or sentence in _NON_CLAIM_LINES:
+                continue
+            if sentence == "I couldn't find this information in the documents you have permission to access.":
+                continue
+            source_nums = []
+            for match in _SOURCE_PATTERN.finditer(sentence):
+                source_nums.extend(_parse_source_numbers(match.group(1)))
+            claim = _SOURCE_PATTERN.sub("", sentence).strip()
+            claim = re.sub(r"^[\"'“”‘’]+|[\"'“”‘’]+$", "", claim).strip()
+            claim = re.sub(r"\s+([.!?])", r"\1", claim)
+            normalized_claim = _normalize_claim_text(claim)
+            matched = any(
+                normalized_claim in _normalize_claim_text(chunk.text)
+                for source_num in source_nums
+                if (chunk := chunk_map.get(source_num)) is not None
+            ) if normalized_claim else False
+            if not matched:
+                unsupported.append(claim or sentence)
+    return unsupported
+
+
+def _normalize_claim_text(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
 
 def _parse_source_numbers(match_text: str) -> List[int]:
     """Extract all source numbers from a [SOURCE N] match string."""
@@ -180,4 +221,5 @@ def extract_citations(result: GenerationResult, query: str) -> CitedAnswer:
         query      = query,
         has_answer = bool(citations) and not conflict,
         conflict   = conflict,
+        unsupported_sentences = _sentence_support(answer, chunks),
     )

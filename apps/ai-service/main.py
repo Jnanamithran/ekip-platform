@@ -31,9 +31,13 @@ from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, 
 
 from retrieval.schema import IndexScope, RBACContext
 from retrieval.playground import PlaygroundSettings, run_playground
+from retrieval.confidence import assess_retrieval_confidence
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
-from generation.generator import generate_answer, rewrite_followup_query
+from generation.generator import (
+    DEFAULT_MODEL, NO_DOCUMENT_ANSWER, generate_answer, generate_comparison, rewrite_query,
+    rewrite_followup_query,
+)
 from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
 from generation.sql_validation import SqlValidationError
 from generation.tenant_sql import SqlTableRowPolicy, SqlTenantScope
@@ -49,6 +53,9 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 
 app = FastAPI(title='EKIP AI Service', version='0.1.0')
 logger = logging.getLogger(__name__)
+CONTEXTUAL_RETRIEVAL_ENABLED = (
+    os.getenv("CONTEXTUAL_RETRIEVAL_ENABLED", "false").lower() in {"1", "true", "yes"}
+)
 
 
 @app.get('/health')
@@ -64,6 +71,7 @@ VISUAL_COLLECTIONS = ("ekip_visual_documents_maxsim", "ekip_visual_documents")
 VISUAL_SERVICE_URL = os.getenv("VISUAL_SERVICE_URL", "http://ai-service-visual:8001")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
 VISUAL_ASK_TIMEOUT = float(os.getenv("VISUAL_ASK_TIMEOUT", "1800"))
+MAX_QUERY_RETRIES = 1
 SQL_RESULT_ROW_LIMIT = 100
 # Qwen's instructed no-answer reply and the visual service's fallback replies.
 VISUAL_NO_ANSWER_MESSAGES = {
@@ -178,8 +186,33 @@ class AskResponse(BaseModel):
     model: str
     has_answer: bool
     conflict: bool = False
+    unsupported_sentences: list[str] = Field(default_factory=list)
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
+
+
+class ComparisonPairOut(BaseModel):
+    left_source: int
+    left_quote: str
+    right_source: int
+    right_quote: str
+
+
+class CompareResponse(BaseModel):
+    shared_points: list[ComparisonPairOut]
+    differences: list[ComparisonPairOut]
+    conflicting_claims: list[ComparisonPairOut]
+    sources: list[CitationOut]
+    model: str
+    context_document_versions: dict[str, int] = Field(default_factory=dict)
+
+
+class CompareRequest(BaseModel):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    document_ids: List[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]] = Field(min_length=2, max_length=2)
+    rbac: RBACInfo
+    token: str = Field(min_length=1)
+    versioned_search: bool = True
 
 
 class SqlTableGrant(BaseModel):
@@ -456,50 +489,96 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
 
     # --- Step 6: hybrid retrieval (dense + sparse + RRF fusion) ---
     # Runs in a thread: Qdrant network calls + embedding encode are blocking.
-    await update_search('Searching your authorized documents')
-    chunks = await asyncio.to_thread(
-        hybrid_retrieve, query=query, rbac=rbac, top_k=12
-    )
-    await update_search('Ranking relevant passages')
-    initial_versions = await authorize_chunks(chunks)
-    chunks = [chunk for chunk in chunks if chunk.document_id in initial_versions]
-    supersession = rbac.index_scope.matched_supersession(initial_versions) if rbac.index_scope else {}
-    dependencies = {chunk.document_id: chunk for chunk in chunks if chunk.document_id in supersession}
-    if supersession:
-        replaced = set(supersession.values())
-        chunks = [chunk for chunk in chunks if chunk.document_id not in replaced]
+    async def retrieve_ranked(search_query: str):
+        await update_search('Searching your authorized documents')
+        candidates = await asyncio.to_thread(
+            hybrid_retrieve, query=search_query, rbac=rbac, top_k=12
+        )
+        await update_search('Ranking relevant passages')
+        initial_versions = await authorize_chunks(candidates)
+        candidates = [chunk for chunk in candidates if chunk.document_id in initial_versions]
+        supersession = rbac.index_scope.matched_supersession(initial_versions) if rbac.index_scope else {}
+        dependencies = {chunk.document_id: chunk for chunk in candidates if chunk.document_id in supersession}
+        if supersession:
+            replaced = set(supersession.values())
+            candidates = [chunk for chunk in candidates if chunk.document_id not in replaced]
 
-    # --- Step 7: cross-encoder rerank ---
-    # CPU-bound model inference — offload so the event loop stays free.
-    reranked = await asyncio.to_thread(rerank, query=query, chunks=chunks, top_n=4)
-    reranked = [chunk for chunk in reranked if getattr(chunk, 'source', None) != 'reranked' or chunk.score >= 0]
-    await update_search('Drafting an answer from the selected passages')
-    latest_versions = await authorize_chunks(reranked + list(dependencies.values()))
-    if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in dependencies):
-        raise HTTPException(409, 'Document supersession changed. Run the query again.')
-    context_versions = {
-        document_id: latest_versions[document_id]
-        for document_id in {chunk.document_id for chunk in reranked}
-        if document_id in latest_versions
-        and initial_versions.get(document_id) == latest_versions[document_id]
-    }
-    reranked = [
-        chunk for chunk in reranked
-        if chunk.document_id in context_versions
-    ]
-    context_versions.update({doc_id: latest_versions[doc_id] for doc_id in dependencies})
+        ranked = await asyncio.to_thread(rerank, query=search_query, chunks=candidates, top_n=4)
+        await update_search('Drafting an answer from the selected passages')
+        latest_versions = await authorize_chunks(ranked + list(dependencies.values()))
+        if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in dependencies):
+            raise HTTPException(409, 'Document supersession changed. Run the query again.')
+        versions = {
+            document_id: latest_versions[document_id]
+            for document_id in {chunk.document_id for chunk in ranked}
+            if document_id in latest_versions
+            and initial_versions.get(document_id) == latest_versions[document_id]
+        }
+        ranked = [chunk for chunk in ranked if chunk.document_id in versions]
+        versions.update({doc_id: latest_versions[doc_id] for doc_id in dependencies})
+        return ranked, versions
 
-    # --- Step 8: Ollama LLM generation ---
-    # Ollama chat is a blocking HTTP call — run off the event loop.
-    generation_result = await asyncio.to_thread(
-        generate_answer,
-        query=query,
-        chunks=reranked,
-    )
+    async def rewrite_once(search_query: str) -> str:
+        try:
+            rewritten = await asyncio.to_thread(rewrite_query, search_query)
+        except Exception as error:
+            logger.warning('Query rewrite failed (%s)', type(error).__name__)
+            return search_query
+        return rewritten if rewritten != search_query else search_query
 
-    # --- Step 9: citation extraction ---
-    await update_search('Checking the answer and its source citations')
-    cited = extract_citations(generation_result, query)
+    async def generate_and_check(search_query: str, selected_chunks):
+        generated = await asyncio.to_thread(
+            generate_answer, query=search_query, chunks=selected_chunks,
+        )
+        await update_search('Checking the answer and its source citations')
+        return extract_citations(generated, search_query)
+
+    active_query = query
+    retry_count = 0
+    reranked, context_versions = await retrieve_ranked(active_query)
+    retrieval_confidence = assess_retrieval_confidence(reranked)
+    if not retrieval_confidence.confident:
+        rewritten = await rewrite_once(active_query)
+        if rewritten != active_query:
+            retry_count += 1
+            active_query = rewritten
+            await update_search('Retrying with a rewritten query')
+            reranked, context_versions = await retrieve_ranked(active_query)
+            retrieval_confidence = assess_retrieval_confidence(reranked)
+
+    if not retrieval_confidence.confident:
+        return {
+            'answer': NO_DOCUMENT_ANSWER,
+            'sources': [],
+            'model': DEFAULT_MODEL,
+            'has_answer': False,
+            'conflict': False,
+            'pipeline': 'text',
+            'context_document_versions': context_versions,
+        }
+
+    cited = await generate_and_check(active_query, reranked)
+    if not (cited.has_answer or getattr(cited, 'conflict', False)) and retry_count < MAX_QUERY_RETRIES:
+        rewritten = await rewrite_once(active_query)
+        if rewritten != active_query:
+            retry_count += 1
+            active_query = rewritten
+            await update_search('Retrying after the answer failed its support check')
+            reranked, context_versions = await retrieve_ranked(active_query)
+            retrieval_confidence = assess_retrieval_confidence(reranked)
+            if retrieval_confidence.confident:
+                cited = await generate_and_check(active_query, reranked)
+
+    if not retrieval_confidence.confident or not (cited.has_answer or getattr(cited, 'conflict', False)):
+        return {
+            'answer': NO_DOCUMENT_ANSWER,
+            'sources': [],
+            'model': cited.model,
+            'has_answer': False,
+            'conflict': False,
+            'pipeline': 'text',
+            'context_document_versions': context_versions,
+        }
 
     # Map citations to the frontend shape (AnswerResult.jsx / CitationTab.jsx)
     sources = [
@@ -523,6 +602,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         'model': cited.model,
         'has_answer': cited.has_answer,
         'conflict': getattr(cited, 'conflict', False),
+        'unsupported_sentences': cited.unsupported_sentences,
         'pipeline': 'text',
         'context_document_versions': context_versions,
     }
@@ -795,6 +875,78 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
     )
 
 
+@app.post('/compare', response_model=CompareResponse)
+async def compare_files(req: CompareRequest, _service_key: None = Depends(require_backend_service_key)):
+    if len(set(req.document_ids)) != 2 or any(not document_id for document_id in req.document_ids):
+        raise HTTPException(status_code=400, detail='Choose two different documents')
+    try:
+        index_scope = await load_index_scope(req.token) if req.versioned_search else None
+        initial_access = await authorize_document_context(req.token, req.document_ids)
+    except (httpx.HTTPError, ValueError) as error:
+        raise HTTPException(status_code=503, detail='Document authorization is unavailable') from error
+    if set(initial_access) != set(req.document_ids):
+        raise HTTPException(status_code=403, detail='Both documents must be accessible')
+
+    department_ids = req.rbac.department_ids or [req.rbac.department_id]
+    allowed_role_ids = req.rbac.allowed_role_ids or [req.rbac.role_id]
+    rbac = RBACContext(
+        org_id=req.rbac.org_id,
+        workspace_id=req.rbac.workspace_id,
+        department_id=req.rbac.department_id,
+        department_ids=department_ids,
+        role_id=req.rbac.role_id,
+        is_owner=req.rbac.is_owner,
+        allowed_role_ids=allowed_role_ids,
+        index_scope=index_scope,
+    )
+    candidates = await asyncio.to_thread(
+        hybrid_retrieve,
+        query=req.query,
+        rbac=rbac,
+        top_k=40,
+        rrf_candidate_k=80,
+        document_ids=req.document_ids,
+    )
+    selected = []
+    for document_id in req.document_ids:
+        document_chunks = [chunk for chunk in candidates if chunk.document_id == document_id]
+        if not document_chunks:
+            continue
+        ranked = await asyncio.to_thread(rerank, query=req.query, chunks=document_chunks, top_n=2)
+        selected.extend(ranked[:2])
+
+    generated = await asyncio.to_thread(generate_comparison, req.query, selected)
+    pairs = generated['shared_points'] + generated['differences'] + generated['conflicting_claims']
+    used_sources = sorted({
+        source_num for pair in pairs for source_num in (pair['left_source'], pair['right_source'])
+    })
+    latest_access = await authorize_document_context(req.token, req.document_ids)
+    if any(latest_access.get(document_id) != initial_access[document_id] for document_id in req.document_ids):
+        raise HTTPException(status_code=409, detail='Document access changed during comparison. Run it again.')
+    chunks = generated['context_chunks']
+    sources = [
+        {
+            'id': chunks[source_num - 1].chunk_id,
+            'document_id': chunks[source_num - 1].document_id,
+            'filename': chunks[source_num - 1].filename,
+            'page': chunks[source_num - 1].page_num,
+            'source_num': source_num,
+            'sheet_name': chunks[source_num - 1].sheet_name,
+            'excerpt': chunks[source_num - 1].text,
+            'type': 'text',
+        }
+        for source_num in used_sources
+    ]
+    return CompareResponse(
+        shared_points=generated['shared_points'],
+        differences=generated['differences'],
+        conflicting_claims=generated['conflicting_claims'],
+        sources=sources,
+        model=generated['model'],
+        context_document_versions=latest_access,
+    )
+
+
 @app.post('/ingest')
 async def ingest(
     _service_key: None = Depends(require_backend_service_key),
@@ -835,6 +987,7 @@ async def ingest(
     try:
         visual_indexed = False
         visual_warning = None
+        visual_failed_pages = []
 
         async def update_document(stage: str, progress: int, chunk_count=None):
             details = {'stage': stage, 'progress': progress}
@@ -856,10 +1009,11 @@ async def ingest(
             await update_document('Parsing document pages', 20)
             ingest_result = await asyncio.to_thread(ingest_document, str(file_path), filename=filename)
             page_count = len(ingest_result.pages)
-            needs_visual_index = (
-                ingest_result.file_type == FileType.PDF
-                and getattr(ingest_result, 'has_scanned_pages', False)
-            )
+            visual_page_nums = [
+                page.page_num for page in ingest_result.pages
+                if page.routing_method == 'visual'
+            ] if ingest_result.file_type == FileType.PDF else []
+            needs_visual_index = bool(visual_page_nums)
             logger.debug(
                 'Parsed %s pages of %s, visual indexing required: %s',
                 page_count, ingest_result.file_type.value, needs_visual_index,
@@ -902,6 +1056,7 @@ async def ingest(
                             data={
                                 'rbac':        json.dumps(visual_rbac),
                                 'document_id': document_id,
+                                'page_nums': ','.join(str(number) for number in visual_page_nums),
                                 **({'index_version': str(index_version)} if index_version else {}),
                                 **({'staged': 'true'} if staged else {}),
                             },
@@ -917,11 +1072,34 @@ async def ingest(
                         visual_payload = visual_response.json()
                         pages_indexed = visual_payload.get('pages_upserted', 0)
                         visual_indexed = pages_indexed > 0
+                        indexed_pages = visual_payload.get('indexed_pages')
+                        if indexed_pages is None:
+                            indexed_pages = visual_page_nums[:pages_indexed]
+                        visual_failed_pages = visual_payload.get('failed_pages', [])
+                        reported_failed_nums = {
+                            failure.get('page_num') for failure in visual_failed_pages
+                        }
+                        missing_pages = set(visual_page_nums) - set(indexed_pages) - reported_failed_nums
+                        visual_failed_pages.extend(
+                            {'page_num': page_num, 'reason': 'No indexing result returned'}
+                            for page_num in sorted(missing_pages)
+                        )
+                        if visual_failed_pages:
+                            failure_summary = ', '.join(
+                                f"{failure['page_num']} ({failure.get('reason', 'unknown')})"
+                                for failure in visual_failed_pages
+                            )
+                            visual_warning = f'Visual indexing failed for page(s): {failure_summary}.'
                         if not visual_indexed:
-                            visual_warning = 'Visual ingest failed to index any pages.'
+                            visual_warning = visual_warning or 'Visual ingest failed to index any pages.'
                         logger.debug('Visual ingestion indexed %s pages', pages_indexed)
                 except Exception as exc:
-                    visual_warning = 'Visual ingest failed.'
+                    visual_failed_pages = [
+                        {'page_num': page_num, 'reason': 'Visual service unavailable'}
+                        for page_num in visual_page_nums
+                    ]
+                    failed_page_list = ', '.join(str(page_num) for page_num in visual_page_nums)
+                    visual_warning = f'Visual ingest failed for page(s): {failed_page_list}.'
                     logger.warning('Visual ingestion failed (%s)', type(exc).__name__)
 
             visual_required = (
@@ -932,7 +1110,37 @@ async def ingest(
                 raise HTTPException(status_code=502, detail=visual_warning)
 
             # The backend saves warnings on the document even when text indexing succeeds.
-            warning = ' '.join(filter(None, (visual_warning, ingest_result.warning))) or None
+            failed_by_page = {
+                failure.get('page_num'): failure for failure in visual_failed_pages
+            }
+            page_routing = []
+            if ingest_result.file_type == FileType.PDF:
+                for page in ingest_result.pages:
+                    route = page.routing_method
+                    failed = failed_by_page.get(page.page_num) if route == 'visual' else None
+                    if route == 'visual':
+                        status = 'failed' if failed else 'indexed'
+                    elif page.char_count < 20 and page.routing_warning:
+                        status = 'empty'
+                    else:
+                        status = 'searchable'
+                    page_routing.append({
+                        'page_num': page.page_num,
+                        'route': route,
+                        'status': status,
+                        **({'warning': page.routing_warning} if page.routing_warning else {}),
+                        **({'error': failed.get('reason', 'Visual indexing failed')} if failed else {}),
+                    })
+            routing_record = '; '.join(
+                f"{item['page_num']}={item['route']}/{item['status']}"
+                + (f"({item['error']})" if item.get('error') else '')
+                + (f"[{item['warning']}]" if item.get('warning') else '')
+                for item in page_routing
+            )
+            routing_summary = f'Page routing: {routing_record}.' if routing_record else None
+            warning = ' '.join(filter(None, (
+                visual_warning, ingest_result.warning, routing_summary,
+            ))) or None
 
             # --- Steps 2-3: chunk + embed + upsert into Qdrant with RBAC ---
             from embeddings.service import embed_and_upsert
@@ -959,6 +1167,15 @@ async def ingest(
                     status_code=422,
                     detail=warning or 'No searchable content was extracted from this document.',
                 )
+            if chunks and CONTEXTUAL_RETRIEVAL_ENABLED:
+                from contextualization import contextualize_chunks
+
+                await update_document(
+                    f'Generating retrieval context for {len(chunks)} chunk(s)',
+                    65,
+                    chunk_count=len(chunks),
+                )
+                await asyncio.to_thread(contextualize_chunks, chunks)
             await update_document(
                 f'Generating embeddings for {len(chunks)} chunk(s)',
                 70,
@@ -987,6 +1204,7 @@ async def ingest(
                 'chunk_count': len(chunks),
                 'status': 'Indexed',
                 'warning': warning,
+                'page_routing': page_routing,
             }
     except HTTPException:
         raise

@@ -4,6 +4,7 @@ import Avatar from "../components/ui/Avatar";
 import { RoleBadge } from "../components/ui/Badge";
 import ThemeToggle from "../components/ui/ThemeToggle";
 import DashboardSidebar from "./DashboardSidebar";
+import CommandPalette from "../components/ui/CommandPalette";
 
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
@@ -34,7 +35,10 @@ export default function DashboardLayout() {
             </div>
             <RoleBadge role={user.role} />
           </div>
-          <ThemeToggle />
+          <div className="flex items-center gap-2">
+            <CommandPalette user={user} />
+            <ThemeToggle />
+          </div>
         </header>
 
         <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
