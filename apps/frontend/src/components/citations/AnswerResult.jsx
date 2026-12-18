@@ -44,6 +44,12 @@ export default function AnswerResult({ result, historyId, rating, onAskSuggestio
 
   return (
     <Card className="p-4 sm:p-6">
+      {result.claim_status && (
+        <p className="mb-3 text-sm font-semibold text-content" role="status">
+          Claim status: {result.claim_status === "not_found" ? "Not found" : result.claim_status[0].toUpperCase() + result.claim_status.slice(1)}
+          {result.conflict ? " · Accessible sources disagree" : ""}
+        </p>
+      )}
       <p className="max-w-[68ch] text-base leading-relaxed whitespace-pre-line wrap-anywhere text-content">
         {answer?.split(/(\[SOURCE \d+\])/g).map((part, index) =>
           index % 2 === 0 ? part : (

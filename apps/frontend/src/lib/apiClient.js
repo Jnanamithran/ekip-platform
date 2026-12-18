@@ -194,10 +194,10 @@ export async function registerOrganization(payload) {
  * Backend route: POST /ai/ask
  * Response: { answer, sources: [{ id, filename, page, excerpt }], model, has_answer }
  */
-export async function askQuestion(query, requestId) {
+export async function askQuestion(query, requestId, verifyClaim = false) {
     return apiFetch('/ai/ask', {
         method: 'POST',
-        body: JSON.stringify({ query, request_id: requestId }),
+        body: JSON.stringify({ query, request_id: requestId, verify_claim: verifyClaim }),
     });
 }
 

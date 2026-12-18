@@ -15,6 +15,8 @@ import Button from "../components/ui/Button";
 
 function mapHistoryEntry(entry) {
   const { id, query, result, rating } = entry;
+  const claimStatus = result.answer?.match(/^Claim (supported|contradicted)/)?.[1]
+    ?? (result.answer?.startsWith("Not found in the authorized documents.") ? "not_found" : undefined);
   if (typeof result.sql === "string") {
     if (
       Array.isArray(result.columns) &&
@@ -40,7 +42,7 @@ function mapHistoryEntry(entry) {
     }
     return { id, query, rating, legacySqlAnswer: result };
   }
-  return { id, query, rating, result };
+  return { id, query, rating, result: claimStatus ? { ...result, claim_status: claimStatus } : result };
 }
 
 function sqlErrorMessage(error) {
@@ -57,6 +59,7 @@ export default function Ask() {
   const canSearchDocuments = hasPermission(user, "documents:search");
   const canQueryData = hasPermission(user, "data:query");
   const [query, setQuery] = useState("");
+  const [verifyClaim, setVerifyClaim] = useState(false);
   const [dataSources, setDataSources] = useState([]);
   const [sourceId, setSourceId] = useState("");
   const [loadingSources, setLoadingSources] = useState(canQueryData);
@@ -166,7 +169,7 @@ export default function Ask() {
           ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
         }]);
       } else {
-        const result = await askQuestion(question.query, question.id);
+        const result = await askQuestion(question.query, question.id, verifyClaim);
         setHistory((entries) => [...entries, { ...question, id: result.history_id || question.id, result }]);
       }
     } catch (err) {
@@ -225,7 +228,7 @@ export default function Ask() {
           return (
             <FadeIn key={entry.id} className="flex min-w-0 flex-col gap-3">
               <div className="max-w-[85%] self-end rounded-lg border border-line bg-subtle px-4 py-3">
-                <p className="mb-1 text-xs wrap-anywhere text-muted">{entry.sourceName ?? (isSql ? "Database" : "Documents")}</p>
+                <p className="mb-1 text-xs wrap-anywhere text-muted">{entry.sourceName ?? (isSql ? "Database" : entry.result?.claim_status ? "Claim verification" : "Documents")}</p>
                 <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">{entry.query}</p>
               </div>
               {"sqlResult" in entry ? (
@@ -274,7 +277,7 @@ export default function Ask() {
           className="mx-auto flex max-w-4xl flex-col gap-2"
         >
           <textarea
-            aria-label="Question"
+            aria-label={verifyClaim && !database ? "Claim to verify" : "Question"}
             rows={2}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -307,9 +310,15 @@ export default function Ask() {
               </select>
             </label>
             <Button type="submit" disabled={!canSubmit}>
-              {pending ? "Asking…" : "Ask"}
+              {pending ? "Checking…" : verifyClaim && !database ? "Verify claim" : "Ask"}
             </Button>
           </div>
+          {canSearchDocuments && !database && (
+            <label className="flex items-center gap-2 text-xs text-muted">
+              <input type="checkbox" checked={verifyClaim} onChange={(event) => setVerifyClaim(event.target.checked)} />
+              Verify a claim
+            </label>
+          )}
           {sourceError && <p role="alert" className="text-xs text-danger">{sourceError}</p>}
           {canSearchDocuments && canQueryData && !sourceError && dataSources.length === 0 && (
             <p role="status" className="text-xs text-muted">{loadingSources ? "Loading databases…" : "No databases available"}</p>
