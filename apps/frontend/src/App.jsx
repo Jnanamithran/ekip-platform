@@ -26,6 +26,7 @@ import AccountSettings from "./pages/AccountSettings";
 import Analytics from "./pages/Analytics";
 import AuditLog from "./pages/AuditLog";
 import PromptLibrary from "./pages/PromptLibrary";
+import CompareFiles from "./pages/CompareFiles";
 
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
@@ -92,6 +93,15 @@ function AppRoutes() {
           element={
             <RequirePermission path="/app/prompts">
               <PromptLibrary />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="compare"
+          element={
+            <RequirePermission path="/app/compare">
+              <CompareFiles />
             </RequirePermission>
           }
         />

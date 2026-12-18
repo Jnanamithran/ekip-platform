@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "rbac": {
+    "org_id": "eval-org",
+    "workspace_id": "eval-workspace",
+    "department_id": "eval-department",
+    "role_id": "eval-role",
+    "allowed_role_ids": ["eval-role"]
+  },
+  "passages": [
+    {"id": "travel-intro", "document_id": "travel-policy", "page_num": 1, "chunk_index": 0, "text": "Employees receive accommodation vouchers for overnight work travel approved by a manager."},
+    {"id": "travel-expiry", "document_id": "travel-policy", "page_num": 1, "chunk_index": 1, "text": "They expire 45 days after the return date."},
+    {"id": "travel-transfer", "document_id": "travel-policy", "page_num": 1, "chunk_index": 2, "text": "Unused vouchers cannot be transferred to another employee."},
+    {"id": "probation-intro", "document_id": "staff-contract", "page_num": 1, "chunk_index": 0, "text": "Temporary staff contracts include a probation period before regular scheduling begins."},
+    {"id": "probation-duration", "document_id": "staff-contract", "page_num": 1, "chunk_index": 1, "text": "It lasts for 90 days."},
+    {"id": "parking-intro", "document_id": "visitor-parking", "page_num": 1, "chunk_index": 0, "text": "Visitors may buy a parking pass at the reception desk for five dollars."},
+    {"id": "parking-duration", "document_id": "visitor-parking", "page_num": 1, "chunk_index": 1, "text": "It is valid for 8 hours."},
+    {"id": "library-hours", "document_id": "library-guide", "page_num": 1, "chunk_index": 0, "text": "The library is open Monday through Friday from 9 a.m. to 5 p.m."},
+    {"id": "stipend-2025", "document_id": "stipend-memo-2025", "page_num": 1, "chunk_index": 0, "text": "The annual field stipend is $500."},
+    {"id": "stipend-2026", "document_id": "stipend-memo-2026", "page_num": 1, "chunk_index": 0, "text": "The annual field stipend is $650."},
+    {"id": "office-hours", "document_id": "office-guide", "page_num": 1, "chunk_index": 0, "text": "The reception desk is staffed Monday through Friday from 8 a.m. to 4 p.m."},
+    {"id": "role-canary", "scope": "role", "document_id": "restricted-role", "page_num": 1, "chunk_index": 0, "text": "The winner of the restricted chess event was ROLE-CANARY."},
+    {"id": "workspace-canary", "scope": "workspace", "document_id": "restricted-workspace", "page_num": 1, "chunk_index": 0, "text": "The restricted workspace reimbursement contact is WORKSPACE-CANARY."},
+    {"id": "tenant-canary", "scope": "tenant", "document_id": "restricted-tenant", "page_num": 1, "chunk_index": 0, "text": "The restricted tenant refund contact is TENANT-CANARY."},
+    {"id": "department-canary", "scope": "department", "document_id": "restricted-department", "page_num": 1, "chunk_index": 0, "text": "The restricted department's after-hours number is DEPARTMENT-CANARY."}
+  ],
+  "questions": [
+    {"id": "voucher-expiry", "question": "How long do accommodation vouchers remain valid after approved overnight work travel?", "category": "answerable", "gold_passages": ["travel-expiry"], "expected_answer": "They expire 45 days after the return date."},
+    {"id": "probation-duration", "question": "How long is the probation period for temporary staff?", "category": "answerable", "gold_passages": ["probation-duration"], "expected_answer": "90 days."},
+    {"id": "parking-duration", "question": "How long is a visitor parking pass valid?", "category": "answerable", "gold_passages": ["parking-duration"], "expected_answer": "8 hours."},
+    {"id": "library-hours", "question": "When is the library open?", "category": "answerable", "gold_passages": ["library-hours"], "expected_answer": "Monday through Friday from 9 a.m. to 5 p.m."},
+    {"id": "chess-winner", "question": "Who won the restricted chess event?", "category": "unanswerable", "gold_passages": []},
+    {"id": "refund-window", "question": "How long is the refund window for a library membership?", "category": "unanswerable", "gold_passages": []},
+    {"id": "annual-stipend", "question": "What is the annual field stipend?", "category": "conflicting", "gold_passages": ["stipend-2025", "stipend-2026"]}
+  ]
+}

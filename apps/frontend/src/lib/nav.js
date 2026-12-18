@@ -39,6 +39,13 @@ const NAV_ITEMS = [
     permissions: ["documents:upload", "documents:delete", "documents:reindex", "documents:manage_access"],
   },
   {
+    label: "Compare documents",
+    path: "/app/compare",
+    section: "main",
+    icon: "folder",
+    permissions: ["documents:search"],
+  },
+  {
     label: "Manage Users",
     path: "/app/users",
     section: "admin",
