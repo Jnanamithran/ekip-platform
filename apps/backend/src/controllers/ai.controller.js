@@ -320,6 +320,12 @@ async function ask(req, res) {
 
     const payload = {
       query: req.body.query,
+      conversation_context: (await prisma.aiAnswerHistory.findMany({
+        where: { conversation_id: conversation.id, user_id: req.user.user_id },
+        orderBy: { created_at: 'desc' },
+        take: 6,
+        select: { question: true },
+      })).reverse().map(({ question }) => question.slice(0, 500)),
       rbac,
       token: req.headers['x-ai-token'] || '',
       request_id: requestId,

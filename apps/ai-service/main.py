@@ -33,7 +33,7 @@ from retrieval.schema import IndexScope, RBACContext
 from retrieval.playground import PlaygroundSettings, run_playground
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
-from generation.generator import generate_answer
+from generation.generator import generate_answer, rewrite_followup_query
 from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
 from generation.sql_validation import SqlValidationError
 from generation.tenant_sql import SqlTableRowPolicy, SqlTenantScope
@@ -141,6 +141,7 @@ class AskRequest(BaseModel):
     token: Optional[str] = None
     request_id: str
     versioned_search: bool = False
+    conversation_context: List[Annotated[str, StringConstraints(max_length=500)]] = Field(default_factory=list, max_length=6)
 
 
 class PlaygroundRequest(BaseModel):
@@ -666,6 +667,11 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
     '''
     if not req.token:
         raise HTTPException(status_code=401, detail='Authentication token is required')
+    query = req.query
+    if req.conversation_context:
+        query = await asyncio.to_thread(
+            rewrite_followup_query, req.query, req.conversation_context,
+        )
     index_scope = await load_index_scope(req.token) if req.versioned_search else None
 
     # Normalize the incoming RBAC shape into the retrieval-layer contract
@@ -704,8 +710,8 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
 
     if visual_available:
         text_result, visual_result = await asyncio.gather(
-            run_text_pipeline(req.query, rbac, req.token, req.request_id),
-            run_visual_pipeline(req.query, rbac_dict, req.token),
+            run_text_pipeline(query, rbac, req.token, req.request_id),
+            run_visual_pipeline(query, rbac_dict, req.token),
             return_exceptions=True,
         )
 
@@ -777,7 +783,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         )
 
     # Text only (existing behavior)
-    text_result = await run_text_pipeline(req.query, rbac, req.token, req.request_id)
+    text_result = await run_text_pipeline(query, rbac, req.token, req.request_id)
     return AskResponse(
         answer=text_result['answer'],
         sources=text_result['sources'],
