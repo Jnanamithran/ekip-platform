@@ -18,7 +18,8 @@ if str(SVC_DIR) not in sys.path:
 rank_bm25 = pytest.importorskip("rank_bm25", reason="rank-bm25 not installed")
 
 from retrieval.sparse_search import bm25_search  # noqa: E402
-from retrieval.schema import RBACContext  # noqa: E402
+from retrieval.schema import RBACContext, RetrievedChunk  # noqa: E402
+from retrieval.hybrid_search import reciprocal_rank_fusion  # noqa: E402
 
 
 def make_chunks(texts):
@@ -49,6 +50,34 @@ def test_zero_score_chunks_excluded():
     # Zero-score results should be excluded
     for r in results:
         assert r.score > 0
+
+
+def test_bm25_indexes_context_and_returns_original_chunk_text():
+    chunks = make_chunks([
+        "Access is granted to authorized staff.",
+        "Quarterly revenue is reviewed monthly.",
+        "Office hours are Monday through Friday.",
+    ])
+    chunks[0]["context"] = "The handbook section covers least privilege and role permissions."
+
+    results = bm25_search("least privilege role permissions", chunks, top_k=3)
+
+    assert results[0].chunk_id == "c0"
+    assert results[0].text == "Access is granted to authorized staff."
+    assert results[0].context == chunks[0]["context"]
+
+
+def test_hybrid_fusion_preserves_chunk_context():
+    chunk = RetrievedChunk(
+        chunk_id="c1", document_id="doc1", filename="policy.pdf", page_num=1,
+        text="They expire after 45 days.", context="This policy section covers travel vouchers.",
+        score=0.7, source="dense",
+    )
+
+    fused = reciprocal_rank_fusion([chunk], [], top_k=1)
+
+    assert fused[0].context == chunk.context
+    assert fused[0].text == chunk.text
 
 
 def test_rbac_filter_uses_organization_and_custom_role_ids():

@@ -352,7 +352,15 @@ export function getDocumentsPage(cursor, filters = {}, signal) {
     if (filters.q) query.set('q', filters.q);
     if (filters.status) query.set('status', filters.status);
     if (filters.sort) query.set('sort', filters.sort);
+    if (filters.limit) query.set('limit', filters.limit);
     return apiFetch('/ai/documents' + (query.size ? '?' + query : ''), { signal });
+}
+
+export async function compareDocuments(documentIds, query) {
+    return apiFetch('/ai/compare', {
+        method: 'POST',
+        body: JSON.stringify({ document_ids: documentIds, query }),
+    });
 }
 
 export function getDocumentVersions(id) {
