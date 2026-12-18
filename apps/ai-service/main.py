@@ -176,6 +176,7 @@ class CitationOut(BaseModel):
     page: int
     source_num: int | None
     sheet_name: str | None = None
+    cell_range: str | None = None
     excerpt: str
     type: str = "text"  # "text" | "visual" — visual = ColPali + Qwen2-VL page
 
@@ -518,6 +519,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             'page': c.page_num,
             'source_num': c.source_num,
             'sheet_name': c.sheet_name,
+            'cell_range': c.cell_range,
             'excerpt': c.chunk_text,
             'type': 'text',
             **({'version_number': rbac.index_scope.editions.get(c.document_id)} if rbac.index_scope else {}),

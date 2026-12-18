@@ -53,4 +53,5 @@ class RetrievedChunk(BaseModel):
     text: str
     score: float                 # BM25 relevance score for this query
     sheet_name: str | None = None
+    cell_range: str | None = None
     source: str = "sparse"       # will matter once Step 6 fuses with "dense"

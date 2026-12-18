@@ -30,6 +30,7 @@ class PageContent(BaseModel):
     text: str
     char_count: int = 0
     sheet_name: Optional[str] = None
+    cell_range: Optional[str] = None
 
     def model_post_init(self, __context) -> None:
         self.char_count = len(self.text)

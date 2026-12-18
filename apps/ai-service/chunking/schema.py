@@ -22,6 +22,7 @@ class Chunk(BaseModel):
     word_count: int = 0
     char_count: int = 0
     sheet_name: Optional[str] = None
+    cell_range: Optional[str] = None
 
     def model_post_init(self, __context) -> None:
         self.word_count = len(self.text.split())

@@ -64,6 +64,7 @@ def bm25_search(
                 text=chunk["text"],
                 score=float(score),
                 sheet_name=chunk.get("sheet_name"),
+                cell_range=chunk.get("cell_range"),
                 source="sparse",
             )
         )
