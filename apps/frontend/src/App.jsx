@@ -25,6 +25,7 @@ import DepartmentEdit from "./pages/DepartmentEdit";
 import AccountSettings from "./pages/AccountSettings";
 import Analytics from "./pages/Analytics";
 import AuditLog from "./pages/AuditLog";
+import EvaluationCandidates from "./pages/EvaluationCandidates";
 import KnowledgeGaps from "./pages/KnowledgeGaps";
 import PromptLibrary from "./pages/PromptLibrary";
 import CompareFiles from "./pages/CompareFiles";
@@ -210,6 +211,15 @@ function AppRoutes() {
           element={
             <RequirePermission path="/app/audit">
               <AuditLog />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="evaluation-candidates"
+          element={
+            <RequirePermission path="/app/evaluation-candidates">
+              <EvaluationCandidates />
             </RequirePermission>
           }
         />

@@ -109,6 +109,13 @@ const NAV_ITEMS = [
     permissions: ["audit:view"],
   },
   {
+    label: "Evaluation Candidates",
+    path: "/app/evaluation-candidates",
+    section: "admin",
+    icon: "flask",
+    permissions: ["workspace:manage"],
+  },
+  {
     label: "Account",
     path: "/app/account",
     section: "settings",
