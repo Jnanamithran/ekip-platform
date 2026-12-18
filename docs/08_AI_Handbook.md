@@ -76,6 +76,13 @@ pass parent text to the answer model. See the
 
 Chunks are embedded and stored in the `ekip_documents` Qdrant collection with
 citation metadata and access-control payload fields.
+
+PDF tables are extracted into cell rows and Markdown. Each table records its
+page and PDF point-space bounding box; table text is removed from the prose
+before the Markdown representation is added. PDF parsing runs inside the
+persistent ingestion job and on a worker thread. The optional PyMuPDF/Docling
+fidelity, speed, and memory harness is in
+`apps/ai-service/benchmarks/table_extraction/`.
 Content is split into word-based chunks without crossing page boundaries.
 The `llama3.2:3b` model generates a short context line for each chunk using
 nearby text from the same page. Dense embeddings, BM25 and reranking use the
