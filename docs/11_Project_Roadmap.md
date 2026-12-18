@@ -10,28 +10,32 @@ coverage.
 - [x] React frontend and Express API
 - [x] Organization signup, authentication, custom RBAC roles, and refresh tokens
 - [x] PostgreSQL schema and Prisma migrations
-- [x] PDF, DOCX, XLSX, and TXT ingestion with hidden-content and prompt-injection sanitization
+- [x] PDF, DOCX, XLSX, CSV, and TXT ingestion with hidden-content and prompt-injection sanitization
+- [x] PDF table extraction (`Page.find_tables()`), word-level bounding boxes, and citation region highlights
 - [x] Durable PostgreSQL-backed indexing queue with retries, lease reclamation, and SHA-256 deduplication
 - [x] Clean version replacement, numbered publication editions (`DocumentVersion`), **Supersedes** links, and conflict-aware citations
-- [x] OCR fallback for scanned PDFs and ingestion/search progress reporting
-- [x] Page-aware chunking and dense text embeddings (`all-MiniLM-L6-v2`)
+- [x] Per-page text/OCR/visual routing, EasyOCR fallback for scanned PDFs, and ingestion/search progress reporting
+- [x] Structure-aware child/parent chunking (`CHUNKING_STRATEGY=structure`, opt-in `PARENT_CONTEXT_ENABLED`) and dense text embeddings (`all-MiniLM-L6-v2`)
+- [x] Experimental contextual retrieval (`CONTEXTUAL_RETRIEVAL_ENABLED=false` by default) with token-budgeted context lines
 - [x] Qdrant indexing, active-version scoping, and ACL-revision-guarded deletion/revocation propagation
-- [x] Sparse BM25, hybrid RRF retrieval, and cross-encoder reranking (`ms-marco-MiniLM-L-6-v2`)
+- [x] Sparse BM25, hybrid RRF retrieval, cross-encoder reranking (`ms-marco-MiniLM-L-6-v2`), and confidence-gated query rewrite/retry
 - [x] Pre-retrieval Qdrant filtering plus pre-generation and pre-release PostgreSQL permission rechecks
-- [x] Ollama text generation, JSON-isolated prompts, and verified quotation/citation extraction
+- [x] Ollama text generation, JSON-isolated prompts, verified quotation/citation extraction, sentence-level support flags, and **Verify a claim** mode
+- [x] Unified query router (`Documents`, `SQL`, or automatic parallel execution), two-document comparison (`/app/compare`), and follow-up query rewriting
 - [x] Natural-language to PostgreSQL (NL-to-SQL) with table, column, and row-level policies, charts, and CSV export
-- [x] User answer history (documents and SQL) and retained-PDF preview support
+- [x] Saved conversation threads, prompt branching, workspace-shared conversations with live viewer permission checks, **Prompt Library**, and `Ctrl/Cmd+K` **Command Palette**
+- [x] Answer ratings, consented evaluation feedback review/synthetic export (**Evaluation Candidates**), and retained-PDF/region preview support
 - [x] RAG evaluation harness, mixed-format demo corpus, RBAC isolation suite, and CI regression gates
 - [x] Docker Compose development environment
 
 ## Administration and integrations — implemented, continue improving
 
 - [x] Workspace, department, and document-folder administration APIs and UI
-- [x] Ranked role administration and separately grantable Playground and Simulator access
+- [x] Ranked role administration (`PATCH /roles/:id/reorder`) and separately grantable Playground and Simulator access
 - [x] Searchable department document library with status filters and authorized folder deletion
 - [x] User lifecycle APIs and department-grouped management UI
-- [x] **RAG Playground** (role-scoped trace and per-run tuning) and **Permission Simulator** (zero-LLM eligibility check)
-- [x] Append-only Audit Log UI/CSV export and 7-day Query Analytics
+- [x] **RAG Playground** (with persisted `RetrievalTrace` history and retention cleanup) and **Permission Simulator** (zero-LLM eligibility check)
+- [x] Append-only Audit Log UI/CSV export, 7-day Query & Retrieval Analytics, and 90-day clustered **Knowledge Gaps**
 - [x] Workspace settings and external PostgreSQL Data Sources configuration UI
 - [x] Google Drive OAuth and file/folder import into the durable queue
 - [ ] Improve Google Drive error handling, scheduled sync, and permission mirroring
@@ -42,9 +46,10 @@ coverage.
 - [x] ColPali page embeddings
 - [x] Qwen2-VL visual question answering
 - [x] Visual service registered in the Docker Compose `ai` profile
-- [x] Scanned-PDF forwarding from the text ingestion flow
-- [ ] Validate supported hardware, runtime, memory, and timeout configurations
-- [ ] Add durable visual-pipeline integration and quality tests
+- [x] Per-page scanned-PDF forwarding from text ingestion and CPU fallback (`VISUAL_DEVICE=cpu`)
+- [x] Visual retrieval benchmark (`evaluate_visual_pages.py`) and ranking comparison (`compare_colpali_rankings.py`)
+- [ ] Validate supported production hardware, runtime, memory, and timeout configurations
+- [ ] Add durable live visual-pipeline integration and end-to-end quality tests
 
 ## Reliability and production readiness — future work
 
@@ -52,7 +57,8 @@ coverage.
 - [x] Test tenant and role isolation across mixed-format demo corpus fixtures (`test_rbac_leakage.py`, `test_demo_corpus.py`)
 - [x] Lockfile-based web and backend image builds, a dedicated migration job, npm advisory checks, and a Compose startup test in CI
 - [x] Publish [deployment and security checks](10_Deployment_Handbook.md#production-deployment-checks)
-- [ ] Phase 2 retrieval, trust, chat threads/streaming, and unified routing upgrades (items 12–36)
+- [ ] Remaining Phase 2 items: production switch to persistent sparse Qdrant index (benchmarked in `benchmarks/sparse_index/`), token streaming, team assistants, and sandboxed spreadsheet SQL/pandas querying
+- [ ] Phase 3 governance, depth, operations, and release items (items 37–68)
 - [ ] Validate backups, restore, shared rate limiting, connector egress, and
   inference capacity on the intended production infrastructure
 - [ ] Add structured logging, metrics, and operational alerting

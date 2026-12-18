@@ -21,7 +21,7 @@ Core text RAG, Phase 1 trustworthiness/lifecycle features, NL-to-SQL with table/
 
 ### Non-goals / not claimed
 - Production hosting, TLS, backups, scaling, HA, or managed observability.
-- Support for formats beyond PDF, DOCX, XLSX, and TXT.
+- Support for formats beyond PDF, DOCX, XLSX, CSV, and TXT.
 - Production-grade retrieval evaluation or complete automated integration coverage.
 - Import of Google Drive sharing permissions as EKIP permissions.
 
@@ -65,10 +65,10 @@ flowchart LR
 
 | Service | Responsibility | Persistent data |
 | --- | --- | --- |
-| Frontend | Signup, login, unified Ask (documents & SQL), RAG Playground, Permission Simulator, Documents, admin screens, integrations | None |
-| Backend | Authentication, RBAC, organization/document/data-source APIs, durable ingest & ACL/cleanup workers, AI proxy, Drive integration | PostgreSQL records and retained originals |
-| PostgreSQL | Accounts, organizations, workspaces, departments, documents, editions, ingest jobs, cleanup/ACL ops, folder & data-source policies, audit log, refresh tokens, answer history | Database volume |
-| Text AI service | Parsing, sanitization, chunking, indexing, retrieval, reranking, grounded generation, conflict citations, Playground/Simulator retrieval, NL-to-SQL | Text vectors and payloads in Qdrant |
+| Frontend | Signup, login, unified Ask (documents, SQL, auto-routing, claim verification, saved/branched/shared threads), Prompt Library, Compare documents, RAG Playground, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, `Ctrl/Cmd+K` Command Palette, admin screens, integrations | None |
+| Backend | Authentication, ranked RBAC, organization/document/data-source APIs, conversations/shares/prompts/feedback, durable ingest & ACL/cleanup/trace-retention workers, AI proxy, Drive integration | PostgreSQL records and retained originals |
+| PostgreSQL | Accounts, organizations, workspaces, departments, ranked roles, documents, editions, ingest jobs, cleanup/ACL ops, folder & data-source policies, conversations, branches, shares, saved prompts, retrieval traces, evaluation feedback, audit log, refresh tokens, answer history (28 models) | Database volume |
+| Text AI service | Parsing (PDF/DOCX/XLSX/CSV/TXT), sanitization, PDF table & word-box extraction, structure chunking, optional contextualization, retrieval, confidence retry, reranking, grounded generation, sentence support, claim verification, comparison, query routing, Playground/Simulator retrieval, NL-to-SQL | Text vectors and payloads in Qdrant |
 | Visual AI service | Scanned-page rendering/indexing (`ekip_visual_documents_maxsim`), image-grounded answers, visual cleanup | Visual vectors in Qdrant and page images in shared storage |
 | Qdrant | Vector collections (`ekip_documents`, `ekip_visual_documents`, `ekip_visual_documents_maxsim`) | Qdrant volume |
 | Ollama | Local text generation using `llama3.2:3b` | Model volume |
@@ -125,7 +125,7 @@ Relationships enforce organization/workspace/department scoping. `DocumentRoleAc
 - Refresh tokens stored hashed; successful refresh replaces previous token.
 
 ### Permission catalog
-Custom roles (`PERMISSIONS`): `data:query`, `documents:search`, `documents:upload`, `documents:delete`, `documents:reindex`, `documents:manage_access`, `drive:connect`, `drive:import`, `users:manage`, `roles:manage`, `departments:manage`, `workspace:manage`, `analytics:view`.
+Custom roles (`PERMISSIONS`): `data:query`, `documents:search`, `documents:upload`, `documents:delete`, `documents:reindex`, `documents:manage_access`, `playground:run`, `permissions:simulate_roles`, `permissions:simulate_users`, `drive:connect`, `drive:import`, `users:manage`, `roles:manage`, `departments:manage`, `workspace:manage`, `analytics:view`.
 
 Owner (`OWNER_PERMISSIONS`): all `PERMISSIONS` plus `audit:view`. `is_owner` is derived by comparing the user ID with `Organization.owner_user_id`.
 
@@ -153,7 +153,9 @@ Organizations define custom organization-wide or department-scoped roles (`Organ
 ### Admin APIs (`/admin`, authenticated)
 | Method/Path | Purpose |
 | --- | --- |
-| `GET /admin/analytics/queries` | Organization query counts for recent days |
+| `GET /admin/analytics/queries`, `GET /admin/analytics/retrieval` | Organization 7-day query counts and retrieval trace analytics (`analytics:view`) |
+| `GET /admin/knowledge-gaps` | 90-day clustered unanswered questions (`workspace:manage`) |
+| `GET /admin/evaluation-candidates`, `GET .../export`, `PATCH .../:id` | Review, approve, and export synthetic feedback evaluation fixtures (`workspace:manage`) |
 | `GET /admin/audit`, `GET /admin/audit/export` | Paginated append-only audit log and CSV export (`audit:view`) |
 | `GET/POST /admin/users` | List or create users |
 | `PATCH /admin/users/:id` | Update user details |
@@ -172,12 +174,15 @@ Organizations define custom organization-wide or department-scoped roles (`Organ
 ### AI and document APIs (`/ai`, authenticated; plus internal job progress callback)
 | Method/Path | Purpose |
 | --- | --- |
-| `POST /ai/ask` | Query knowledge base (with pre-release context recheck) |
+| `POST /ai/ask`, `POST /ai/route/classify`, `POST /ai/compare` | Query knowledge base (with follow-up context, `verify_claim`, and pre-release recheck), classify Documents/SQL route, or compare two documents |
+| `GET/POST /ai/prompts`, `PATCH/DELETE /ai/prompts/:id` | Manage personal and workspace-shared saved prompts |
 | `GET /ai/index-scope`, `POST /ai/authorize-context` | Active index scope and pre-generation grant/version recheck |
 | `GET /ai/sql/sources`, `POST /ai/sql/ask` | List queryable PostgreSQL sources and run NL-to-SQL |
 | `POST /ai/ask/progress`, `GET /ai/ask/progress/:requestId` | Update/get ask progress |
-| `GET /ai/history`, `DELETE /ai/history` | List or clear document & SQL answer history |
-| `GET /ai/playground/options`, `POST /ai/playground`, `POST /ai/playground/authorize-context` | Role-scoped RAG Playground trace and context recheck |
+| `GET /ai/history`, `DELETE /ai/history`, `POST /ai/history/:historyId/rating`, `POST /ai/history/:historyId/feedback` | List/clear document & SQL history, rate answers, or submit consented evaluation feedback |
+| `GET/POST /ai/conversations`, `PATCH/DELETE /ai/conversations/:id`, `POST /ai/conversations/:id/branches` | Manage saved conversation threads and branch from prior turns |
+| `POST /ai/conversations/:id/shares`, `DELETE .../:viewerId`, `GET /ai/shared-conversations`, `GET /ai/shared-conversations/:id` | Share conversations with live per-turn permission checks |
+| `GET /ai/playground/options`, `GET /ai/playground/traces`, `GET /ai/playground/traces/:id`, `POST /ai/playground`, `POST /ai/playground/authorize-context` | Role-scoped RAG Playground, saved retrieval traces, and context recheck |
 | `GET /ai/permission-simulator/options`, `POST /ai/permission-simulator` | Zero-LLM Permission Simulator |
 | `POST /ai/ingest` | Upload and queue document (`202`, or `200` on unchanged SHA-256) |
 | `POST /ai/documents/:id/reindex` | Queue durable reindex job (`202`) |
@@ -210,6 +215,7 @@ Uploads have a 50 MB limit. User and tenant fields come from authenticated conte
 | `GET /roles` | List roles (permission-gated) |
 | `POST /roles` | Create role |
 | `PATCH /roles/:id` | Update role |
+| `PATCH /roles/:id/reorder` | Reorder role position within hierarchy |
 | `DELETE /roles/:id` | Delete role |
 
 ## 8. Frontend Application Structure
@@ -222,7 +228,9 @@ Frontend routes in `apps/frontend/src/App.jsx`:
 | `/signup` | Signup | Public |
 | `/app` | DashboardLayout | Authenticated |
 | `/app/account` | AccountSettings | All authenticated users |
-| `/app/ask` | Ask (Documents & SQL) | `documents:search` or `data:query` |
+| `/app/ask` | Ask (Documents, SQL, auto-routing, claim verification, conversations) | `documents:search` or `data:query` |
+| `/app/prompts` | PromptLibrary | `documents:search` or `data:query` |
+| `/app/compare` | CompareFiles | `documents:search` |
 | `/app/playground` | RagPlayground | `documents:search` and `playground:run` |
 | `/app/permission-simulator` | PermissionSimulator | `documents:search` and the mode grant `permissions:simulate_users` or `permissions:simulate_roles` |
 | `/app/upload` | Upload (Documents, folders, versions) | Document management permissions |
@@ -230,7 +238,9 @@ Frontend routes in `apps/frontend/src/App.jsx`:
 | `/app/roles` | RoleManagement | `roles:manage` |
 | `/app/departments` | DepartmentEdit | `departments:manage` or `workspace:manage` |
 | `/app/data-sources` | DataSources | `workspace:manage` |
-| `/app/analytics` | Analytics | `analytics:view` |
+| `/app/analytics` | Analytics (Query + Retrieval) | `analytics:view` |
+| `/app/knowledge-gaps` | KnowledgeGaps | `workspace:manage` |
+| `/app/evaluation-candidates` | EvaluationCandidates | `workspace:manage` |
 | `/app/audit` | AuditLog | `audit:view` |
 | `/app/settings` | WorkspaceSettings | `workspace:manage` |
 | `/app/integrations` | Integrations | `drive:connect` or `drive:import` |
@@ -240,7 +250,7 @@ Navigation in `apps/frontend/src/lib/nav.js` filters items by user permissions. 
 Frontend components include citation previews (`AnswerResult`, `CitationTab`, `PageImagePreview`, `TextPreviewModal`), document preview components, dashboard chart, and shared UI primitives.
 ## 9. Text Document Ingestion Pipeline
 
-Supported formats: PDF, DOCX, XLSX, TXT. Maximum upload size: 50 MB.
+Supported formats: PDF, DOCX, XLSX, CSV, TXT. Maximum upload size: 50 MB.
 
 Pipeline behavior:
 - Backend authenticates and derives tenant identity from the verified token.
@@ -417,7 +427,7 @@ Observability:
 - CI test results.
 
 Limitations:
-- Only PDF, DOCX, XLSX, TXT are supported.
+- Only PDF, DOCX, XLSX, CSV, TXT are supported.
 - Visual service is optional and GPU-dependent.
 - OCR quality varies by document and runtime dependencies.
 - Citation verification is rule-based.

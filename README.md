@@ -23,10 +23,11 @@
 
 | Feature | What it does |
 | --- | --- |
-| **Document Q&A** | Upload PDF, DOCX, XLSX, and TXT files into durable indexing jobs with SHA-256 deduplication, clean version replacement, edition tracking, and conflict-aware citations. |
-| **Natural-language SQL** | Ask plain-language questions against authorized external PostgreSQL sources with table, column, and row-level policies, read-only execution, charts, and CSV export. |
-| **Workspace & RBAC administration** | Manage users, department document libraries, ranked organization-wide or department-scoped roles, query analytics, and an append-only audit log. |
-| **RAG debugging & simulation** | Inspect retrieval/reranking traces in the **RAG Playground** and test document eligibility without LLM calls in the **Permission Simulator**. |
+| **Document Q&A** | Upload PDF, DOCX, XLSX, CSV, and TXT files into durable indexing jobs with SHA-256 deduplication, clean version replacement, edition tracking, structure-aware chunking, claim verification, and conflict-aware citations with PDF region highlights. |
+| **Natural-language SQL & unified router** | Ask plain-language questions against authorized external PostgreSQL sources with table, column, and row-level policies, read-only execution, charts, and CSV export, or let Ask automatically route across documents and SQL. |
+| **Chat, prompts & comparison** | Manage saved conversation threads, edit and branch from past turns, share conversations with live viewer permission checks, reuse personal or workspace prompts in **Prompt Library**, compare two document editions side by side, and jump via the `Ctrl/Cmd+K` **Command Palette**. |
+| **Workspace & RBAC administration** | Manage users, department document libraries, ranked organization-wide or department-scoped roles, query/retrieval analytics, knowledge gaps, evaluation feedback candidates, and an append-only audit log. |
+| **RAG debugging & simulation** | Inspect retrieval/reranking traces and saved trace history in the **RAG Playground** and test document eligibility without LLM calls in the **Permission Simulator**. |
 | **Google Drive import** | Bring supported files into EKIP with Google OAuth. Imported copies use the access rules you assign in EKIP. |
 | **Scanned PDFs** | Add the optional visual service (`ColPali` + `Qwen2-VL`) to index scanned pages and answer questions about retrieved page images. |
 
@@ -131,9 +132,9 @@ flowchart LR
 
 | Path | Role | Local port |
 | --- | --- | ---: |
-| [`apps/frontend`](apps/frontend/) | Workspace UI (Ask, Documents, Admin, Playground, Simulator) | 5173 |
+| [`apps/frontend`](apps/frontend/) | Workspace UI (Ask, Prompt Library, Compare, Documents, Admin, Playground, Simulator) | 5173 |
 | [`apps/backend`](apps/backend/) | Authentication, RBAC, durable ingestion/ACL workers, and APIs | 5000 |
-| [`apps/ai-service`](apps/ai-service/) | Ingestion, sanitization, hybrid retrieval, citations, and NL-to-SQL | 8000 |
+| [`apps/ai-service`](apps/ai-service/) | Ingestion, sanitization, hybrid retrieval, citations, comparison, routing, and NL-to-SQL | 8000 |
 | [`apps/ai-service-visual`](apps/ai-service-visual/) | Optional scanned-page embeddings and visual Q&A | 8001 |
 
 Explore the RAG evaluation harness in [`baseline/README.md`](baseline/README.md) (`evaluate.py`, `compare_metrics.py`) and the PostgreSQL text-to-SQL benchmark in [`apps/ai-service/benchmarks/text_to_sql/README.md`](apps/ai-service/benchmarks/text_to_sql/README.md).
