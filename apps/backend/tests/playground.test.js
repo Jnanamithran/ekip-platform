@@ -52,7 +52,9 @@ function post(path, body) {
 
 beforeEach(() => {
   jest.resetAllMocks();
-  mockPrisma.$transaction.mockImplementation((callback) => callback(mockPrisma));
+  mockPrisma.$transaction.mockImplementation((callback) => (
+    Array.isArray(callback) ? Promise.all(callback) : callback(mockPrisma)
+  ));
   mockPrisma.user.findUnique.mockResolvedValue(user(['documents:search', 'playground:run']));
   mockPrisma.organizationRole.findFirst.mockResolvedValue(ROLE);
   mockPrisma.department.findFirst.mockResolvedValue({ id: 'operations' });
