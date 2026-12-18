@@ -19,6 +19,7 @@ class Chunk(BaseModel):
     page_num: int              # source page/row — never crosses boundaries
     chunk_index: int           # order of this chunk within its page
     text: str
+    context: str = ""
     word_count: int = 0
     char_count: int = 0
     sheet_name: Optional[str] = None
