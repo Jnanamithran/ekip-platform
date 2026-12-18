@@ -121,7 +121,9 @@ def _quote_coordinates(quote: str | None, chunk_text: str, word_boxes: list[list
     quote_words = quote.split()
     if len(chunk_words) != len(word_boxes) or not quote_words:
         return None
-    normalize = lambda word: re.sub(r"^[\W_]+|[\W_]+$", "", word.casefold())
+
+    def normalize(word: str) -> str:
+        return re.sub(r"^[\W_]+|[\W_]+$", "", word.casefold())
     target = [normalize(word) for word in quote_words]
     source = [normalize(word) for word in chunk_words]
     width = len(target)
