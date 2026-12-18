@@ -5,6 +5,7 @@ const aiController = require('../controllers/ai.controller');
 const playground = require('../controllers/playground.controller');
 const permissionSimulator = require('../controllers/permissionSimulator.controller');
 const documentVersions = require('../controllers/documentVersions.controller');
+const conversations = require('../controllers/conversations.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
 const { PLAYGROUND_RUN, SIMULATE_ROLES, SIMULATE_USERS } = require('../utils/permissions');
 const {
@@ -52,6 +53,10 @@ router.post('/sql/ask', requirePermission('data:query'), queryLimiter, aiControl
 router.post('/ask/progress', requirePermission('documents:search'), aiController.updateAskProgress);
 router.get('/ask/progress/:requestId', requirePermission('documents:search'), aiController.getAskProgress);
 router.get('/history', requireAnyPermission('documents:search', 'data:query'), aiController.listAnswerHistory);
+router.get('/conversations', requireAnyPermission('documents:search', 'data:query'), conversations.list);
+router.post('/conversations', requireAnyPermission('documents:search', 'data:query'), conversations.create);
+router.patch('/conversations/:id', requireAnyPermission('documents:search', 'data:query'), conversations.rename);
+router.delete('/conversations/:id', requireAnyPermission('documents:search', 'data:query'), conversations.remove);
 router.delete('/history', requireAnyPermission('documents:search', 'data:query'), aiController.clearAnswerHistory);
 
 // Upload and process a document (ingestion pipeline)

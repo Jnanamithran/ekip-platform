@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  askQuestion, askSql, clearAnswerHistory, getAnswerHistory, getAskProgress, getQueryableDataSources,
+  askQuestion, askSql, createConversation, deleteConversation, getAnswerHistory, getAskProgress,
+  getConversations, getQueryableDataSources, renameConversation,
 } from "../lib/apiClient";
 import { useAuth } from "../lib/AuthContext";
 import { hasPermission } from "../lib/nav";
@@ -61,6 +62,8 @@ export default function Ask() {
   const [loadingSources, setLoadingSources] = useState(canQueryData);
   const [sourceError, setSourceError] = useState("");
   const [history, setHistory] = useState([]);
+  const [conversations, setConversations] = useState([]);
+  const [conversationId, setConversationId] = useState("");
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState("");
   const [clearing, setClearing] = useState(false);
@@ -73,21 +76,30 @@ export default function Ask() {
   const latestMessageRef = useRef(null);
   const database = canQueryData ? dataSources.find(({ id }) => id === sourceId) : undefined;
   const canSubmit = !pending && !clearing && !historyLoading && Boolean(
-    query.trim() && (database || (canSearchDocuments && !sourceId))
+    query.trim() && conversationId && (database || (canSearchDocuments && !sourceId))
   );
 
   useEffect(() => {
     let active = true;
-    getAnswerHistory()
-      .then((result) => {
-        if (active) setHistory(result.entries.map(mapHistoryEntry));
-      })
-      .catch((err) => {
+    (async () => {
+      try {
+        const result = await getConversations();
+        let available = result.conversations;
+        if (!available.length) {
+          const created = await createConversation();
+          available = [created.conversation];
+        }
+        if (!active) return;
+        setConversations(available);
+        setConversationId(available[0].id);
+        const saved = await getAnswerHistory(available[0].id);
+        if (active) setHistory(saved.entries.map(mapHistoryEntry));
+      } catch (err) {
         if (active) setHistoryError(err.message);
-      })
-      .finally(() => {
+      } finally {
         if (active) setHistoryLoading(false);
-      });
+      }
+    })();
     return () => {
       active = false;
     };
@@ -152,12 +164,12 @@ export default function Ask() {
 
     try {
       if (database) {
-        const sqlResult = await askSql(question.query, database.id);
+        const sqlResult = await askSql(question.query, database.id, conversationId);
         setHistory((entries) => [...entries, {
           ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
         }]);
       } else {
-        const result = await askQuestion(question.query, question.id);
+        const result = await askQuestion(question.query, question.id, conversationId);
         setHistory((entries) => [...entries, { ...question, id: result.history_id || question.id, result }]);
       }
     } catch (err) {
@@ -168,20 +180,75 @@ export default function Ask() {
     }
   }
 
-  async function clearChat() {
-    if (clearing || pending) return;
-    if (
-      !window.confirm(
-        "Clear your saved question history? Every asked question and its answer will be removed and cannot be undone."
-      )
-    ) {
-      return;
+  async function openConversation(id) {
+    if (clearing || pending || id === conversationId) return;
+    setConversationId(id);
+    setHistoryLoading(true);
+    setHistoryError("");
+    setHistory([]);
+    try {
+      const saved = await getAnswerHistory(id);
+      setHistory(saved.entries.map(mapHistoryEntry));
+      setPreview(null);
+      setTextPreview(null);
+      setVisualPreview(null);
+    } catch (err) {
+      setHistoryError(err.message);
+    } finally {
+      setHistoryLoading(false);
     }
+  }
+
+  async function newConversation() {
+    if (clearing || pending) return;
     setClearing(true);
     setHistoryError("");
     try {
-      await clearAnswerHistory();
+      const created = await createConversation();
+      setConversations((items) => [created.conversation, ...items]);
+      setConversationId(created.conversation.id);
       setHistory([]);
+    } catch (err) {
+      setHistoryError(err.message);
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  async function renameCurrentConversation() {
+    const current = conversations.find(({ id }) => id === conversationId);
+    if (!current || clearing || pending) return;
+    const title = window.prompt("Conversation name", current.title);
+    if (title == null || !title.trim()) return;
+    setHistoryError("");
+    try {
+      const updated = await renameConversation(conversationId, title.trim());
+      setConversations((items) => items.map((item) => item.id === conversationId
+        ? { ...item, title: updated.title } : item));
+    } catch (err) {
+      setHistoryError(err.message);
+    }
+  }
+
+  async function deleteCurrentConversation() {
+    if (clearing || pending || !conversationId) return;
+    if (!window.confirm("Delete this conversation and its saved turns? This cannot be undone.")) return;
+    setClearing(true);
+    setHistoryError("");
+    try {
+      await deleteConversation(conversationId);
+      const remaining = conversations.filter(({ id }) => id !== conversationId);
+      if (remaining.length) {
+        setConversations(remaining);
+        setConversationId(remaining[0].id);
+        const saved = await getAnswerHistory(remaining[0].id);
+        setHistory(saved.entries.map(mapHistoryEntry));
+      } else {
+        const created = await createConversation();
+        setConversations([created.conversation]);
+        setConversationId(created.conversation.id);
+        setHistory([]);
+      }
       setPreview(null);
       setTextPreview(null);
       setVisualPreview(null);
@@ -196,16 +263,17 @@ export default function Ask() {
     <PageTransition className="page-stack min-h-full max-w-4xl">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight text-content">Ask</h1>
-        {history.length > 0 && !historyLoading ? (
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={clearing || Boolean(pending)}
-            onClick={clearChat}
-          >
-            {clearing ? "Clearing\u2026" : "Clear chat"}
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor="conversation-select">Conversation</label>
+          <select id="conversation-select" className="form-control max-w-xs" value={conversationId}
+            disabled={clearing || historyLoading || !conversations.length}
+            onChange={(event) => openConversation(event.target.value)}>
+            {conversations.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>
+          <Button type="button" variant="secondary" disabled={clearing || Boolean(pending)} onClick={newConversation}>New chat</Button>
+          <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading} onClick={renameCurrentConversation}>Rename</Button>
+          <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading} onClick={deleteCurrentConversation}>Delete chat</Button>
+        </div>
       </div>
 
       <div className="flex flex-col gap-6">
