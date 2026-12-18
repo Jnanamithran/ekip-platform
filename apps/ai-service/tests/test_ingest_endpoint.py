@@ -137,7 +137,12 @@ def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypat
                 "config": {
                     "params": {},
                     "hnsw_config": {"m": 16, "ef_construct": 100, "full_scan_threshold": 10000},
-                    "optimizer_config": {"default_segment_number": 1, "flush_interval_sec": 5},
+                    "optimizer_config": {
+                        "deleted_threshold": 0.2,
+                        "vacuum_min_vector_number": 1000,
+                        "default_segment_number": 1,
+                        "flush_interval_sec": 5,
+                    },
                     "wal_config": {"wal_capacity_mb": 32, "wal_segments_ahead": 0},
                 },
                 "payload_schema": {},
