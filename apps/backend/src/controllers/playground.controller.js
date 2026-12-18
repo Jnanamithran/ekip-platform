@@ -7,11 +7,14 @@ const { documentAccessWhere } = require('../services/documentAuthorization');
 const { roleOptions, validId, validRoleSelection, resolveRole, toRbac } = require('../services/adminRetrievalScope');
 const { currentPrincipal, holdsPermissions } = require('../services/roleHierarchy');
 const { PLAYGROUND_RUN } = require('../utils/permissions');
+const { randomUUID } = require('node:crypto');
 
 const prisma = new PrismaClient();
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
 const STAGES = ['dense', 'bm25', 'rrf', 'reranker'];
 const MAX_TRACE_DOCS = 80;
+const TRACE_RETENTION_DAYS = Math.min(3650, Math.max(1,
+  Number.parseInt(process.env.RETRIEVAL_TRACE_RETENTION_DAYS || '30', 10) || 30));
 
 async function options(req, res) {
   try {
@@ -119,11 +122,32 @@ async function run(req, res) {
     if (!current || ids.some((id) => current[id] !== versions[id])) {
       return res.status(409).json({ error: 'Access changed while the playground was running. Run the query again.' });
     }
-    const { stages, context_chunk_ids, prompt, answer, sources, model, settings, timings_ms } = response.data;
-    return res.set('Cache-Control', 'no-store').json({
-      stages, context_chunk_ids, prompt, answer, sources, model, settings, timings_ms,
+    const { stages, context_chunk_ids, context_document_versions, prompt, answer, sources, model, settings, timings_ms } = response.data;
+    const tokenCounts = response.data.token_counts && typeof response.data.token_counts === 'object'
+      ? response.data.token_counts : { prompt: null, output: null };
+    const trace = {
+      stages, context_chunk_ids, context_document_versions, prompt, answer, sources, model, settings, timings_ms,
+      token_counts: tokenCounts,
       ...(response.data.conflict === true && { conflict: true }),
-    });
+    };
+    const traceId = randomUUID();
+    const createdAt = new Date();
+    const safeCount = (count) => Number.isSafeInteger(count) && count >= 0 ? count : null;
+    const latencyMs = Number.isFinite(timings_ms?.total) && timings_ms.total >= 0 ? timings_ms.total : 0;
+    const retainedSince = new Date(Date.now() - TRACE_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+    await prisma.$transaction([
+      prisma.retrievalTrace.deleteMany({ where: { org_id: caller.org_id, created_at: { lt: retainedSince } } }),
+      prisma.retrievalTrace.create({ data: {
+        id: traceId, actor_id: caller.user_id, org_id: caller.org_id, workspace_id: caller.workspace_id,
+        department_id: selected.is_owner ? caller.department_id : selected.department_id,
+        selected_role_id: selected.role_id,
+        selected_department_id: selected.is_owner ? null : selected.department_id,
+        query, trace, latency_ms: latencyMs,
+        prompt_tokens: safeCount(tokenCounts.prompt), output_tokens: safeCount(tokenCounts.output),
+        created_at: createdAt,
+      } }),
+    ]);
+    return res.set('Cache-Control', 'no-store').json({ id: traceId, query, created_at: createdAt, ...trace });
   } catch (error) {
     const status = error.response?.status;
     if (status === 422) return res.status(400).json({ error: 'Check the playground tuning limits' });
@@ -135,4 +159,47 @@ async function run(req, res) {
   }
 }
 
-module.exports = { options, authorizeContext, run };
+async function listTraces(req, res) {
+  try {
+    const traces = await prisma.retrievalTrace.findMany({
+      where: { actor_id: req.user.user_id, org_id: req.user.org_id, workspace_id: req.user.workspace_id },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }], take: 50,
+      select: { id: true, query: true, created_at: true, latency_ms: true, prompt_tokens: true, output_tokens: true },
+    });
+    return res.set('Cache-Control', 'no-store').json({ traces });
+  } catch (error) {
+    logInternalError('[playground] trace history failed', error);
+    return res.status(500).json({ error: 'Could not load retrieval traces' });
+  }
+}
+
+async function getTrace(req, res) {
+  try {
+    const record = await prisma.retrievalTrace.findFirst({
+      where: { id: req.params.id, actor_id: req.user.user_id, org_id: req.user.org_id, workspace_id: req.user.workspace_id },
+    });
+    if (!record) return res.status(404).json({ error: 'Retrieval trace not found' });
+    const selection = await prisma.$transaction((db) => readSelection(db, req.user, {
+      role_id: record.selected_role_id, department_id: record.selected_department_id,
+    }), { isolationLevel: 'RepeatableRead' });
+    if (!selection) return res.status(404).json({ error: 'Retrieval trace is no longer accessible' });
+    const versions = record.trace?.context_document_versions;
+    if (!versions || typeof versions !== 'object' || Array.isArray(versions) || Object.keys(versions).length > MAX_TRACE_DOCS) {
+      return res.status(404).json({ error: 'Retrieval trace is no longer accessible' });
+    }
+    const current = await prisma.$transaction((db) => documentVersions(
+      db, selection.caller, selection.selected, Object.keys(versions),
+    ), { isolationLevel: 'RepeatableRead' });
+    if (Object.keys(versions).some((id) => current[id] !== versions[id])) {
+      return res.status(404).json({ error: 'Retrieval trace is no longer accessible' });
+    }
+    return res.set('Cache-Control', 'no-store').json({
+      id: record.id, query: record.query, created_at: record.created_at, ...record.trace,
+    });
+  } catch (error) {
+    logInternalError('[playground] trace lookup failed', error);
+    return res.status(500).json({ error: 'Could not load retrieval trace' });
+  }
+}
+
+module.exports = { options, authorizeContext, run, listTraces, getTrace };
