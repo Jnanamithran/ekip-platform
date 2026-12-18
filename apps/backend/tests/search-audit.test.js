@@ -7,7 +7,7 @@ jest.mock('@prisma/client', () => ({
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
-    aiAnswerHistory: { create: jest.fn() },
+    aiAnswerHistory: { create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     document: { findMany: jest.fn() },
     user: { findUnique: jest.fn() },
     $transaction: jest.fn(),
@@ -46,6 +46,7 @@ beforeEach(() => {
   prisma.aiConversation.findFirst.mockResolvedValue({ id: 'conversation-1' });
   prisma.aiConversation.updateMany.mockResolvedValue({ count: 1 });
   prisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history' });
+  prisma.aiAnswerHistory.findMany.mockResolvedValue([]);
   prisma.document.findMany.mockResolvedValue([
     { id: 'doc-a', access_version: 1 },
     { id: 'doc-b', access_version: 1 },

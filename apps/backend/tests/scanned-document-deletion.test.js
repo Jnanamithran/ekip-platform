@@ -30,7 +30,7 @@ const mockDb = {
   documentVersion: { create: jest.fn() },
   $queryRaw: jest.fn(),
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
-  aiAnswerHistory: { create: jest.fn() },
+  aiAnswerHistory: { create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
   $transaction: jest.fn((read) => read(mockDb)),
 };
 jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockDb) }));
