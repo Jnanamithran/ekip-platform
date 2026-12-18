@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from functools import partial
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -383,6 +384,12 @@ def evaluate(args, fixture, digest):
         stack.enter_context(patch.object(pipeline, "authorize_document_context", authorize))
         stack.enter_context(patch.object(pipeline, "report_progress", report_progress))
         if fixture_mode:
+            # Fixture reranker scores are token-overlap values, not production
+            # cross-encoder scores, so calibrated confidence thresholds do not apply.
+            stack.enter_context(patch.dict(os.environ, {
+                "RAG_MIN_RERANKER_SCORE": "-1000000000",
+                "RAG_MIN_RERANKER_MARGIN": "-1000000000",
+            }))
             embed = fixture_embed
             stack.enter_context(patch.object(service, "embed_texts", embed))
             stack.enter_context(patch.object(reranker, "_get_reranker", FixtureReranker))
