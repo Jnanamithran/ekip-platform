@@ -127,8 +127,26 @@ def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypat
 
     def send(_client, request):
         requests.append((request.method, request.url.path, request.extensions["timeout"]["read"]))
-        if request.method == "GET":
+        if request.method == "GET" and request.url.path == "/collections":
             result = {"collections": []}
+        elif request.method == "GET":
+            result = {
+                "status": "green",
+                "optimizer_status": "ok",
+                "segments_count": 1,
+                "config": {
+                    "params": {},
+                    "hnsw_config": {"m": 16, "ef_construct": 100, "full_scan_threshold": 10000},
+                    "optimizer_config": {
+                        "deleted_threshold": 0.2,
+                        "vacuum_min_vector_number": 1000,
+                        "default_segment_number": 1,
+                        "flush_interval_sec": 5,
+                    },
+                    "wal_config": {"wal_capacity_mb": 32, "wal_segments_ahead": 0},
+                },
+                "payload_schema": {},
+            }
         elif request.url.path.endswith("/index"):
             result = {"operation_id": 1, "status": "completed"}
         else:
@@ -143,7 +161,10 @@ def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypat
         ("GET", "/collections", 3),
         ("PUT", collection_path, 75),
     ]
-    assert requests[2:] == [("PUT", f"{collection_path}/index", 75)] * 5
+    assert requests[2:] == [
+        ("GET", collection_path, 3),
+        *(("PUT", f"{collection_path}/index", 75),) * 5,
+    ]
 
 
 def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
