@@ -538,7 +538,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             'page': c.page_num,
             'source_num': c.source_num,
             'sheet_name': c.sheet_name,
-            'coordinates': c.coordinates,
+            'coordinates': getattr(c, 'coordinates', None),
             'excerpt': c.chunk_text,
             'type': 'text',
             **({'version_number': rbac.index_scope.editions.get(c.document_id)} if rbac.index_scope else {}),

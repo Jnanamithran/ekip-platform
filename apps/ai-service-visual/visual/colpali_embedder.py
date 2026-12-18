@@ -36,6 +36,7 @@ from qdrant_client.models import (
     Filter, FieldCondition, MatchValue, MatchAny, PayloadSchemaType,
 )
 from qdrant_client.http.exceptions import UnexpectedResponse
+from visual.runtime import visual_device_config
 
 if TYPE_CHECKING:
     from colpali_engine.models import ColPali, ColPaliProcessor
@@ -70,11 +71,11 @@ def get_colpali() -> tuple[ColPali, ColPaliProcessor]:
     if _model is None:
         from colpali_engine.models import ColPali, ColPaliProcessor
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        print(f"[colpali] Loading {COLPALI_MODEL} on {device} …")
+        device, dtype = visual_device_config(torch)
+        print(f"[colpali] Loading {COLPALI_MODEL} on {device} ({dtype})")
         _model = ColPali.from_pretrained(
             COLPALI_MODEL,
-            torch_dtype=torch.bfloat16,
+            torch_dtype=dtype,
             device_map=device,
         ).eval()
         _processor = ColPaliProcessor.from_pretrained(COLPALI_MODEL)
