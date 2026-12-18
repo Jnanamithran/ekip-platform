@@ -494,12 +494,19 @@ async def run_text_pipeline(
 
     # --- Step 8: Ollama LLM generation ---
     # Ollama chat is a blocking HTTP call — run off the event loop.
-    generation_result = await asyncio.to_thread(
-        generate_answer,
-        query=query,
-        chunks=reranked,
-        verify_claim=verify_claim,
-    )
+    if verify_claim:
+        generation_result = await asyncio.to_thread(
+            generate_answer,
+            query=query,
+            chunks=reranked,
+            verify_claim=True,
+        )
+    else:
+        generation_result = await asyncio.to_thread(
+            generate_answer,
+            query=query,
+            chunks=reranked,
+        )
 
     # --- Step 9: citation extraction ---
     await update_search('Checking the claim and its source citations' if verify_claim else 'Checking the answer and its source citations')
