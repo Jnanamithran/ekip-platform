@@ -96,7 +96,7 @@ Invoke-RestMethod http://127.0.0.1:8000/health
 Invoke-RestMethod http://127.0.0.1:6333/collections
 ```
 
-Upload a synthetic TXT file, wait for **Ready** in **Documents**, and ask a
+Upload a synthetic TXT or CSV file, wait for **Indexed** in **Documents**, and ask a
 question about it. Open the citation to verify the text. For visual smoke
 testing, repeat the check with a sample image-only PDF and open the cited
 page.

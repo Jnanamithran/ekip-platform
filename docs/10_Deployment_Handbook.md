@@ -140,7 +140,11 @@ you explicitly intend to discard all of that data.
 ## Configuration and secret handling
 
 Keep root and service `.env` files private and out of version control. Compose
-uses the root `JWT_SECRET`; local backend startup uses `apps/backend/.env`.
-Optional Google Drive OAuth settings are described in the [backend
-handbook](06_Backend_Handbook.md#google-drive-apis). Never copy real secrets
-into command output, documentation, or issue reports.
+uses the root `.env` (for required secrets plus optional overrides such as
+`RETRIEVAL_TRACE_RETENTION_DAYS`, `SQL_MODEL`, `CHUNKING_STRATEGY`,
+`PARENT_CONTEXT_ENABLED`, `CONTEXTUAL_RETRIEVAL_ENABLED`, `RAG_MIN_RERANKER_SCORE`,
+`RAG_MIN_RERANKER_MARGIN`, `EKIP_AI_BIND_ADDRESS`, `EKIP_PUBLIC_BIND_ADDRESS`,
+`SQL_SOURCE_ALLOWED_HOSTS`, `SQL_SOURCE_REQUIRE_TLS`, and `TRUST_PROXY`); local
+backend startup uses `apps/backend/.env`. Optional Google Drive OAuth settings
+are described in the [backend handbook](06_Backend_Handbook.md#google-drive-apis).
+Never copy real secrets into command output, documentation, or issue reports.

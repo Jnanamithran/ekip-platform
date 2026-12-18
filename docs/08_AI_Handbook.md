@@ -9,10 +9,11 @@ uses the visual service's model stack.
 
 | Service/model | Purpose |
 | --- | --- |
-| FastAPI text service | Parsing, indexing, retrieval, reranking, answer generation |
+| FastAPI text service | Parsing, indexing, retrieval, reranking, answer generation, comparison, routing, NL-to-SQL |
 | `all-MiniLM-L6-v2` | 384-dimensional text embeddings |
 | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Passage reranking |
-| Ollama `llama3.2:3b` | Local text answer generation |
+| Ollama `llama3.2:3b` | Local text answer generation, routing, and optional contextualization |
+| Ollama `qwen2.5-coder:7b` | Default local NL-to-SQL model (configurable via `SQL_MODEL`) |
 | FastAPI visual service | Scanned-page indexing and image-grounded QA |
 | `vidore/colpali-v1.2` | Visual page embeddings |
 | `Qwen/Qwen2-VL-2B-Instruct` | Visual question answering |
@@ -58,12 +59,17 @@ Retrieval skips staged text and visual points. Uploads and text queries can run
 while an indexing attempt parses and embeds a document. Visual queries share
 the accelerator with indexing and can acquire it between page embeddings.
 
-The text service accepts PDF, DOCX, XLSX, and TXT. The detector checks file
-type signatures in addition to the filename extension. Parsers extract page
-or sheet content. Each PDF page records a route: native text, EasyOCR, or visual
-indexing. Pages with little native text try EasyOCR first; only unresolved
-pages go to ColPali. The ingest response returns page route and outcome, and
-the document stage records a compact per-page routing summary.
+The text service accepts PDF, DOCX, XLSX, CSV, and TXT. The detector checks file
+type signatures in addition to the filename extension (`%PDF` for PDF, `PK\x03\x04`
+for DOCX/XLSX). Parsers extract page, table, or sheet-row content (with delimiter
+sniffing for CSV and `sheet_name` / `cell_range` locations for XLSX and CSV).
+Each PDF page records a route: native text, EasyOCR, or visual indexing. Pages
+with little native text try EasyOCR first; only unresolved pages go to ColPali.
+The ingest response returns page route and outcome, and the document stage
+records a compact per-page routing summary. Native-text PDF pages without
+rotation or hidden-text omissions also record normalized `word_boxes` so
+citations can map exact quote bounding boxes (`coordinates`) for region
+highlighting.
 
 Content is split into small child chunks at detected headings, sections, and
 table rows without crossing page boundaries. Each child carries a parent ID and
@@ -84,8 +90,7 @@ before the Markdown representation is added. PDF parsing runs inside the
 persistent ingestion job and on a worker thread. The optional PyMuPDF/Docling
 fidelity, speed, and memory harness is in
 `apps/ai-service/benchmarks/table_extraction/`.
-Content is split into word-based chunks without crossing page boundaries.
-The `llama3.2:3b` model generates a short context line for each chunk using
+When enabled, `llama3.2:3b` generates a short context line for each chunk using
 nearby text from the same page. Dense embeddings, BM25 and reranking use the
 context line with the chunk. Qdrant keeps the original chunk separately for
 citations and answer verification. Context is retrieval metadata, not answer
@@ -113,13 +118,21 @@ fails.
 
 The `/ask` flow:
 
-1. Validates the request and RBAC context supplied by the backend.
+1. Validates the request and RBAC context supplied by the backend (and rewrites
+   follow-ups into standalone search queries when `conversation_context` is supplied).
 2. Retrieves only passages matching organization, workspace, department, and
-   allowed roles.
-3. Combines dense and BM25 sparse results using reciprocal-rank fusion.
-4. Reranks candidates with a cross-encoder.
-5. Asks Ollama to select exact supporting quotations from the retrieved context.
-6. Extracts source markers into document/page citations.
+   allowed roles (plus active `IndexScope` revisions and supersession links).
+3. Combines dense and BM25 sparse results using reciprocal-rank fusion (`k=60`).
+4. Reranks candidates with a cross-encoder (`top_n=4`, or `8` for `verify_claim`),
+   rechecking PostgreSQL grants before generation.
+5. Assesses reranker confidence (`RAG_MIN_RERANKER_SCORE`, `RAG_MIN_RERANKER_MARGIN`)
+   and permits one rewritten-query retry if confidence is low or the draft lacks
+   verified support.
+6. Asks Ollama to select exact supporting quotations from the retrieved context
+   (or classifies a claim as `supported`, `contradicted`, or `not_found` when
+   `verify_claim=true`).
+7. Extracts `[SOURCE N]` markers into document/page/sheet/cell-range citations
+   with quote `coordinates` and checks sentence-level support (`unsupported_sentences`).
 
 When parent expansion is enabled, the prompt carries bounded parent text beside
 each child. The model must quote only child text, and quote verification checks
@@ -229,12 +242,15 @@ embeddings for MaxSim from the original PDF.
 | --- | --- |
 | `GET /health` | Health response |
 | `POST /ingest` | Parse, sanitize, chunk, embed, and index a multipart upload |
-| `POST /ask` | Retrieve authorized content and generate a cited/conflict-aware answer |
+| `POST /ask` | Retrieve authorized content and generate a cited/conflict-aware answer (supports `conversation_context` and `verify_claim`) |
+| `POST /route/classify` | Classify a question into `documents`, `sql`, or `both` within caller routes |
+| `POST /compare` | Compare two distinct authorized documents and return cited shared points, differences, and conflicts |
 | `POST /sql/ask` | Generate, validate, and run a read-only PostgreSQL SELECT query |
 | `POST /data-sources/introspect` | Introspect external PostgreSQL schema metadata |
 | `POST /playground` | Role-scoped retrieval/rerank/prompt trace for RAG Playground |
 | `POST /permission-simulator/retrieve` | Zero-LLM chunk retrieval for Permission Simulator |
-| `POST /preview` | Return extracted pages/sheets for DOCX, XLSX, and TXT |
+| `POST /preview` | Return extracted pages/sheets for DOCX, XLSX, CSV, and TXT |
+| `POST /preview/pdf-page-image` | Render an authorized PDF page as a no-store JPEG image |
 
 Ingestion takes the file, document identifier, RBAC metadata, and the
 forwarded user token. Ask requests include query, RBAC context, token, and
@@ -300,11 +316,19 @@ page-image previews.
 | `PARENT_CONTEXT_ENABLED` | `false` | Pass authorized parent text as interpretation context during generation |
 | `CONTEXTUALIZATION_MODEL` | `llama3.2:3b` | Local model used to generate one retrieval context line per chunk |
 | `CONTEXTUAL_RETRIEVAL_ENABLED` | `false` | Generate and index contextual retrieval text during ingestion |
+| `SQL_MODEL` | `qwen2.5-coder:7b` | Ollama model for NL-to-SQL generation (`qwen2.5-coder:3b` recommended on 6 GB GPU) |
+| `SQL_MAX_ROWS` | `1000` | Maximum PostgreSQL query rows before the 100-row API response cap |
+| `SQL_FEW_SHOT_EXAMPLES` | `{}` | Optional JSON map of per-data-source few-shot SQL examples |
+| `SQL_SOURCE_ALLOWED_HOSTS` | empty | Optional comma-separated host allowlist for external PostgreSQL sources |
+| `SQL_SOURCE_REQUIRE_TLS` | `false` | Require `sslmode=verify-full` for external PostgreSQL connections |
+| `QDRANT_TIMEOUT` / `QDRANT_WRITE_TIMEOUT` | `5` / `60` | Qdrant read and upsert timeout budgets in seconds |
+| `PDF_SCANNED_PAGE_RATIO_THRESHOLD` | `0.30` | Scanned-page ratio above which PDFs forward unresolved pages to visual indexing |
 | `BACKEND_URL` | `http://localhost:5000` | Progress callback target |
 | `VISUAL_SERVICE_URL` | `http://localhost:8001` | Optional visual-service URL |
-| `AI_SERVICE_API_KEY` | private shared value | Authenticates backend-to-AI and text-to-visual requests |
+| `AI_SERVICE_API_KEY` | private shared value | Authenticates backend-to-AI and text-to-visual requests (`>= 32` chars) |
 | `RAG_MIN_RERANKER_SCORE` | `6.62` | Minimum cross-encoder score from labeled question calibration |
 | `RAG_MIN_RERANKER_MARGIN` | `0.19` | Minimum top-two score gap from labeled question calibration |
+| `VISUAL_INGEST_MIN_TIMEOUT` | `120` | Minimum timeout floor in seconds for visual ingestion |
 | `VISUAL_INGEST_SECONDS_PER_PAGE` | `10` | Seconds budgeted per PDF page for visual indexing |
 | `VISUAL_INGEST_TIMEOUT` | `600` | Maximum visual-ingestion request timeout in seconds |
 | `VISUAL_ASK_TIMEOUT` | `1800` | Visual-answer timeout, including initial model load |
@@ -378,7 +402,7 @@ service connection failure as a passing test.
 
 ## Current limitations
 
-- Supported text upload formats are PDF, DOCX, XLSX, and TXT. PPTX and CSV are
+- Supported text upload formats are PDF, DOCX, XLSX, CSV, and TXT. PPTX is
   not supported.
 - OCR and visual indexing are resource-intensive and may not finish within the
   timeout on large scanned files. The visual timeout scales with PDF page count

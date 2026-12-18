@@ -28,6 +28,10 @@ npm exec --offline -- prisma migrate deploy
 npm run dev
 ```
 
+The backend runs three background timers on startup: durable document
+ingestion (`nextDocumentIngestion`), Qdrant index/ACL outbox sync
+(`nextDocumentIndexOperation`), and daily retrieval-trace retention cleanup
+(`startRetrievalTraceRetention`, controlled by `RETRIEVAL_TRACE_RETENTION_DAYS`).
 The package scripts are `dev` (nodemon), `start` (Node), `test` (Jest),
 `lint` (oxlint), and `migrate:qdrant-roles` (Qdrant ACL backfill script).
 The separate Compose `migrate` service applies migrations before starting the
@@ -89,7 +93,10 @@ All `/admin` endpoints are permission-gated (`users:manage`, `workspace:manage`,
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /admin/analytics/queries` | Organization query counts for recent days |
+| `GET /admin/analytics/queries` | Organization query counts for recent 7 UTC days (`analytics:view`) |
+| `GET /admin/analytics/retrieval` | 7-day retrieval trace count, average latency, and prompt/output tokens (`analytics:view`) |
+| `GET /admin/knowledge-gaps` | 90-day clustered unanswered questions scoped by manageable departments (`workspace:manage`) |
+| `GET /admin/evaluation-candidates`, `GET .../export`, `PATCH .../:id` | Review, approve/reject, and export synthetic feedback evaluation fixtures (`workspace:manage`) |
 | `GET /admin/audit`, `GET /admin/audit/export` | Paginated append-only audit log and CSV export (`audit:view`) |
 | `GET`, `POST /admin/users` | List or create users |
 | `PATCH /admin/users/:id` | Update user details |
@@ -116,13 +123,20 @@ for internal AI-service job callbacks):
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /ai/ask` | Query knowledge base (rechecks caller & context versions pre-release) |
+| `POST /ai/ask` | Query knowledge base (supports follow-up context, `verify_claim`, and pre-release context recheck) |
+| `POST /ai/route/classify` | Classify question intent (`documents`, `sql`, or `both`) within user permissions |
+| `POST /ai/compare` | Compare two authorized document editions side by side |
+| `GET`, `POST /ai/prompts`, `PATCH`, `DELETE /ai/prompts/:id` | List, create, update, or delete personal and workspace-shared saved prompts |
 | `GET /ai/index-scope` | Return active document scope for retrieval |
 | `POST /ai/authorize-context` | Pre-generation PostgreSQL grant & access-version check |
 | `GET /ai/sql/sources`, `POST /ai/sql/ask` | List queryable PostgreSQL sources and run NL-to-SQL queries |
 | `POST /ai/ask/progress`, `GET /ai/ask/progress/:requestId` | Report/read answer progress |
-| `GET /ai/history`, `DELETE /ai/history` | List or clear the current user's document/SQL answer history |
-| `GET /ai/playground/options`, `POST /ai/playground`, `POST /ai/playground/authorize-context` | Role-scoped Playground and context recheck, gated by `documents:search` and `playground:run` |
+| `GET /ai/history`, `DELETE /ai/history` | List (optional `conversation_id`) or clear the current user's document/SQL answer history |
+| `POST /ai/history/:historyId/rating`, `POST /ai/history/:historyId/feedback` | Rate a document answer (`up`/`down`) or submit consented evaluation feedback |
+| `GET`, `POST /ai/conversations`, `PATCH`, `DELETE /ai/conversations/:id` | Create, list, rename, or delete saved conversation threads |
+| `POST /ai/conversations/:id/branches` | Branch a conversation from a prior turn after rechecking document access |
+| `POST /ai/conversations/:id/shares`, `DELETE .../:viewerId`, `GET /ai/shared-conversations`, `GET /ai/shared-conversations/:id` | Share conversations with workspace members and read shared turns with live permission checks |
+| `GET /ai/playground/options`, `GET /ai/playground/traces`, `GET /ai/playground/traces/:id`, `POST /ai/playground`, `POST /ai/playground/authorize-context` | Role-scoped Playground, persisted retrieval traces, and context recheck, gated by `documents:search` and `playground:run` |
 | `GET /ai/permission-simulator/options`, `POST /ai/permission-simulator` | Document eligibility and passage check, gated by `documents:search` and the caller's `permissions:simulate_users` or `permissions:simulate_roles` grant |
 | `POST /ai/ingest` | Upload a document (`202` queued job, or `200` on SHA-256 unchanged match) |
 | `POST /ai/documents/:id/reindex` | Queue a durable reindex job (`202`), preserving active version until publish |
@@ -156,7 +170,7 @@ and these backend routes:
 | `POST /integrations/google/import` | Import files into the durable ingestion queue with EKIP role access |
 | `DELETE /integrations/google/disconnect` | Remove the connection |
 
-Import accepts PDF, DOCX, XLSX, or TXT files. Drive sharing permissions are
+Import accepts PDF, DOCX, XLSX, CSV, or TXT files. Drive sharing permissions are
 not copied; EKIP's selected roles control access. Configure Google OAuth
 credentials and encryption/state secrets only when enabling the integration.
 
@@ -197,8 +211,13 @@ change. Do not edit a deployed migration in place.
 | `JWT_SECRET` | Yes | Access-token signing secret |
 | `PORT` | No | HTTP port; defaults to 5000 in the project setup |
 | `AI_SERVICE_URL` | No | Text AI service base URL |
+| `AI_SERVICE_API_KEY` | Yes (AI/progress) | Shared service key (`>= 32` chars) for AI service and ingestion progress callbacks |
 | `QDRANT_URL` | No | Qdrant URL for document operations |
 | `FRONTEND_ORIGINS` | No | Comma-separated allowed frontend origins |
+| `TRUST_PROXY` | No | Comma-separated IP/CIDR list for Express `trust proxy` |
+| `SQL_SOURCE_ALLOWED_HOSTS` | No | Comma-separated host allowlist for external PostgreSQL data sources |
+| `SQL_SOURCE_REQUIRE_TLS` | No | Require verified TLS (`true`/`false`) for external PostgreSQL connections |
+| `RETRIEVAL_TRACE_RETENTION_DAYS` | No | Days to retain `RetrievalTrace` rows (default `30`, `1`–`3650`) |
 | `UPLOAD_STORAGE_DIR` | No | Private retained upload directory |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Drive only | Google OAuth client |
 | `TOKEN_ENCRYPTION_KEY` | Drive only | Encrypts tokens at rest |

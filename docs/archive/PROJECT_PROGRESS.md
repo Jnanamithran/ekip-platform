@@ -2,9 +2,9 @@
 
 > Historical reference. Use the [current roadmap](../11_Project_Roadmap.md) for release status and the [deployment handbook](../10_Deployment_Handbook.md) for setup.
 
-> Last reviewed: 2026-12-12
+> Last reviewed: 2026-12-18
 > Project stage: functional local development prototype
-> Current branch at review: `roadmap/11-document-deletion-revocation` (`2a4b38a`)
+> Current branch at review: `main` (`6e64049`)
 > For setup and usage, start with the [README](../../README.md) and [FEATURES.md](../../FEATURES.md).
 
 ## Overview
@@ -24,9 +24,9 @@ production-hardened service.
 
 | Area | Status | Implemented scope |
 | --- | --- | --- |
-| Frontend (`apps/frontend`) | Implemented | React 19/Vite sign-up and login, account settings, unified Ask (documents and PostgreSQL SQL with charts/CSV export) and answer history, Documents (folder hierarchy, SHA-256 deduplication status, job retries, editions/supersedes, previews), **RAG Playground**, **Permission Simulator**, workspace/department/user/role management, Data Sources policies, Analytics, Audit Log, and Google Drive integration screens. |
-| Backend (`apps/backend`) | Implemented | Express APIs, Prisma/PostgreSQL access, JWT/rotating refresh auth, permission gates (`PERMISSIONS` / `OWNER_PERMISSIONS`), durable PostgreSQL-backed ingestion queue (`DocumentIngestJob`), index cleanup/ACL-sync workers (`DocumentIndexCleanup`, `DocumentIndexOperation`), edition & supersession management, pre-release document context authorization, NL-to-SQL source/table/column/row authorization, append-only audit log, analytics, and Google Drive integration. |
-| Text AI (`apps/ai-service`) | Implemented | PDF, DOCX, XLSX, and TXT parsing with hidden-content/instruction sanitization; scanned-PDF OCR fallback; page-aware chunking; embeddings (`all-MiniLM-L6-v2`); Qdrant indexing; RBAC-filtered dense + BM25 + RRF + cross-encoder retrieval; Playground & Permission Simulator retrieval endpoints; JSON-isolated prompting, quote verification, supersession preference, and conflict citations; NL-to-SQL (`sqlglot` + read-only PostgreSQL execution); and document preview support. |
+| Frontend (`apps/frontend`) | Implemented | React 19/Vite sign-up and login, account settings, unified Ask (documents, PostgreSQL SQL, automatic routing, claim verification, saved/branched/shared conversations, charts/CSV export), **Prompt Library**, **Compare documents**, `Ctrl/Cmd+K` **Command Palette**, Documents (folder hierarchy, SHA-256 deduplication status, job retries, editions/supersedes, region-highlighted & text/PDF previews), **RAG Playground** (with saved traces), **Permission Simulator**, workspace/department/user/ranked-role management, Data Sources policies, **Analytics** (query + retrieval), **Knowledge Gaps**, **Evaluation Candidates**, Audit Log, and Google Drive integration screens. |
+| Backend (`apps/backend`) | Implemented | Express APIs, Prisma/PostgreSQL access (28 models), JWT/rotating refresh auth, permission gates (`PERMISSIONS` 16 items / `OWNER_PERMISSIONS` 17 items), ranked role hierarchy, durable PostgreSQL-backed ingestion queue (`DocumentIngestJob`), index cleanup/ACL-sync workers (`DocumentIndexCleanup`, `DocumentIndexOperation`), retrieval trace retention worker, conversations/branches/shares, saved prompts, evaluation feedback candidates, knowledge gaps, edition & supersession management, pre-release document context authorization, NL-to-SQL source/table/column/row authorization, append-only audit log, analytics, and Google Drive integration. |
+| Text AI (`apps/ai-service`) | Implemented | PDF, DOCX, XLSX, CSV, and TXT parsing with hidden-content/instruction sanitization, PDF table extraction, and word coordinates; per-page text/OCR/visual routing; structure-aware child/parent chunking + optional contextualization; embeddings (`all-MiniLM-L6-v2`); Qdrant indexing; RBAC-filtered dense + BM25 + RRF + cross-encoder retrieval with confidence-gated retry; Playground & Simulator retrieval; JSON-isolated prompting, quote verification, sentence support, claim verification, two-doc comparison, unified query router, supersession preference, and conflict citations; NL-to-SQL (`sqlglot` + read-only PostgreSQL execution); and document/PDF-page preview support. |
 | Visual AI (`apps/ai-service-visual`) | Optional implementation | ColPali page embeddings (`ekip_visual_documents_maxsim`) and Qwen2-VL question answering for scanned pages with active-version/ACL filtering, conflict detection, and document deletion. Included in the Docker Compose `ai` profile and requires GPU/model resources. |
 | PostgreSQL and Prisma | Integrated | Organization, workspace, department, user, custom role, document, document version, ingest job, index cleanup/operation, document folder & folder role access, data source & table/column/row policies, audit log, refresh/integration tokens, answer history, and progress models with migrations. |
 | Qdrant | Integrated | Vector storage and retrieval for text chunks (`ekip_documents`) and visual pages (`ekip_visual_documents`, `ekip_visual_documents_maxsim`). |
@@ -66,7 +66,7 @@ production-hardened service.
   workspace; they do not provide access to another workspace.
 - The Owner account and Owner permissions receive special handling in the
   backend and are intended to be immutable.
-- Supported upload formats are PDF, DOCX, XLSX, and TXT. PPTX and CSV are not
+- Supported upload formats are PDF, DOCX, XLSX, CSV, and TXT. PPTX is not
   supported.
 - Text search and answer generation use local services in the documented
   development setup. The visual pipeline is optional and has significantly
@@ -87,9 +87,9 @@ Some AI tests or demo scripts require live Qdrant/Ollama services or additional 
 
 ## Known limitations and remaining work
 
-Phase 1 (trustworthy foundation: evaluation harness, RBAC isolation, demo corpus, RAG Playground, Permission Simulator, pre-release access rechecks, ingest/prompt sanitization, durable indexing queue, deduplication/replacement, editions/conflicts, and deletion/revocation propagation) is implemented in this branch. Remaining work is tracked in [EKIP_Documentation_and_Update_Plan.md](EKIP_Documentation_and_Update_Plan.md) and [11_Project_Roadmap.md](../11_Project_Roadmap.md):
+Phase 1 (items 1–11) and most Phase 2 items (items 12–26, 28–31, 33–36) are implemented in `main`. Remaining work is tracked in [EKIP_Documentation_and_Update_Plan.md](EKIP_Documentation_and_Update_Plan.md) and [11_Project_Roadmap.md](../11_Project_Roadmap.md):
 
-1. **Retrieval & answer upgrades (Phase 2):** contextual retrieval, structure-aware/parent-child chunking, table-aware extraction, persistent sparse indexes, confidence/retry, claim verification, region highlights, multi-thread chat with streaming/sharing, and unified document+SQL routing.
+1. **Remaining Phase 2 items:** production switch to persistent sparse Qdrant index (benchmarked in `apps/ai-service/benchmarks/sparse_index/`), token streaming, team assistants, and sandboxed SQL/pandas querying directly over spreadsheets.
 2. **Governance & connectors (Phase 3):** PII masking, SSO/SCIM, request access, document approval workflows, scheduled Drive sync with permission mirroring, and additional connectors.
 3. **Production operations (Phase 3):** backup/restore drills, structured metrics/alerting, air-gapped packaging with no-egress verification, scoped public REST API, and head-to-head benchmarks.
 4. **Visual pipeline validation:** validate GPU/runtime memory and latency profiles on 6 GB targets and add durable live integration coverage.
