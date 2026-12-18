@@ -335,8 +335,31 @@ model AiAnswerHistory {
   org_id        String?
   workspace_id  String?
   created_at    DateTime @default(now())
+  evaluation_feedback AiEvaluationFeedback?
 
   @@index([user_id, created_at])
+}
+
+model AiEvaluationFeedback {
+  id                 String          @id @default(uuid())
+  answer_history_id  String          @unique
+  org_id             String
+  workspace_id       String
+  reason             String
+  correction         String?
+  status             String          @default("pending")
+  reviewed_by        String?
+  reviewed_at        DateTime?
+  fixture_question   String?
+  expected_answer    String?
+  expected_behavior String?
+  category           String?
+  gold               Json?
+  evidence            Json?
+  created_at         DateTime        @default(now())
+  answer_history     AiAnswerHistory @relation(fields: [answer_history_id], references: [id], onDelete: Cascade)
+
+  @@index([org_id, workspace_id, status, created_at])
 }
 
 model RefreshToken {

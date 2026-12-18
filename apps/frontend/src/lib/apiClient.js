@@ -213,6 +213,13 @@ export async function clearAnswerHistory() {
     return apiFetch('/ai/history', { method: 'DELETE' });
 }
 
+export async function submitEvaluationFeedback(historyId, feedback) {
+    return apiFetch('/ai/history/' + encodeURIComponent(historyId) + '/feedback', {
+        method: 'POST',
+        body: JSON.stringify(feedback),
+    });
+}
+
 export async function getPdfPreview(documentId, versionNumber) {
     const version = versionNumber ? '?version=' + encodeURIComponent(versionNumber) : '';
     const path = '/ai/documents/' + encodeURIComponent(documentId) + '/preview' + version;

@@ -5,6 +5,7 @@ const aiController = require('../controllers/ai.controller');
 const playground = require('../controllers/playground.controller');
 const permissionSimulator = require('../controllers/permissionSimulator.controller');
 const documentVersions = require('../controllers/documentVersions.controller');
+const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
 const { PLAYGROUND_RUN, SIMULATE_ROLES, SIMULATE_USERS } = require('../utils/permissions');
 const {
@@ -52,6 +53,7 @@ router.post('/sql/ask', requirePermission('data:query'), queryLimiter, aiControl
 router.post('/ask/progress', requirePermission('documents:search'), aiController.updateAskProgress);
 router.get('/ask/progress/:requestId', requirePermission('documents:search'), aiController.getAskProgress);
 router.get('/history', requireAnyPermission('documents:search', 'data:query'), aiController.listAnswerHistory);
+router.post('/history/:historyId/feedback', requirePermission('documents:search'), evaluationFeedback.submit);
 router.delete('/history', requireAnyPermission('documents:search', 'data:query'), aiController.clearAnswerHistory);
 
 // Upload and process a document (ingestion pipeline)

@@ -1,8 +1,29 @@
 import Card from "../ui/Card";
+import Button from "../ui/Button";
 import CitationTab from "./CitationTab";
+import { useState } from "react";
+import { submitEvaluationFeedback } from "../../lib/apiClient";
 
-export default function AnswerResult({ result, onPreview, onTextPreview, onVisualPreview }) {
+export default function AnswerResult({ result, historyId, onPreview, onTextPreview, onVisualPreview }) {
   const { answer, sources = [] } = result;
+  const [showFeedback, setShowFeedback] = useState(false);
+  const [reason, setReason] = useState("incorrect");
+  const [correction, setCorrection] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [feedbackState, setFeedbackState] = useState("");
+  const [feedbackError, setFeedbackError] = useState("");
+
+  async function sendFeedback(event) {
+    event.preventDefault();
+    setFeedbackError("");
+    try {
+      await submitEvaluationFeedback(historyId, { reason, correction, consent });
+      setFeedbackState("Feedback sent for workspace review.");
+      setShowFeedback(false);
+    } catch (err) {
+      setFeedbackError(err.message);
+    }
+  }
 
   return (
     <Card className="p-4 sm:p-6">
@@ -30,6 +51,42 @@ export default function AnswerResult({ result, onPreview, onTextPreview, onVisua
         <p className="mt-3 text-xs text-muted" aria-label="Answer basis">
           {result.answer_summary}
         </p>
+      )}
+
+      {historyId && !result.sql && (
+        <div className="mt-4 border-t border-line pt-3">
+          {feedbackState ? <p role="status" className="text-sm text-muted">{feedbackState}</p> : (
+            <>
+              <button type="button" className="text-sm text-muted underline" onClick={() => setShowFeedback((open) => !open)}>
+                {showFeedback ? "Close feedback" : "Thumbs down / suggest a correction"}
+              </button>
+              {showFeedback && (
+                <form className="mt-3 flex max-w-xl flex-col gap-3" onSubmit={sendFeedback}>
+                  <label className="flex flex-col gap-1 text-sm text-content">
+                    Reason
+                    <select className="form-control" value={reason} onChange={(event) => setReason(event.target.value)}>
+                      <option value="incorrect">Incorrect</option>
+                      <option value="incomplete">Incomplete</option>
+                      <option value="unsupported">Unsupported by sources</option>
+                      <option value="citation">Citation problem</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-sm text-content">
+                    Suggested correction (optional)
+                    <textarea className="form-control" rows={3} maxLength={2000} value={correction} onChange={(event) => setCorrection(event.target.value)} />
+                  </label>
+                  <label className="flex items-start gap-2 text-sm text-muted">
+                    <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+                    <span>Share this reason and correction with workspace managers for evaluation review. The original question, answer, and sources are not shared.</span>
+                  </label>
+                  {feedbackError && <p role="alert" className="notice notice-error">{feedbackError}</p>}
+                  <Button type="submit" variant="secondary" className="w-fit" disabled={!consent}>Send for review</Button>
+                </form>
+              )}
+            </>
+          )}
+        </div>
       )}
 
       {sources.length > 0 && (
