@@ -127,8 +127,16 @@ def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypat
 
     def send(_client, request):
         requests.append((request.method, request.url.path, request.extensions["timeout"]["read"]))
-        if request.method == "GET":
+        if request.method == "GET" and request.url.path == "/collections":
             result = {"collections": []}
+        elif request.method == "GET":
+            result = {
+                "status": "green",
+                "optimizer_status": "ok",
+                "segments_count": 1,
+                "config": {},
+                "payload_schema": {},
+            }
         elif request.url.path.endswith("/index"):
             result = {"operation_id": 1, "status": "completed"}
         else:
