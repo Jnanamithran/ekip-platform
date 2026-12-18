@@ -29,6 +29,7 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+router.post('/route/classify', requireAnyPermission('documents:search', 'data:query'), queryLimiter, aiController.classifyAskRoute);
 router.get('/index-scope', requirePermission('documents:search'), aiController.documentIndexScope);
 router.get('/documents/:id/versions', requirePermission('documents:search'), documentVersions.list);
 router.patch(

@@ -201,6 +201,13 @@ export async function askQuestion(query, requestId) {
     });
 }
 
+export function classifyQuestionRoute(query) {
+    return apiFetch('/ai/route/classify', {
+        method: 'POST',
+        body: JSON.stringify({ query }),
+    });
+}
+
 export async function getAskProgress(requestId) {
     return apiFetch('/ai/ask/progress/' + encodeURIComponent(requestId));
 }

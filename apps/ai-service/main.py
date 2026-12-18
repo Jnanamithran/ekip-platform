@@ -24,7 +24,7 @@ import httpx
 import psycopg
 from itertools import islice
 from pathlib import Path
-from typing import Annotated, List, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field
@@ -33,7 +33,7 @@ from retrieval.schema import IndexScope, RBACContext
 from retrieval.playground import PlaygroundSettings, run_playground
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
-from generation.generator import generate_answer
+from generation.generator import classify_query_route, generate_answer
 from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
 from generation.sql_validation import SqlValidationError
 from generation.tenant_sql import SqlTableRowPolicy, SqlTenantScope
@@ -141,6 +141,15 @@ class AskRequest(BaseModel):
     token: Optional[str] = None
     request_id: str
     versioned_search: bool = False
+
+
+class RouteRequest(BaseModel):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    available_routes: List[Literal['documents', 'sql']] = Field(min_length=1, max_length=2)
+
+
+class RouteResponse(BaseModel):
+    route: Literal['documents', 'sql', 'both']
 
 
 class PlaygroundRequest(BaseModel):
@@ -648,6 +657,12 @@ def ask_sql(
         row_count=len(rows),
         truncated=truncated,
     )
+
+
+@app.post('/route/classify', response_model=RouteResponse)
+async def classify_route(req: RouteRequest, _service_key: None = Depends(require_backend_service_key)):
+    route = await asyncio.to_thread(classify_query_route, req.query, req.available_routes)
+    return RouteResponse(route=route)
 
 
 @app.post('/ask', response_model=AskResponse)
