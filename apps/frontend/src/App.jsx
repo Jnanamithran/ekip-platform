@@ -25,6 +25,7 @@ import DepartmentEdit from "./pages/DepartmentEdit";
 import AccountSettings from "./pages/AccountSettings";
 import Analytics from "./pages/Analytics";
 import AuditLog from "./pages/AuditLog";
+import KnowledgeGaps from "./pages/KnowledgeGaps";
 
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
@@ -153,6 +154,15 @@ function AppRoutes() {
           element={
             <RequirePermission path="/app/analytics">
               <Analytics />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="knowledge-gaps"
+          element={
+            <RequirePermission path="/app/knowledge-gaps">
+              <KnowledgeGaps />
             </RequirePermission>
           }
         />

@@ -81,6 +81,13 @@ const NAV_ITEMS = [
     permissions: ["analytics:view"],
   },
   {
+    label: "Knowledge Gaps",
+    path: "/app/knowledge-gaps",
+    section: "admin",
+    icon: "search",
+    permissions: ["workspace:manage"],
+  },
+  {
     label: "Audit Logs",
     path: "/app/audit",
     section: "admin",

@@ -574,6 +574,68 @@ const setActive = (active) => userMutation(active ? 'user.reactivate' : 'user.de
 });
 const deactivateUser = setActive(false);
 const reactivateUser = setActive(true);
+function normalizeGapQuestion(question) {
+  return question.toLocaleLowerCase('en').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+}
+
+// GET /admin/knowledge-gaps (Workspace admin only)
+async function listKnowledgeGaps(req, res) {
+  try {
+    const departmentIds = manageableDepartmentIds(req.user);
+    const scopedActors = departmentIds
+      ? await prisma.user.findMany({
+          where: {
+            department: {
+              id: { in: departmentIds },
+              workspace: { org_id: req.user.org_id },
+            },
+          },
+          select: { id: true },
+        })
+      : null;
+    if (scopedActors?.length === 0) return res.json({ clusters: [], inputs_scanned: 0 });
+
+    const rows = await prisma.aiAnswerHistory.findMany({
+      where: {
+        org_id: req.user.org_id,
+        workspace_id: req.user.workspace_id,
+        has_answer: false,
+        ...(scopedActors && { user_id: { in: scopedActors.map(({ id }) => id) } }),
+        created_at: { gte: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) },
+      },
+      orderBy: { created_at: 'desc' },
+      take: 1000,
+      select: { id: true, question: true, created_at: true },
+    });
+    const groups = new Map();
+    for (const row of rows) {
+      const key = normalizeGapQuestion(row.question);
+      if (!key) continue;
+      const cluster = groups.get(key) || {
+        key,
+        topic: row.question.trim(),
+        count: 0,
+        inputs: [],
+        first_seen: row.created_at,
+        last_seen: row.created_at,
+      };
+      cluster.count += 1;
+      if (cluster.inputs.length < 5) cluster.inputs.push({ id: row.id, question: row.question, created_at: row.created_at });
+      if (row.created_at < cluster.first_seen) cluster.first_seen = row.created_at;
+      if (row.created_at > cluster.last_seen) cluster.last_seen = row.created_at;
+      groups.set(key, cluster);
+    }
+    const clusters = [...groups.values()]
+      .map((cluster) => ({ ...cluster, recurring: cluster.count > 1 }))
+      .sort((left, right) => right.count - left.count || right.last_seen - left.last_seen)
+      .slice(0, 100);
+    return res.json({ clusters, inputs_scanned: rows.length });
+  } catch (err) {
+    logInternalError('[admin] knowledge gap query failed', err);
+    return res.status(500).json({ error: 'Failed to load knowledge gaps' });
+  }
+}
+
 // GET /admin/analytics/queries  (Admin only)
 // Questions asked per day over the last 7 days (UTC), for the admin's own organization
 async function queryAnalytics(req, res) {
@@ -1074,5 +1136,6 @@ module.exports = {
   getDepartment,
   updateDepartment,
   deleteDepartment,
+  listKnowledgeGaps,
   queryAnalytics,
 };

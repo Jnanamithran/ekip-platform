@@ -408,6 +408,10 @@ export async function getQueryAnalytics() {
     return apiFetch('/admin/analytics/queries');
 }
 
+export async function getKnowledgeGaps() {
+    return apiFetch('/admin/knowledge-gaps');
+}
+
 // ---------------------------------------------------------------------------
 // Admin: user management
 // ---------------------------------------------------------------------------
