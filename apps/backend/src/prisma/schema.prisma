@@ -330,6 +330,7 @@ model AiAnswerHistory {
   sources       Json
   model         String
   has_answer    Boolean
+  rating        String?
   sql           String?
   sql_result    Json?
   org_id        String?

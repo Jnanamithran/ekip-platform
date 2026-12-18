@@ -2,9 +2,9 @@ import Card from "../ui/Card";
 import Button from "../ui/Button";
 import CitationTab from "./CitationTab";
 import { useState } from "react";
-import { submitEvaluationFeedback } from "../../lib/apiClient";
+import { rateAnswer, submitEvaluationFeedback } from "../../lib/apiClient";
 
-export default function AnswerResult({ result, historyId, onPreview, onTextPreview, onVisualPreview }) {
+export default function AnswerResult({ result, historyId, rating, onAskSuggestion, onPreview, onTextPreview, onVisualPreview }) {
   const { answer, sources = [] } = result;
   const [showFeedback, setShowFeedback] = useState(false);
   const [reason, setReason] = useState("incorrect");
@@ -12,6 +12,23 @@ export default function AnswerResult({ result, historyId, onPreview, onTextPrevi
   const [consent, setConsent] = useState(false);
   const [feedbackState, setFeedbackState] = useState("");
   const [feedbackError, setFeedbackError] = useState("");
+  const [ratingState, setRatingState] = useState(rating || "");
+  const [ratingBusy, setRatingBusy] = useState(false);
+
+  async function rate(value) {
+    setFeedbackError("");
+    if (ratingBusy) return;
+    setRatingBusy(true);
+    try {
+      await rateAnswer(historyId, value);
+      setRatingState(value);
+      if (value === "down") setShowFeedback(true);
+    } catch (err) {
+      setFeedbackError(err.message);
+    } finally {
+      setRatingBusy(false);
+    }
+  }
 
   async function sendFeedback(event) {
     event.preventDefault();
@@ -55,11 +72,18 @@ export default function AnswerResult({ result, historyId, onPreview, onTextPrevi
 
       {historyId && !result.sql && (
         <div className="mt-4 border-t border-line pt-3">
+          <div className="flex items-center gap-3" aria-label="Rate this answer">
+            <button type="button" aria-label="Helpful answer" aria-pressed={ratingState === "up"}
+              className="text-sm text-muted underline" disabled={ratingBusy} onClick={() => rate("up")}>Thumbs up</button>
+            <button type="button" aria-label="Unhelpful answer" aria-pressed={ratingState === "down"}
+              className="text-sm text-muted underline" disabled={ratingBusy} onClick={() => rate("down")}>Thumbs down</button>
+          </div>
+          {ratingState === "up" && <p role="status" className="mt-2 text-xs text-muted">Thanks for your feedback.</p>}
           {feedbackState ? <p role="status" className="text-sm text-muted">{feedbackState}</p> : (
             <>
-              <button type="button" className="text-sm text-muted underline" onClick={() => setShowFeedback((open) => !open)}>
-                {showFeedback ? "Close feedback" : "Thumbs down / suggest a correction"}
-              </button>
+              {ratingState === "down" && <button type="button" className="mt-2 text-xs text-muted underline" onClick={() => setShowFeedback((open) => !open)}>
+                {showFeedback ? "Close feedback" : "Add a reason or correction"}
+              </button>}
               {showFeedback && (
                 <form className="mt-3 flex max-w-xl flex-col gap-3" onSubmit={sendFeedback}>
                   <label className="flex flex-col gap-1 text-sm text-content">
@@ -86,6 +110,17 @@ export default function AnswerResult({ result, historyId, onPreview, onTextPrevi
               )}
             </>
           )}
+        </div>
+      )}
+
+      {onAskSuggestion && result.has_answer && sources.length > 0 && (
+        <div className="mt-4 flex flex-wrap gap-2" aria-label="Suggested follow-up questions">
+          {[...new Set(sources.map((source) => source.filename).filter(Boolean))].slice(0, 3).map((filename) => (
+            <button key={filename} type="button" className="rounded-full border border-line px-3 py-1 text-xs text-muted hover:text-content"
+              onClick={() => onAskSuggestion(`What other relevant details are in ${filename.slice(0, 100)}?`)}>
+              Explore {filename.slice(0, 48)}
+            </button>
+          ))}
         </div>
       )}
 

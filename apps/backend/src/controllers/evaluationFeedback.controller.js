@@ -15,6 +15,29 @@ function slugList(value) {
   );
 }
 
+async function rate(req, res) {
+  const rating = req.body?.rating;
+  if (rating !== 'up' && rating !== 'down') {
+    return res.status(400).json({ error: 'Rating must be up or down' });
+  }
+  try {
+    const result = await prisma.aiAnswerHistory.updateMany({
+      where: {
+        id: req.params.historyId,
+        user_id: req.user.user_id,
+        org_id: req.user.org_id,
+        workspace_id: req.user.workspace_id,
+        sql: null,
+      },
+      data: { rating },
+    });
+    return result.count ? res.json({ rating }) : res.status(404).json({ error: 'Answer not found' });
+  } catch (err) {
+    logInternalError('[evaluation feedback] rating failed', err);
+    return res.status(500).json({ error: 'Could not save answer rating' });
+  }
+}
+
 async function submit(req, res) {
   const { reason, correction, consent } = req.body;
   const validCorrection = correction == null || (typeof correction === 'string' && correction.length <= 2000);
@@ -133,4 +156,4 @@ async function exportApproved(req, res) {
   }
 }
 
-module.exports = { submit, list, review, exportApproved };
+module.exports = { submit, rate, list, review, exportApproved };
