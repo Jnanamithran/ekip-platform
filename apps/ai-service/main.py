@@ -148,6 +148,7 @@ class AskRequest(BaseModel):
     token: Optional[str] = None
     request_id: str
     versioned_search: bool = False
+    verify_claim: bool = False
 
 
 class PlaygroundRequest(BaseModel):
@@ -184,6 +185,7 @@ class AskResponse(BaseModel):
     model: str
     has_answer: bool
     conflict: bool = False
+    claim_status: str | None = None
     unsupported_sentences: list[str] = Field(default_factory=list)
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
@@ -466,7 +468,9 @@ def has_visual_docs(rbac_dict: dict) -> bool:
     return False
 
 
-async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_id: str) -> dict:
+async def run_text_pipeline(
+    query: str, rbac: RBACContext, token: str, request_id: str, verify_claim: bool = False,
+) -> dict:
     """Run the text RAG pipeline and return a normalized result dict."""
 
     async def update_search(stage: str):
@@ -501,8 +505,10 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             replaced = set(supersession.values())
             candidates = [chunk for chunk in candidates if chunk.document_id not in replaced]
 
-        ranked = await asyncio.to_thread(rerank, query=search_query, chunks=candidates, top_n=4)
-        await update_search('Drafting an answer from the selected passages')
+        ranked = await asyncio.to_thread(
+            rerank, query=search_query, chunks=candidates, top_n=8 if verify_claim else 4,
+        )
+        await update_search('Checking the submitted claim' if verify_claim else 'Drafting an answer from the selected passages')
         latest_versions = await authorize_chunks(ranked + list(dependencies.values()))
         if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in dependencies):
             raise HTTPException(409, 'Document supersession changed. Run the query again.')
@@ -526,10 +532,13 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
 
     async def generate_and_check(search_query: str, selected_chunks):
         generated = await asyncio.to_thread(
-            generate_answer, query=search_query, chunks=selected_chunks,
+            generate_answer,
+            query=query if verify_claim else search_query,
+            chunks=selected_chunks,
+            **({'verify_claim': True} if verify_claim else {}),
         )
-        await update_search('Checking the answer and its source citations')
-        return extract_citations(generated, search_query)
+        await update_search('Checking the claim and its source citations' if verify_claim else 'Checking the answer and its source citations')
+        return extract_citations(generated, query if verify_claim else search_query), generated
 
     active_query = query
     retry_count = 0
@@ -551,11 +560,12 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             'model': DEFAULT_MODEL,
             'has_answer': False,
             'conflict': False,
+            **({'claim_status': 'not_found'} if verify_claim else {}),
             'pipeline': 'text',
             'context_document_versions': context_versions,
         }
 
-    cited = await generate_and_check(active_query, reranked)
+    cited, generation_result = await generate_and_check(active_query, reranked)
     if not (cited.has_answer or getattr(cited, 'conflict', False)) and retry_count < MAX_QUERY_RETRIES:
         rewritten = await rewrite_once(active_query)
         if rewritten != active_query:
@@ -565,7 +575,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             reranked, context_versions = await retrieve_ranked(active_query)
             retrieval_confidence = assess_retrieval_confidence(reranked)
             if retrieval_confidence.confident:
-                cited = await generate_and_check(active_query, reranked)
+                cited, generation_result = await generate_and_check(active_query, reranked)
 
     if not retrieval_confidence.confident or not (cited.has_answer or getattr(cited, 'conflict', False)):
         return {
@@ -574,6 +584,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
             'model': cited.model,
             'has_answer': False,
             'conflict': False,
+            **({'claim_status': 'not_found'} if verify_claim else {}),
             'pipeline': 'text',
             'context_document_versions': context_versions,
         }
@@ -600,6 +611,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         'model': cited.model,
         'has_answer': cited.has_answer,
         'conflict': getattr(cited, 'conflict', False),
+        **({'claim_status': generation_result.claim_status or 'not_found'} if verify_claim else {}),
         'unsupported_sentences': cited.unsupported_sentences,
         'pipeline': 'text',
         'context_document_versions': context_versions,
@@ -771,6 +783,10 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         'allowed_role_ids': allowed_role_ids,
         **({'index_scope': index_scope} if index_scope else {}),
     }
+
+    if req.verify_claim:
+        result = await run_text_pipeline(req.query, rbac, req.token, req.request_id, verify_claim=True)
+        return AskResponse(**result)
 
     visual_available = await asyncio.to_thread(has_visual_docs, rbac_dict)
     if visual_available:
