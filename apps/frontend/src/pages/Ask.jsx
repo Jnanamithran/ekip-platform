@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  askQuestion, askSql, clearAnswerHistory, getAnswerHistory, getAskProgress, getQueryableDataSources,
+  askQuestion, askSql, branchConversation, createConversation, deleteConversation, getAnswerHistory, getAskProgress,
+  getConversations, getQueryableDataSources, renameConversation,
+  getSharedConversation, getSharedConversations, shareConversation,
 } from "../lib/apiClient";
 import { useAuth } from "../lib/AuthContext";
 import { hasPermission } from "../lib/nav";
@@ -65,6 +67,9 @@ export default function Ask() {
   const [loadingSources, setLoadingSources] = useState(canQueryData);
   const [sourceError, setSourceError] = useState("");
   const [history, setHistory] = useState([]);
+  const [conversations, setConversations] = useState([]);
+  const [conversationId, setConversationId] = useState("");
+  const [branchSourceTurnId, setBranchSourceTurnId] = useState("");
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState("");
   const [clearing, setClearing] = useState(false);
@@ -77,7 +82,7 @@ export default function Ask() {
   const latestMessageRef = useRef(null);
   const database = canQueryData ? dataSources.find(({ id }) => id === sourceId) : undefined;
   const canSubmit = !pending && !clearing && !historyLoading && Boolean(
-    query.trim() && (database || (canSearchDocuments && !sourceId))
+    query.trim() && conversationId && !(branchSourceTurnId && database) && (database || (canSearchDocuments && !sourceId))
   );
 
   useEffect(() => {
@@ -90,20 +95,33 @@ export default function Ask() {
 
   useEffect(() => {
     let active = true;
-    getAnswerHistory()
-      .then((result) => {
-        if (active) setHistory(result.entries.map(mapHistoryEntry));
-      })
-      .catch((err) => {
+    (async () => {
+      try {
+        const result = await getConversations();
+        let owned = result.conversations;
+        if (!owned.length) {
+          const created = await createConversation();
+          owned = [created.conversation];
+        }
+        const shared = canSearchDocuments
+          ? (await getSharedConversations()).conversations.map((item) => ({ ...item, shared: true }))
+          : [];
+        const available = [...owned, ...shared];
+        if (!active) return;
+        setConversations(available);
+        setConversationId(owned[0].id);
+        const saved = await getAnswerHistory(owned[0].id);
+        if (active) setHistory(saved.entries.map(mapHistoryEntry));
+      } catch (err) {
         if (active) setHistoryError(err.message);
-      })
-      .finally(() => {
+      } finally {
         if (active) setHistoryLoading(false);
-      });
+      }
+    })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [canSearchDocuments]);
 
   useEffect(() => {
     if (!canQueryData) return;
@@ -157,19 +175,30 @@ export default function Ask() {
   async function runQuery() {
     if (!canSubmit) return;
     const question = { id: crypto.randomUUID(), query: query.trim() };
-    setPending({ ...question, database });
+    const sourceTurnId = branchSourceTurnId;
+    setPending({ ...question, database, branching: Boolean(sourceTurnId) });
     setProcessingStage("Starting your search");
     setProgressError("");
     setQuery("");
 
     try {
+      let targetConversationId = conversationId;
+      if (sourceTurnId) {
+        const branched = await branchConversation(conversationId, sourceTurnId);
+        targetConversationId = branched.conversation.id;
+        setConversations((items) => [branched.conversation, ...items]);
+        setConversationId(targetConversationId);
+        setBranchSourceTurnId("");
+        const saved = await getAnswerHistory(targetConversationId);
+        setHistory(saved.entries.map(mapHistoryEntry));
+      }
       if (database) {
-        const sqlResult = await askSql(question.query, database.id);
+        const sqlResult = await askSql(question.query, database.id, targetConversationId);
         setHistory((entries) => [...entries, {
           ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
         }]);
       } else {
-        const result = await askQuestion(question.query, question.id, verifyClaim);
+        const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim);
         setHistory((entries) => [...entries, { ...question, id: result.history_id || question.id, result }]);
       }
     } catch (err) {
@@ -180,20 +209,87 @@ export default function Ask() {
     }
   }
 
-  async function clearChat() {
-    if (clearing || pending) return;
-    if (
-      !window.confirm(
-        "Clear your saved question history? Every asked question and its answer will be removed and cannot be undone."
-      )
-    ) {
-      return;
+  async function openConversation(id) {
+    if (clearing || pending || id === conversationId) return;
+    setConversationId(id);
+    setBranchSourceTurnId("");
+    setHistoryLoading(true);
+    setHistoryError("");
+    setHistory([]);
+    try {
+      const selected = conversations.find((item) => item.id === id);
+      if (selected?.shared) {
+        const shared = await getSharedConversation(id);
+        setHistory(shared.turns.map((turn) => turn.withheld
+          ? { id: turn.id, query: "Restricted turn", result: { error: "This turn is hidden because one or more cited sources are not available to you." } }
+          : { id: turn.id, query: turn.query, result: { answer: turn.answer, sources: turn.sources, model: turn.model, has_answer: turn.has_answer } }));
+      } else {
+        const saved = await getAnswerHistory(id);
+        setHistory(saved.entries.map(mapHistoryEntry));
+      }
+      setPreview(null);
+      setTextPreview(null);
+      setVisualPreview(null);
+    } catch (err) {
+      setHistoryError(err.message);
+    } finally {
+      setHistoryLoading(false);
     }
+  }
+
+  async function newConversation() {
+    if (clearing || pending) return;
     setClearing(true);
     setHistoryError("");
     try {
-      await clearAnswerHistory();
+      const created = await createConversation();
+      setConversations((items) => [created.conversation, ...items]);
+      setConversationId(created.conversation.id);
+      setBranchSourceTurnId("");
       setHistory([]);
+    } catch (err) {
+      setHistoryError(err.message);
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  async function renameCurrentConversation() {
+    const current = conversations.find(({ id }) => id === conversationId);
+    if (!current || current.shared || clearing || pending) return;
+    const title = window.prompt("Conversation name", current.title);
+    if (title == null || !title.trim()) return;
+    setHistoryError("");
+    try {
+      const updated = await renameConversation(conversationId, title.trim());
+      setConversations((items) => items.map((item) => item.id === conversationId
+        ? { ...item, title: updated.title } : item));
+    } catch (err) {
+      setHistoryError(err.message);
+    }
+  }
+
+  async function deleteCurrentConversation() {
+    if (clearing || pending || !conversationId || conversations.find(({ id }) => id === conversationId)?.shared) return;
+    if (!window.confirm("Delete this conversation and its saved turns? This cannot be undone.")) return;
+    setClearing(true);
+    setHistoryError("");
+    try {
+      await deleteConversation(conversationId);
+      const remaining = conversations.filter(({ id }) => id !== conversationId);
+      if (remaining.length) {
+        setConversations(remaining);
+        setConversationId(remaining[0].id);
+        setBranchSourceTurnId("");
+        const saved = await getAnswerHistory(remaining[0].id);
+        setHistory(saved.entries.map(mapHistoryEntry));
+      } else {
+        const created = await createConversation();
+        setConversations([created.conversation]);
+        setConversationId(created.conversation.id);
+        setBranchSourceTurnId("");
+        setHistory([]);
+      }
       setPreview(null);
       setTextPreview(null);
       setVisualPreview(null);
@@ -204,20 +300,35 @@ export default function Ask() {
     }
   }
 
+  async function shareCurrentConversation() {
+    if (clearing || pending || !conversationId || conversations.find(({ id }) => id === conversationId)?.shared) return;
+    const email = window.prompt("Workspace member email");
+    if (!email?.trim()) return;
+    setHistoryError("");
+    try {
+      await shareConversation(conversationId, email.trim());
+      window.alert("Conversation shared. Each answer checks source access when opened.");
+    } catch (err) {
+      setHistoryError(err.message);
+    }
+  }
+
   return (
     <PageTransition className="page-stack min-h-full max-w-4xl">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight text-content">Ask</h1>
-        {history.length > 0 && !historyLoading ? (
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={clearing || Boolean(pending)}
-            onClick={clearChat}
-          >
-            {clearing ? "Clearing\u2026" : "Clear chat"}
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="sr-only" htmlFor="conversation-select">Conversation</label>
+          <select id="conversation-select" className="form-control max-w-xs" value={conversationId}
+            disabled={clearing || historyLoading || !conversations.length}
+            onChange={(event) => openConversation(event.target.value)}>
+            {conversations.map((item) => <option key={item.id} value={item.id}>{item.shared ? `Shared: ${item.title}` : item.title}</option>)}
+          </select>
+          <Button type="button" variant="secondary" disabled={clearing || Boolean(pending)} onClick={newConversation}>New chat</Button>
+          <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading} onClick={renameCurrentConversation}>Rename</Button>
+          {canSearchDocuments && <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading || conversations.find(({ id }) => id === conversationId)?.shared} onClick={shareCurrentConversation}>Share</Button>}
+          <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading} onClick={deleteCurrentConversation}>Delete chat</Button>
+        </div>
       </div>
 
       <div className="flex flex-col gap-6">
@@ -230,6 +341,16 @@ export default function Ask() {
               <div className="max-w-[85%] self-end rounded-lg border border-line bg-subtle px-4 py-3">
                 <p className="mb-1 text-xs wrap-anywhere text-muted">{entry.sourceName ?? (isSql ? "Database" : entry.result?.claim_status ? "Claim verification" : "Documents")}</p>
                 <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">{entry.query}</p>
+                {!isSql && entry.result && !entry.result.error && (
+                  <button type="button" className="mt-2 text-xs text-muted underline"
+                    disabled={Boolean(pending) || clearing}
+                    onClick={() => {
+                      setBranchSourceTurnId(entry.id);
+                      setQuery(entry.query);
+                    }}>
+                    Edit and branch from here
+                  </button>
+                )}
               </div>
               {"sqlResult" in entry ? (
                 <SqlAnswerResult result={entry.sqlResult} />
@@ -290,6 +411,12 @@ export default function Ask() {
             placeholder="Ask a question…"
             className="form-control w-full resize-none"
           />
+          {branchSourceTurnId && (
+            <div className="flex items-center justify-between gap-3 text-xs text-muted">
+              <p role="status">Asking will create a branch. The original conversation stays saved.</p>
+              <button type="button" className="underline" onClick={() => setBranchSourceTurnId("")}>Cancel branch</button>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-3">
             <label className="flex min-w-0 items-center gap-2 text-sm text-muted">
               <span className="shrink-0">Search in</span>

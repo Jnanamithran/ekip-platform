@@ -32,6 +32,37 @@ const AI_SERVICE_HEADERS = process.env.AI_SERVICE_API_KEY
   ? { 'x-ekip-service-key': process.env.AI_SERVICE_API_KEY }
   : {};
 const QDRANT_URL = process.env.QDRANT_URL || 'http://localhost:6333';
+async function resolveConversation(req, conversationId, question) {
+  if (conversationId != null && (typeof conversationId !== 'string' || !/^[\w-]{1,100}$/.test(conversationId))) {
+    return { error: { status: 400, message: 'A valid conversation_id is required' } };
+  }
+  const owner = { user_id: req.user.user_id };
+  if (conversationId) {
+    const conversation = await prisma.aiConversation.findFirst({
+      where: { id: conversationId, ...owner },
+      select: { id: true },
+    });
+    return conversation || { error: { status: 404, message: 'Conversation not found' } };
+  }
+  return prisma.aiConversation.create({
+    data: {
+      ...owner,
+      org_id: req.user.org_id ?? null,
+      workspace_id: req.user.workspace_id ?? null,
+      title: question.trim().slice(0, 80) || 'New conversation',
+    },
+    select: { id: true },
+  });
+}
+
+async function touchConversation(req, conversationId, question) {
+  const title = question.trim().slice(0, 80);
+  await prisma.aiConversation.updateMany({
+    where: { id: conversationId, user_id: req.user.user_id },
+    data: { updated_at: new Date(), ...(title && { title }) },
+  });
+}
+
 const DOCUMENT_MIME_TYPES = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -129,7 +160,7 @@ function storedSqlResult(value) {
 }
 
 async function askSql(req, res) {
-  const { question, data_source_id: dataSourceId } = req.body || {};
+  const { question, data_source_id: dataSourceId, conversation_id: conversationId } = req.body || {};
   if (typeof question !== 'string' || !question.trim() ||
       typeof dataSourceId !== 'string' || !dataSourceId.trim()) {
     return res.status(400).json({ error: 'question and data_source_id are required' });
@@ -155,6 +186,15 @@ async function askSql(req, res) {
       error: 'This data source is disabled or needs an authorization policy.',
     });
   }
+
+  let conversation;
+  try {
+    conversation = await resolveConversation(req, conversationId, question);
+  } catch (err) {
+    logInternalError('[ai] SQL conversation lookup failed', err);
+    return res.status(500).json({ error: 'Could not open conversation' });
+  }
+  if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
 
   let result;
   try {
@@ -199,6 +239,7 @@ async function askSql(req, res) {
     const history = await prisma.aiAnswerHistory.create({
       data: {
         request_id: randomUUID(),
+        conversation_id: conversation.id,
         user_id: req.user.user_id,
         question: question.trim(),
         answer: result.summary,
@@ -218,7 +259,8 @@ async function askSql(req, res) {
       },
       select: { id: true, created_at: true },
     });
-    return res.json({ ...result, history_id: history.id, created_at: history.created_at });
+    await touchConversation(req, conversation.id, question);
+    return res.json({ ...result, history_id: history.id, conversation_id: conversation.id, created_at: history.created_at });
   } catch (err) {
     console.error('[ai] SQL answer history write failed', { code: err.code });
     return res.status(500).json({ error: 'SQL answer could not be saved to history' });
@@ -336,6 +378,11 @@ async function ask(req, res) {
     if (typeof requestId !== 'string' || !/^[\w-]{1,100}$/.test(requestId)) {
       return res.status(400).json({ error: 'A valid request_id is required' });
     }
+    if (typeof req.body.query !== 'string' || !req.body.query.trim()) {
+      return res.status(400).json({ error: 'A query is required' });
+    }
+    const conversation = await resolveConversation(req, req.body.conversation_id, req.body.query);
+    if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
     if (typeof req.body.query === 'string') {
       auditEntry = {
         question: req.body.query,
@@ -357,6 +404,12 @@ async function ask(req, res) {
 
     const payload = {
       query: req.body.query,
+      conversation_context: (await prisma.aiAnswerHistory.findMany({
+        where: { conversation_id: conversation.id, user_id: req.user.user_id },
+        orderBy: { created_at: 'desc' },
+        take: 6,
+        select: { question: true },
+      })).reverse().map(({ question }) => question.slice(0, 500)),
       rbac,
       token: req.headers['x-ai-token'] || '',
       request_id: requestId,
@@ -425,6 +478,7 @@ async function ask(req, res) {
     const historyEntry = await prisma.aiAnswerHistory.create({
       data: {
         request_id: requestId,
+        conversation_id: conversation.id,
         user_id: req.user.user_id,
         question: req.body.query,
         answer: resp.data.answer,
@@ -436,9 +490,11 @@ async function ask(req, res) {
       },
       select: { id: true, created_at: true },
     });
+    await touchConversation(req, conversation.id, req.body.query);
 
     res.json({
       history_id: historyEntry.id,
+      conversation_id: conversation.id,
       created_at: historyEntry.created_at,
       answer: resp.data.answer,
       sources,
@@ -563,6 +619,16 @@ async function documentIndexScope(req, res) {
 async function listAnswerHistory(req, res) {
   try {
     const { user_id, org_id, workspace_id, permissions, is_owner } = req.user;
+    const conversationId = req.query.conversation_id;
+    if (conversationId != null && (typeof conversationId !== 'string' || !/^[\w-]{1,100}$/.test(conversationId))) {
+      return res.status(400).json({ error: 'A valid conversation_id is required' });
+    }
+    if (conversationId) {
+      const conversation = await prisma.aiConversation.findFirst({
+        where: { id: conversationId, user_id }, select: { id: true },
+      });
+      if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+    }
     const answerScopes = [];
     if (is_owner || permissions.includes('documents:search')) {
       answerScopes.push({ sql: null });
@@ -571,7 +637,7 @@ async function listAnswerHistory(req, res) {
       answerScopes.push({ sql: { not: null }, org_id, workspace_id });
     }
     const entries = await prisma.aiAnswerHistory.findMany({
-      where: { user_id, OR: answerScopes },
+      where: { user_id, ...(conversationId && { conversation_id: conversationId }), OR: answerScopes },
       orderBy: { created_at: 'desc' },
       take: 100,
     });

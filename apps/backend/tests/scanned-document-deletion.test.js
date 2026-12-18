@@ -9,6 +9,11 @@ jest.mock('axios');
 jest.mock('../src/utils/audit');
 
 const mockDb = {
+  aiConversation: {
+    create: jest.fn().mockResolvedValue({ id: 'conversation-1' }),
+    findFirst: jest.fn().mockResolvedValue({ id: 'conversation-1' }),
+    updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+  },
   user: { findUnique: jest.fn() },
   department: { findFirst: jest.fn() },
   organizationRole: { findMany: jest.fn() },
@@ -25,7 +30,7 @@ const mockDb = {
   documentVersion: { create: jest.fn() },
   $queryRaw: jest.fn(),
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
-  aiAnswerHistory: { create: jest.fn() },
+  aiAnswerHistory: { create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
   $transaction: jest.fn((read) => read(mockDb)),
 };
 jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockDb) }));
