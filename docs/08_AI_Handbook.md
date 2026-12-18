@@ -121,7 +121,6 @@ The `/ask` flow:
 When parent expansion is enabled, the prompt carries bounded parent text beside
 each child. The model must quote only child text, and quote verification checks
 the original child before release.
-
 Sparse retrieval still uses per-query `rank_bm25` over authorized chunks. The
 Qdrant 1.20.0 persistent BM25 and native sparse-vector comparison is isolated
 in `apps/ai-service/benchmarks/sparse_index/`; production retrieval stays on
