@@ -51,6 +51,10 @@ class RetrievedChunk(BaseModel):
     filename: str
     page_num: int
     text: str
+    parent_id: str | None = None
+    parent_text: str = ""
+    section_title: str | None = None
+    structure_type: str = "text"
     context: str = ""
     score: float                 # BM25 relevance score for this query
     sheet_name: str | None = None

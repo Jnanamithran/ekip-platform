@@ -65,13 +65,25 @@ indexing. Pages with little native text try EasyOCR first; only unresolved
 pages go to ColPali. The ingest response returns page route and outcome, and
 the document stage records a compact per-page routing summary.
 
+Content is split into small child chunks at detected headings, sections, and
+table rows without crossing page boundaries. Each child carries a parent ID and
+bounded parent text from the same section, table, or sheet row group. The child
+is retrieved and cited. Parent text can help interpret it during generation,
+but is not citation evidence. It comes from the same authorized document
+version as its child. `CHUNKING_STRATEGY=sliding` selects the legacy baseline.
+Parent expansion is disabled by default; set `PARENT_CONTEXT_ENABLED=true` to
+pass parent text to the answer model. See the
+[chunking ablation](../apps/ai-service/benchmarks/parent_child/README.md).
+
+Chunks are embedded and stored in the `ekip_documents` Qdrant collection with
+citation metadata and access-control payload fields.
+
 PDF tables are extracted into cell rows and Markdown. Each table records its
 page and PDF point-space bounding box; table text is removed from the prose
 before the Markdown representation is added. PDF parsing runs inside the
 persistent ingestion job and on a worker thread. The optional PyMuPDF/Docling
 fidelity, speed, and memory harness is in
 `apps/ai-service/benchmarks/table_extraction/`.
-
 Content is split into word-based chunks without crossing page boundaries.
 The `llama3.2:3b` model generates a short context line for each chunk using
 nearby text from the same page. Dense embeddings, BM25 and reranking use the
@@ -109,6 +121,9 @@ The `/ask` flow:
 5. Asks Ollama to select exact supporting quotations from the retrieved context.
 6. Extracts source markers into document/page citations.
 
+When parent expansion is enabled, the prompt carries bounded parent text beside
+each child. The model must quote only child text, and quote verification checks
+the original child before release.
 Sparse retrieval still uses per-query `rank_bm25` over authorized chunks. The
 Qdrant 1.20.0 persistent BM25 and native sparse-vector comparison is isolated
 in `apps/ai-service/benchmarks/sparse_index/`; production retrieval stays on
@@ -281,6 +296,8 @@ page-image previews.
 | --- | --- | --- |
 | `QDRANT_URL` | `http://localhost:6333` | Qdrant service URL |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama service URL |
+| `CHUNKING_STRATEGY` | `structure` | `structure` for section/table-aware children, `sliding` for baseline windows |
+| `PARENT_CONTEXT_ENABLED` | `false` | Pass authorized parent text as interpretation context during generation |
 | `CONTEXTUALIZATION_MODEL` | `llama3.2:3b` | Local model used to generate one retrieval context line per chunk |
 | `CONTEXTUAL_RETRIEVAL_ENABLED` | `false` | Generate and index contextual retrieval text during ingestion |
 | `BACKEND_URL` | `http://localhost:5000` | Progress callback target |

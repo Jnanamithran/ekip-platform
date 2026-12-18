@@ -19,6 +19,10 @@ class Chunk(BaseModel):
     page_num: int              # source page/row — never crosses boundaries
     chunk_index: int           # order of this chunk within its page
     text: str
+    parent_id: str | None = None
+    parent_text: str = ""
+    section_title: str | None = None
+    structure_type: str = "text"
     context: str = ""
     word_count: int = 0
     char_count: int = 0

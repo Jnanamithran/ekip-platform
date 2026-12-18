@@ -29,6 +29,7 @@ const {
 } = require('../controllers/admin.controller');
 const { createDataSource, listDataSources, deleteDataSource } = require('../controllers/dataSource.controller');
 const { getDataSourceSchema, refreshDataSourceSchema } = require('../controllers/dataSourceSchema.controller');
+const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
 const {
   getDataSourcePolicy,
   updateDataSourcePolicy,
@@ -44,6 +45,9 @@ router.get('/data-sources', requirePermission('workspace:manage'), listDataSourc
 router.delete('/data-sources/:id', requirePermission('workspace:manage'), deleteDataSource);
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
 router.get('/audit/export', requirePermission('audit:view'), exportAuditLogs);
+router.get('/evaluation-candidates', requirePermission('workspace:manage'), evaluationFeedback.list);
+router.get('/evaluation-candidates/export', requirePermission('workspace:manage'), evaluationFeedback.exportApproved);
+router.patch('/evaluation-candidates/:id', requirePermission('workspace:manage'), evaluationFeedback.review);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
 router.get('/knowledge-gaps', requirePermission('workspace:manage'), listKnowledgeGaps);
 router.get('/analytics/retrieval', requirePermission('analytics:view'), retrievalAnalytics);
