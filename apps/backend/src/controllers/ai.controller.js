@@ -408,6 +408,7 @@ async function ask(req, res) {
       page: s.page,
       source_num: s.source_num ?? null,
       ...(s.sheet_name && { sheet_name: s.sheet_name }),
+      ...(s.cell_range && { cell_range: s.cell_range }),
       excerpt: s.excerpt,
       type: s.type || 'text',
     }));

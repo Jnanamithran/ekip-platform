@@ -64,6 +64,7 @@ class Citation:
     chunk_id:    str
     document_id: str
     sheet_name: str | None = None
+    cell_range: str | None = None
 
 
 @dataclass
@@ -167,6 +168,7 @@ def extract_citations(result: GenerationResult, query: str) -> CitedAnswer:
                 chunk_id    = chunk.chunk_id,
                 document_id = chunk.document_id,
                 sheet_name  = getattr(chunk, "sheet_name", None),
+                cell_range  = getattr(chunk, "cell_range", None),
             ))
 
     # Sort citations by source number for consistent ordering

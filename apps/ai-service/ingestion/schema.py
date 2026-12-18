@@ -38,6 +38,7 @@ class PageContent(BaseModel):
     text: str
     char_count: int = 0
     sheet_name: Optional[str] = None
+    cell_range: Optional[str] = None
     tables: List[ExtractedTable] = Field(default_factory=list)
 
     def model_post_init(self, __context) -> None:

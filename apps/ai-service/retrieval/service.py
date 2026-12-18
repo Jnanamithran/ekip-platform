@@ -72,6 +72,7 @@ def _dense_search(
                 context     = p.get("context", ""),
                 score       = hit.score,
                 sheet_name  = p.get("sheet_name"),
+                cell_range  = p.get("cell_range"),
                 source      = "dense",
             )
         )
