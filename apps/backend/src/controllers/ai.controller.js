@@ -530,6 +530,7 @@ async function listAnswerHistory(req, res) {
           id: entry.id,
           query: entry.question,
           created_at: entry.created_at,
+          rating: entry.rating,
           result,
         };
       }),

@@ -220,6 +220,12 @@ export async function submitEvaluationFeedback(historyId, feedback) {
     });
 }
 
+export async function rateAnswer(historyId, rating) {
+    return apiFetch('/ai/history/' + encodeURIComponent(historyId) + '/rating', {
+        method: 'POST', body: JSON.stringify({ rating }),
+    });
+}
+
 export async function getPdfPreview(documentId, versionNumber) {
     const version = versionNumber ? '?version=' + encodeURIComponent(versionNumber) : '';
     const path = '/ai/documents/' + encodeURIComponent(documentId) + '/preview' + version;

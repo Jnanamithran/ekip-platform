@@ -14,7 +14,7 @@ import SqlAnswerResult from "../components/results/SqlAnswerResult";
 import Button from "../components/ui/Button";
 
 function mapHistoryEntry(entry) {
-  const { id, query, result } = entry;
+  const { id, query, result, rating } = entry;
   if (typeof result.sql === "string") {
     if (
       Array.isArray(result.columns) &&
@@ -26,6 +26,7 @@ function mapHistoryEntry(entry) {
       return {
         id,
         query,
+        rating,
         sqlResult: {
           sql: result.sql,
           summary: result.summary || result.answer || "",
@@ -37,9 +38,9 @@ function mapHistoryEntry(entry) {
         },
       };
     }
-    return { id, query, legacySqlAnswer: result };
+    return { id, query, rating, legacySqlAnswer: result };
   }
-  return { id, query, result };
+  return { id, query, rating, result };
 }
 
 function sqlErrorMessage(error) {
@@ -231,7 +232,8 @@ export default function Ask() {
               ) : entry.result.error ? (
                 <p role="alert" className="notice notice-error">{entry.result.error}</p>
               ) : (
-                <AnswerResult result={entry.result} historyId={entry.id} onPreview={(documentId, filename, page, versionNumber) => {
+                <AnswerResult result={entry.result} historyId={entry.id} rating={entry.rating}
+                  onAskSuggestion={(suggestion) => setQuery(suggestion)} onPreview={(documentId, filename, page, versionNumber) => {
                   setPreview({ documentId, filename, page, versionNumber });
                 }} onTextPreview={(filename, page, excerpt) => {
                   setTextPreview({ filename, page, excerpt });
