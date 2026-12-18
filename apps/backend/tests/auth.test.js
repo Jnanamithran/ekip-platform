@@ -204,7 +204,8 @@ describe('POST /ai/sql/ask', () => {
         .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200);
       const { data } = mockPrisma.aiAnswerHistory.create.mock.calls[0][0];
       expect(data).toEqual({
-        request_id: expect.any(String), user_id: 'user-1', question: body.question,
+        request_id: expect.any(String), conversation_id: 'conversation-1',
+        user_id: 'user-1', question: body.question,
         answer: result.summary, sql: result.sql, org_id: 'org-1', workspace_id: 'ws-1',
         sql_result: {
           columns: result.columns,
@@ -276,7 +277,9 @@ describe('POST /ai/sql/ask', () => {
       await request(app).post('/ai/sql/ask')
         .set('Authorization', `Bearer ${sign(payload)}`)
         .send({ ...body, tenant: { org_id: 'other-org', workspace_id: 'other-workspace' } })
-        .expect(200, { ...result, history_id: 'history-1', created_at });
+        .expect(200, {
+          ...result, history_id: 'history-1', conversation_id: 'conversation-1', created_at,
+        });
       expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/sql\/ask$/), {
         ...body,
         tenant: {

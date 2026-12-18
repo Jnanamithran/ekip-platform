@@ -385,6 +385,7 @@ async function ask(req, res) {
     const historyEntry = await prisma.aiAnswerHistory.create({
       data: {
         request_id: requestId,
+        conversation_id: conversation.id,
         user_id: req.user.user_id,
         question: req.body.query,
         answer: resp.data.answer,
