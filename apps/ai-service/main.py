@@ -33,7 +33,7 @@ from retrieval.schema import IndexScope, RBACContext
 from retrieval.playground import PlaygroundSettings, run_playground
 from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
-from generation.generator import generate_answer
+from generation.generator import generate_answer, generate_comparison
 from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
 from generation.sql_validation import SqlValidationError
 from generation.tenant_sql import SqlTableRowPolicy, SqlTenantScope
@@ -49,6 +49,9 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 
 app = FastAPI(title='EKIP AI Service', version='0.1.0')
 logger = logging.getLogger(__name__)
+CONTEXTUAL_RETRIEVAL_ENABLED = (
+    os.getenv("CONTEXTUAL_RETRIEVAL_ENABLED", "false").lower() in {"1", "true", "yes"}
+)
 
 
 @app.get('/health')
@@ -179,6 +182,30 @@ class AskResponse(BaseModel):
     conflict: bool = False
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
+
+
+class ComparisonPairOut(BaseModel):
+    left_source: int
+    left_quote: str
+    right_source: int
+    right_quote: str
+
+
+class CompareResponse(BaseModel):
+    shared_points: list[ComparisonPairOut]
+    differences: list[ComparisonPairOut]
+    conflicting_claims: list[ComparisonPairOut]
+    sources: list[CitationOut]
+    model: str
+    context_document_versions: dict[str, int] = Field(default_factory=dict)
+
+
+class CompareRequest(BaseModel):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    document_ids: List[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]] = Field(min_length=2, max_length=2)
+    rbac: RBACInfo
+    token: str = Field(min_length=1)
+    versioned_search: bool = True
 
 
 class SqlTableGrant(BaseModel):
@@ -789,6 +816,78 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
     )
 
 
+@app.post('/compare', response_model=CompareResponse)
+async def compare_files(req: CompareRequest, _service_key: None = Depends(require_backend_service_key)):
+    if len(set(req.document_ids)) != 2 or any(not document_id for document_id in req.document_ids):
+        raise HTTPException(status_code=400, detail='Choose two different documents')
+    try:
+        index_scope = await load_index_scope(req.token) if req.versioned_search else None
+        initial_access = await authorize_document_context(req.token, req.document_ids)
+    except (httpx.HTTPError, ValueError) as error:
+        raise HTTPException(status_code=503, detail='Document authorization is unavailable') from error
+    if set(initial_access) != set(req.document_ids):
+        raise HTTPException(status_code=403, detail='Both documents must be accessible')
+
+    department_ids = req.rbac.department_ids or [req.rbac.department_id]
+    allowed_role_ids = req.rbac.allowed_role_ids or [req.rbac.role_id]
+    rbac = RBACContext(
+        org_id=req.rbac.org_id,
+        workspace_id=req.rbac.workspace_id,
+        department_id=req.rbac.department_id,
+        department_ids=department_ids,
+        role_id=req.rbac.role_id,
+        is_owner=req.rbac.is_owner,
+        allowed_role_ids=allowed_role_ids,
+        index_scope=index_scope,
+    )
+    candidates = await asyncio.to_thread(
+        hybrid_retrieve,
+        query=req.query,
+        rbac=rbac,
+        top_k=40,
+        rrf_candidate_k=80,
+        document_ids=req.document_ids,
+    )
+    selected = []
+    for document_id in req.document_ids:
+        document_chunks = [chunk for chunk in candidates if chunk.document_id == document_id]
+        if not document_chunks:
+            continue
+        ranked = await asyncio.to_thread(rerank, query=req.query, chunks=document_chunks, top_n=2)
+        selected.extend(ranked[:2])
+
+    generated = await asyncio.to_thread(generate_comparison, req.query, selected)
+    pairs = generated['shared_points'] + generated['differences'] + generated['conflicting_claims']
+    used_sources = sorted({
+        source_num for pair in pairs for source_num in (pair['left_source'], pair['right_source'])
+    })
+    latest_access = await authorize_document_context(req.token, req.document_ids)
+    if any(latest_access.get(document_id) != initial_access[document_id] for document_id in req.document_ids):
+        raise HTTPException(status_code=409, detail='Document access changed during comparison. Run it again.')
+    chunks = generated['context_chunks']
+    sources = [
+        {
+            'id': chunks[source_num - 1].chunk_id,
+            'document_id': chunks[source_num - 1].document_id,
+            'filename': chunks[source_num - 1].filename,
+            'page': chunks[source_num - 1].page_num,
+            'source_num': source_num,
+            'sheet_name': chunks[source_num - 1].sheet_name,
+            'excerpt': chunks[source_num - 1].text,
+            'type': 'text',
+        }
+        for source_num in used_sources
+    ]
+    return CompareResponse(
+        shared_points=generated['shared_points'],
+        differences=generated['differences'],
+        conflicting_claims=generated['conflicting_claims'],
+        sources=sources,
+        model=generated['model'],
+        context_document_versions=latest_access,
+    )
+
+
 @app.post('/ingest')
 async def ingest(
     _service_key: None = Depends(require_backend_service_key),
@@ -953,6 +1052,15 @@ async def ingest(
                     status_code=422,
                     detail=warning or 'No searchable content was extracted from this document.',
                 )
+            if chunks and CONTEXTUAL_RETRIEVAL_ENABLED:
+                from contextualization import contextualize_chunks
+
+                await update_document(
+                    f'Generating retrieval context for {len(chunks)} chunk(s)',
+                    65,
+                    chunk_count=len(chunks),
+                )
+                await asyncio.to_thread(contextualize_chunks, chunks)
             await update_document(
                 f'Generating embeddings for {len(chunks)} chunk(s)',
                 70,
@@ -996,8 +1104,8 @@ async def preview(
 ):
     filename = os.path.basename((file.filename or 'upload').replace('\\', '/'))
     file_type = Path(filename).suffix.lower()
-    if file_type not in {'.docx', '.xlsx', '.txt'}:
-        raise HTTPException(status_code=415, detail='Preview supports DOCX, XLSX, and TXT files')
+    if file_type not in {'.docx', '.xlsx', '.csv', '.txt'}:
+        raise HTTPException(status_code=415, detail='Preview supports DOCX, XLSX, CSV, and TXT files')
 
     content = await file.read(50 * 1024 * 1024 + 1)
     if len(content) > 50 * 1024 * 1024:
