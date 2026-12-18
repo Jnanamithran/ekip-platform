@@ -5,7 +5,7 @@ regardless of internal implementation differences.
 """
 
 from enum import Enum
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -38,6 +38,8 @@ class PageContent(BaseModel):
     text: str
     char_count: int = 0
     sheet_name: Optional[str] = None
+    routing_method: Literal["text", "ocr", "visual"] = "text"
+    routing_warning: Optional[str] = None
     tables: List[ExtractedTable] = Field(default_factory=list)
 
     def model_post_init(self, __context) -> None:

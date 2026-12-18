@@ -683,7 +683,7 @@ function documentFailureStage(err) {
   const detail = err.response?.data?.detail;
   if (
     err.config?.url === `${AI_SERVICE_URL}/ingest`
-    && err.response?.status === 422
+    && [422, 502].includes(err.response?.status)
     && typeof detail === 'string'
   ) {
     return detail;

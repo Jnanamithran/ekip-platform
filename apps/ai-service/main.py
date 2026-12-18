@@ -980,6 +980,7 @@ async def ingest(
     try:
         visual_indexed = False
         visual_warning = None
+        visual_failed_pages = []
 
         async def update_document(stage: str, progress: int, chunk_count=None):
             details = {'stage': stage, 'progress': progress}
@@ -1001,10 +1002,11 @@ async def ingest(
             await update_document('Parsing document pages', 20)
             ingest_result = await asyncio.to_thread(ingest_document, str(file_path), filename=filename)
             page_count = len(ingest_result.pages)
-            needs_visual_index = (
-                ingest_result.file_type == FileType.PDF
-                and getattr(ingest_result, 'has_scanned_pages', False)
-            )
+            visual_page_nums = [
+                page.page_num for page in ingest_result.pages
+                if page.routing_method == 'visual'
+            ] if ingest_result.file_type == FileType.PDF else []
+            needs_visual_index = bool(visual_page_nums)
             logger.debug(
                 'Parsed %s pages of %s, visual indexing required: %s',
                 page_count, ingest_result.file_type.value, needs_visual_index,
@@ -1047,6 +1049,7 @@ async def ingest(
                             data={
                                 'rbac':        json.dumps(visual_rbac),
                                 'document_id': document_id,
+                                'page_nums': ','.join(str(number) for number in visual_page_nums),
                                 **({'index_version': str(index_version)} if index_version else {}),
                                 **({'staged': 'true'} if staged else {}),
                             },
@@ -1062,11 +1065,34 @@ async def ingest(
                         visual_payload = visual_response.json()
                         pages_indexed = visual_payload.get('pages_upserted', 0)
                         visual_indexed = pages_indexed > 0
+                        indexed_pages = visual_payload.get('indexed_pages')
+                        if indexed_pages is None:
+                            indexed_pages = visual_page_nums[:pages_indexed]
+                        visual_failed_pages = visual_payload.get('failed_pages', [])
+                        reported_failed_nums = {
+                            failure.get('page_num') for failure in visual_failed_pages
+                        }
+                        missing_pages = set(visual_page_nums) - set(indexed_pages) - reported_failed_nums
+                        visual_failed_pages.extend(
+                            {'page_num': page_num, 'reason': 'No indexing result returned'}
+                            for page_num in sorted(missing_pages)
+                        )
+                        if visual_failed_pages:
+                            failure_summary = ', '.join(
+                                f"{failure['page_num']} ({failure.get('reason', 'unknown')})"
+                                for failure in visual_failed_pages
+                            )
+                            visual_warning = f'Visual indexing failed for page(s): {failure_summary}.'
                         if not visual_indexed:
-                            visual_warning = 'Visual ingest failed to index any pages.'
+                            visual_warning = visual_warning or 'Visual ingest failed to index any pages.'
                         logger.debug('Visual ingestion indexed %s pages', pages_indexed)
                 except Exception as exc:
-                    visual_warning = 'Visual ingest failed.'
+                    visual_failed_pages = [
+                        {'page_num': page_num, 'reason': 'Visual service unavailable'}
+                        for page_num in visual_page_nums
+                    ]
+                    failed_page_list = ', '.join(str(page_num) for page_num in visual_page_nums)
+                    visual_warning = f'Visual ingest failed for page(s): {failed_page_list}.'
                     logger.warning('Visual ingestion failed (%s)', type(exc).__name__)
 
             visual_required = (
@@ -1077,7 +1103,37 @@ async def ingest(
                 raise HTTPException(status_code=502, detail=visual_warning)
 
             # The backend saves warnings on the document even when text indexing succeeds.
-            warning = ' '.join(filter(None, (visual_warning, ingest_result.warning))) or None
+            failed_by_page = {
+                failure.get('page_num'): failure for failure in visual_failed_pages
+            }
+            page_routing = []
+            if ingest_result.file_type == FileType.PDF:
+                for page in ingest_result.pages:
+                    route = page.routing_method
+                    failed = failed_by_page.get(page.page_num) if route == 'visual' else None
+                    if route == 'visual':
+                        status = 'failed' if failed else 'indexed'
+                    elif page.char_count < 20 and page.routing_warning:
+                        status = 'empty'
+                    else:
+                        status = 'searchable'
+                    page_routing.append({
+                        'page_num': page.page_num,
+                        'route': route,
+                        'status': status,
+                        **({'warning': page.routing_warning} if page.routing_warning else {}),
+                        **({'error': failed.get('reason', 'Visual indexing failed')} if failed else {}),
+                    })
+            routing_record = '; '.join(
+                f"{item['page_num']}={item['route']}/{item['status']}"
+                + (f"({item['error']})" if item.get('error') else '')
+                + (f"[{item['warning']}]" if item.get('warning') else '')
+                for item in page_routing
+            )
+            routing_summary = f'Page routing: {routing_record}.' if routing_record else None
+            warning = ' '.join(filter(None, (
+                visual_warning, ingest_result.warning, routing_summary,
+            ))) or None
 
             # --- Steps 2-3: chunk + embed + upsert into Qdrant with RBAC ---
             from embeddings.service import embed_and_upsert
@@ -1141,6 +1197,7 @@ async def ingest(
                 'chunk_count': len(chunks),
                 'status': 'Indexed',
                 'warning': warning,
+                'page_routing': page_routing,
             }
     except HTTPException:
         raise
