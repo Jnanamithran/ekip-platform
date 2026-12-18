@@ -194,10 +194,10 @@ export async function registerOrganization(payload) {
  * Backend route: POST /ai/ask
  * Response: { answer, sources: [{ id, filename, page, excerpt }], model, has_answer }
  */
-export async function askQuestion(query, requestId) {
+export async function askQuestion(query, requestId, verifyClaim = false) {
     return apiFetch('/ai/ask', {
         method: 'POST',
-        body: JSON.stringify({ query, request_id: requestId }),
+        body: JSON.stringify({ query, request_id: requestId, verify_claim: verifyClaim }),
     });
 }
 
@@ -206,6 +206,22 @@ export function classifyQuestionRoute(query) {
         method: 'POST',
         body: JSON.stringify({ query }),
     });
+}
+
+export async function getSavedPrompts() {
+    return apiFetch('/ai/prompts');
+}
+
+export async function createSavedPrompt(prompt) {
+    return apiFetch('/ai/prompts', { method: 'POST', body: JSON.stringify(prompt) });
+}
+
+export async function updateSavedPrompt(id, prompt) {
+    return apiFetch('/ai/prompts/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(prompt) });
+}
+
+export async function deleteSavedPrompt(id) {
+    return apiFetch('/ai/prompts/' + encodeURIComponent(id), { method: 'DELETE' });
 }
 
 export async function getAskProgress(requestId) {
@@ -421,6 +437,15 @@ export function updateDocumentFolderAccess(id, allowedRoleIds) {
 /** Response: { data: [{ date: 'YYYY-MM-DD' (UTC), count }] }, 7 days, oldest first */
 export async function getQueryAnalytics() {
     return apiFetch('/admin/analytics/queries');
+}
+
+export async function getKnowledgeGaps() {
+    return apiFetch('/admin/knowledge-gaps');
+}
+
+/** Daily retrieval trace volume, latency, and generation token counts for the last 7 days. */
+export async function getRetrievalAnalytics() {
+    return apiFetch('/admin/analytics/retrieval');
 }
 
 // ---------------------------------------------------------------------------

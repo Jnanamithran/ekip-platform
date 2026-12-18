@@ -210,6 +210,7 @@ export default function RagPlayground() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+  const [traceHistory, setTraceHistory] = useState([]);
   const activeRun = useRef(null);
   const advancedSettings = useRef(null);
 
@@ -217,6 +218,9 @@ export default function RagPlayground() {
     const request = new AbortController();
     apiFetch("/ai/playground/options", { signal: request.signal })
       .then(setOptions)
+      .catch((failure) => { if (!request.signal.aborted) setError(failure.message); });
+    apiFetch("/ai/playground/traces", { signal: request.signal })
+      .then(({ traces }) => { if (!request.signal.aborted) setTraceHistory(traces || []); })
       .catch((failure) => { if (!request.signal.aborted) setError(failure.message); });
     return () => {
       request.abort();
@@ -229,6 +233,17 @@ export default function RagPlayground() {
   const departments = (options?.departments || []).filter(({ id }) => role?.scope !== "department" || id === role.department_id);
   const department = departments.find(({ id }) => id === departmentId) || departments[0];
   const focus = SEARCH_FOCUSES.find(({ settings }) => TUNING.every(({ key }) => settings[key] === values[key])) || CUSTOM_FOCUS;
+
+  async function loadTrace(id) {
+    setError("");
+    try {
+      const trace = await apiFetch(`/ai/playground/traces/${encodeURIComponent(id)}`);
+      setResult({ trace, query: trace.query, focus: "Saved trace", scope: "Previously authorized run" });
+    } catch (failure) {
+      setError(failure.message);
+      setTraceHistory((history) => history.filter((item) => item.id !== id));
+    }
+  }
 
   async function run(event) {
     event.preventDefault();
@@ -259,6 +274,12 @@ export default function RagPlayground() {
           trace, query: query.trim(), focus: focus.label,
           scope: `${role.name} · ${role.is_owner ? "Current workspace" : department.name}`,
         });
+        setTraceHistory((history) => [
+          { id: trace.id, query: trace.query, created_at: trace.created_at,
+            latency_ms: trace.timings_ms?.total, prompt_tokens: trace.token_counts?.prompt,
+            output_tokens: trace.token_counts?.output },
+          ...history.filter((item) => item.id !== trace.id),
+        ].slice(0, 50));
       }
     } catch (failure) {
       if (!request.signal.aborted) setError(failure.message);
@@ -275,6 +296,22 @@ export default function RagPlayground() {
         <p className="text-sm text-muted">Try a question as another role and see which document passages support the answer.</p>
       </header>
       {error && <p role="alert" className="notice notice-error">{error}</p>}
+      {traceHistory.length > 0 && (
+        <Card className="p-4">
+          <details>
+            <summary className="cursor-pointer text-sm font-semibold">Recent saved traces ({traceHistory.length})</summary>
+            <ul className="mt-3 divide-y divide-line">
+              {traceHistory.map((item) => (
+                <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate">{item.query}</span>
+                  <span className="text-xs text-muted">{new Date(item.created_at).toLocaleString()}</span>
+                  <Button type="button" variant="ghost" onClick={() => loadTrace(item.id)}>Open trace</Button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </Card>
+      )}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(16rem,21rem)_minmax(0,1fr)]">
         <Card className="p-4 sm:p-5">
           <form onSubmit={run}>

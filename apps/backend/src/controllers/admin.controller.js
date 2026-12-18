@@ -574,6 +574,68 @@ const setActive = (active) => userMutation(active ? 'user.reactivate' : 'user.de
 });
 const deactivateUser = setActive(false);
 const reactivateUser = setActive(true);
+function normalizeGapQuestion(question) {
+  return question.toLocaleLowerCase('en').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+}
+
+// GET /admin/knowledge-gaps (Workspace admin only)
+async function listKnowledgeGaps(req, res) {
+  try {
+    const departmentIds = manageableDepartmentIds(req.user);
+    const scopedActors = departmentIds
+      ? await prisma.user.findMany({
+          where: {
+            department: {
+              id: { in: departmentIds },
+              workspace: { org_id: req.user.org_id },
+            },
+          },
+          select: { id: true },
+        })
+      : null;
+    if (scopedActors?.length === 0) return res.json({ clusters: [], inputs_scanned: 0 });
+
+    const rows = await prisma.aiAnswerHistory.findMany({
+      where: {
+        org_id: req.user.org_id,
+        workspace_id: req.user.workspace_id,
+        has_answer: false,
+        ...(scopedActors && { user_id: { in: scopedActors.map(({ id }) => id) } }),
+        created_at: { gte: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) },
+      },
+      orderBy: { created_at: 'desc' },
+      take: 1000,
+      select: { id: true, question: true, created_at: true },
+    });
+    const groups = new Map();
+    for (const row of rows) {
+      const key = normalizeGapQuestion(row.question);
+      if (!key) continue;
+      const cluster = groups.get(key) || {
+        key,
+        topic: row.question.trim(),
+        count: 0,
+        inputs: [],
+        first_seen: row.created_at,
+        last_seen: row.created_at,
+      };
+      cluster.count += 1;
+      if (cluster.inputs.length < 5) cluster.inputs.push({ id: row.id, question: row.question, created_at: row.created_at });
+      if (row.created_at < cluster.first_seen) cluster.first_seen = row.created_at;
+      if (row.created_at > cluster.last_seen) cluster.last_seen = row.created_at;
+      groups.set(key, cluster);
+    }
+    const clusters = [...groups.values()]
+      .map((cluster) => ({ ...cluster, recurring: cluster.count > 1 }))
+      .sort((left, right) => right.count - left.count || right.last_seen - left.last_seen)
+      .slice(0, 100);
+    return res.json({ clusters, inputs_scanned: rows.length });
+  } catch (err) {
+    logInternalError('[admin] knowledge gap query failed', err);
+    return res.status(500).json({ error: 'Failed to load knowledge gaps' });
+  }
+}
+
 // GET /admin/analytics/queries  (Admin only)
 // Questions asked per day over the last 7 days (UTC), for the admin's own organization
 async function queryAnalytics(req, res) {
@@ -627,6 +689,54 @@ async function queryAnalytics(req, res) {
   } catch (err) {
     logInternalError('[admin] query analytics failed', err);
     res.status(500).json({ error: 'Failed to load query analytics' });
+  }
+}
+
+async function retrievalAnalytics(req, res) {
+  try {
+    const DAYS = 7;
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const now = new Date();
+    const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const firstDayStart = todayStart - (DAYS - 1) * DAY_MS;
+    const departmentIds = manageableDepartmentIds(req.user);
+    const rows = await prisma.retrievalTrace.findMany({
+      where: {
+        org_id: req.user.org_id,
+        workspace_id: req.user.workspace_id,
+        created_at: { gte: new Date(firstDayStart), lt: new Date(todayStart + DAY_MS) },
+        ...(departmentIds && { department_id: { in: departmentIds } }),
+      },
+      select: { created_at: true, latency_ms: true, prompt_tokens: true, output_tokens: true },
+    });
+    const byDay = new Map();
+    for (let day = firstDayStart; day < todayStart + DAY_MS; day += DAY_MS) {
+      byDay.set(new Date(day).toISOString().slice(0, 10), {
+        date: new Date(day).toISOString().slice(0, 10), count: 0, latency_ms: 0,
+        prompt_tokens: 0, output_tokens: 0, token_counted: 0,
+      });
+    }
+    for (const row of rows) {
+      const day = byDay.get(row.created_at.toISOString().slice(0, 10));
+      if (!day) continue;
+      day.count += 1;
+      day.latency_ms += row.latency_ms;
+      if (row.prompt_tokens != null && row.output_tokens != null) {
+        day.prompt_tokens += row.prompt_tokens;
+        day.output_tokens += row.output_tokens;
+        day.token_counted += 1;
+      }
+    }
+    const data = [...byDay.values()].map(({ token_counted, ...day }) => ({
+      ...day,
+      avg_latency_ms: day.count ? Math.round(day.latency_ms / day.count) : 0,
+      prompt_tokens: token_counted ? day.prompt_tokens : null,
+      output_tokens: token_counted ? day.output_tokens : null,
+    }));
+    return res.set('Cache-Control', 'no-store').json({ data });
+  } catch (error) {
+    logInternalError('[admin] retrieval analytics failed', error);
+    return res.status(500).json({ error: 'Failed to load retrieval analytics' });
   }
 }
 
@@ -1074,5 +1184,7 @@ module.exports = {
   getDepartment,
   updateDepartment,
   deleteDepartment,
+  listKnowledgeGaps,
   queryAnalytics,
+  retrievalAnalytics,
 };

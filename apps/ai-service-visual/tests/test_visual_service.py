@@ -516,6 +516,40 @@ def test_ingest_renders_pdf_and_cleans_temporary_upload(
     assert not Path(captured["pdf_path"]).exists()
 
 
+def test_visual_ingest_accepts_selected_pages_and_returns_failures(client, monkeypatch):
+    captured = {}
+
+    def index_pages(**kwargs):
+        captured.update(kwargs)
+        return {
+            "indexed_pages": [2],
+            "failed_pages": [{"page_num": 3, "reason": "RuntimeError"}],
+        }
+
+    monkeypatch.setattr(visual_service, "index_visual_pages", index_pages)
+    with pymupdf.open() as document:
+        for _ in range(3):
+            document.new_page()
+        pdf_bytes = document.tobytes()
+
+    response = client.post(
+        "/visual/ingest",
+        data={
+            "rbac": json.dumps(RBAC_INFO),
+            "document_id": str(uuid4()),
+            "page_nums": "2,3",
+        },
+        files={"file": ("mixed.pdf", pdf_bytes, "application/pdf")},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200, response.text
+    assert captured["page_numbers"] == [2, 3]
+    assert response.json()["pages_upserted"] == 1
+    assert response.json()["indexed_pages"] == [2]
+    assert response.json()["failed_pages"] == [{"page_num": 3, "reason": "RuntimeError"}]
+
+
 def test_visual_search_runs_between_staged_page_embeddings(monkeypatch):
     monkeypatch.setattr(visual_service, "AI_SERVICE_API_KEY", SERVICE_KEY)
     monkeypatch.setattr(visual_service, "embed_image", Mock(return_value=torch.tensor([[1.0]])))
@@ -966,6 +1000,31 @@ def test_failed_multivector_ingest_closes_pdf_and_removes_written_batches(monkey
         remaining_points, _ = client.scroll(colpali_embedder.VISUAL_COLLECTION)
         assert remaining_points == original_points
         assert (tmp_path / "doc_page1.jpg").read_bytes() == original_image
+    finally:
+        client.close()
+
+
+def test_selected_visual_pages_report_failures_without_skipping_later_pages(monkeypatch, tmp_path):
+    pdf_path = tmp_path / "selected.pdf"
+    with pymupdf.open() as document:
+        for _ in range(3):
+            document.new_page(width=32, height=32)
+        document.save(pdf_path)
+
+    client = QdrantClient(":memory:")
+    tokens = torch.eye(128)[:2]
+    encode = Mock(side_effect=[tokens, RuntimeError("encode failed"), tokens])
+    monkeypatch.setattr(colpali_embedder, "get_qdrant", lambda: client)
+    monkeypatch.setattr(colpali_embedder, "VISUAL_STORAGE", tmp_path / "images")
+    try:
+        outcome = colpali_embedder.index_visual_pages(
+            str(pdf_path), "doc", pdf_path.name, RBAC_INFO, [1, 2, 3], encode_page=encode,
+        )
+        assert outcome == {
+            "indexed_pages": [1, 3],
+            "failed_pages": [{"page_num": 2, "reason": "RuntimeError"}],
+        }
+        assert client.count(colpali_embedder.VISUAL_COLLECTION).count == 2
     finally:
         client.close()
 
