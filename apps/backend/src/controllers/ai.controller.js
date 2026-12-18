@@ -439,6 +439,7 @@ async function ask(req, res) {
       sources,
       model: resp.data.model,
       has_answer: resp.data.has_answer,
+      unsupported_sentences: resp.data.unsupported_sentences || [],
       ...(conflict && { conflict }),
       answer_summary: answerSummary,
     });

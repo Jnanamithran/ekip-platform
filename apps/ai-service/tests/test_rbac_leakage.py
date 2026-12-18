@@ -189,6 +189,8 @@ def demo_documents():
 def test_demo_roles_keep_restricted_documents_out_of_text_pipeline(
     monkeypatch, demo_documents, org, workspace, role, question
 ):
+    monkeypatch.setenv("RAG_MIN_RERANKER_SCORE", "0")
+    monkeypatch.setenv("RAG_MIN_RERANKER_MARGIN", "0")
     service_key = "text-isolation-test-service-key-12345"
     monkeypatch.setattr(main, "AI_SERVICE_API_KEY", service_key)
     monkeypatch.setattr(main, "report_progress", AsyncMock())

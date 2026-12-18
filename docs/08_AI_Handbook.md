@@ -283,6 +283,8 @@ page-image previews.
 | `BACKEND_URL` | `http://localhost:5000` | Progress callback target |
 | `VISUAL_SERVICE_URL` | `http://localhost:8001` | Optional visual-service URL |
 | `AI_SERVICE_API_KEY` | private shared value | Authenticates backend-to-AI and text-to-visual requests |
+| `RAG_MIN_RERANKER_SCORE` | `6.62` | Minimum cross-encoder score from labeled question calibration |
+| `RAG_MIN_RERANKER_MARGIN` | `0.19` | Minimum top-two score gap from labeled question calibration |
 | `VISUAL_INGEST_SECONDS_PER_PAGE` | `10` | Seconds budgeted per PDF page for visual indexing |
 | `VISUAL_INGEST_TIMEOUT` | `600` | Maximum visual-ingestion request timeout in seconds |
 | `VISUAL_ASK_TIMEOUT` | `1800` | Visual-answer timeout, including initial model load |
@@ -291,6 +293,13 @@ page-image previews.
 | `QWEN_MODEL` | `Qwen/Qwen2-VL-2B-Instruct` | Visual QA model |
 | `VISUAL_STORAGE` | `uploads/visual` | Rendered visual page storage |
 | `RENDER_DPI` | `150` | PDF rendering resolution |
+
+Text answers require reranker score `6.62` or higher, a top-two score gap of
+`0.19` or higher, and evidence that passes the exact-quote citation check.
+Low retrieval confidence or an unsupported draft permits one rewritten-query
+retry. The pipeline returns the unable-to-answer response if the retry remains
+low-confidence or lacks verified support. Thresholds were calibrated on the
+11-question synthetic demo set; see the [calibration report](../apps/ai-service/benchmarks/confidence/README.md).
 
 In Compose, service-to-service URLs use the Compose service names rather than
 `localhost`. See the [deployment handbook](10_Deployment_Handbook.md) for
