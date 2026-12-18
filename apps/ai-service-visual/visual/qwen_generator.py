@@ -15,6 +15,7 @@ import json
 import torch
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
+from visual.runtime import visual_device_config
 
 QWEN_MODEL = os.getenv("QWEN_MODEL", "Qwen/Qwen2-VL-2B-Instruct")
 NO_VISUAL_ANSWER = "I couldn't find this information in the provided pages."
@@ -55,26 +56,33 @@ def get_qwen():
 
         print("Loading Qwen2-VL model (downloads weights only if not cached)...")
 
-        # Try 4-bit quantization via bitsandbytes first
-        try:
-            from transformers import BitsAndBytesConfig
-            quantization_config = BitsAndBytesConfig(
-                load_in_4bit=True,
-                bnb_4bit_compute_dtype=torch.float16,
-            )
+        device, dtype = visual_device_config(torch)
+        if device == "cpu":
             _model = Qwen2VLForConditionalGeneration.from_pretrained(
                 QWEN_MODEL,
-                quantization_config=quantization_config,
-                device_map="cuda" if torch.cuda.is_available() else "cpu",
+                torch_dtype=torch.float32,
+                device_map="cpu",
             )
-        except Exception:
-            # Fallback: float16 without 4-bit (needs more VRAM)
-            print("4-bit quantization unavailable, using float16...")
-            _model = Qwen2VLForConditionalGeneration.from_pretrained(
-                QWEN_MODEL,
-                torch_dtype=torch.float16,
-                device_map="auto",
-            )
+        else:
+            # Try 4-bit quantization via bitsandbytes first.
+            try:
+                from transformers import BitsAndBytesConfig
+                quantization_config = BitsAndBytesConfig(
+                    load_in_4bit=True,
+                    bnb_4bit_compute_dtype=dtype,
+                )
+                _model = Qwen2VLForConditionalGeneration.from_pretrained(
+                    QWEN_MODEL,
+                    quantization_config=quantization_config,
+                    device_map=device,
+                )
+            except Exception:
+                print("4-bit quantization unavailable, using the CUDA model dtype...")
+                _model = Qwen2VLForConditionalGeneration.from_pretrained(
+                    QWEN_MODEL,
+                    torch_dtype=dtype,
+                    device_map=device,
+                )
 
         _processor = AutoProcessor.from_pretrained(
             QWEN_MODEL,
