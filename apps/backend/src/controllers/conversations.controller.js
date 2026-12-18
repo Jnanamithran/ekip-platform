@@ -1,5 +1,6 @@
 const { PrismaClient } = require('@prisma/client');
 const { logInternalError } = require('../utils/logging');
+const { getAuthorizedDocumentIds } = require('../services/documentAuthorization');
 
 const prisma = new PrismaClient();
 
@@ -71,4 +72,101 @@ async function remove(req, res) {
   }
 }
 
-module.exports = { list, create, rename, remove };
+async function share(req, res) {
+  const viewerEmail = req.body?.viewer_email;
+  if (typeof viewerEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(viewerEmail.trim()) || viewerEmail.trim().toLowerCase() === req.user.email) {
+    return res.status(400).json({ error: 'A different workspace member email is required' });
+  }
+  try {
+    const conversation = await prisma.aiConversation.findFirst({ where: { id: req.params.id, ...scope(req) } });
+    if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+    const viewer = await prisma.user.findFirst({
+      where: {
+        email: viewerEmail.trim().toLowerCase(),
+        active: true,
+        department: { workspace_id: req.user.workspace_id },
+        role: { org_id: req.user.org_id },
+      },
+      select: { id: true },
+    });
+    if (!viewer) return res.status(404).json({ error: 'Workspace member not found' });
+    const shared = await prisma.aiConversationShare.upsert({
+      where: { conversation_id_viewer_user_id: { conversation_id: conversation.id, viewer_user_id: viewer.id } },
+      create: {
+        conversation_id: conversation.id,
+        owner_user_id: req.user.user_id,
+        viewer_user_id: viewer.id,
+        org_id: req.user.org_id,
+        workspace_id: req.user.workspace_id,
+      },
+      update: { owner_user_id: req.user.user_id, org_id: req.user.org_id, workspace_id: req.user.workspace_id },
+      select: { id: true, viewer_user_id: true, created_at: true },
+    });
+    return res.status(201).json({ share: shared });
+  } catch (err) {
+    logInternalError('[ai] conversation share failed', err);
+    return res.status(500).json({ error: 'Could not share conversation' });
+  }
+}
+
+async function unshare(req, res) {
+  try {
+    const result = await prisma.aiConversationShare.deleteMany({
+      where: { conversation_id: req.params.id, viewer_user_id: req.params.viewerId, owner_user_id: req.user.user_id },
+    });
+    return result.count ? res.json({ revoked: true }) : res.status(404).json({ error: 'Share not found' });
+  } catch (err) {
+    logInternalError('[ai] conversation share revoke failed', err);
+    return res.status(500).json({ error: 'Could not revoke conversation share' });
+  }
+}
+
+async function sharedList(req, res) {
+  try {
+    const shares = await prisma.aiConversationShare.findMany({
+      where: { viewer_user_id: req.user.user_id, org_id: req.user.org_id, workspace_id: req.user.workspace_id },
+      select: { conversation: { select: { id: true, title: true, updated_at: true } } },
+      orderBy: { created_at: 'desc' },
+    });
+    return res.json({ conversations: shares.map(({ conversation }) => conversation) });
+  } catch (err) {
+    logInternalError('[ai] shared conversation list failed', err);
+    return res.status(500).json({ error: 'Could not load shared conversations' });
+  }
+}
+
+async function sharedRead(req, res) {
+  try {
+    const share = await prisma.aiConversationShare.findFirst({
+      where: {
+        conversation_id: req.params.id,
+        viewer_user_id: req.user.user_id,
+        org_id: req.user.org_id,
+        workspace_id: req.user.workspace_id,
+      },
+      include: { conversation: { include: { answers: { orderBy: { created_at: 'asc' } } } } },
+    });
+    if (!share) return res.status(404).json({ error: 'Shared conversation not found' });
+
+    const entries = share.conversation.answers;
+    const documentIds = entries.flatMap((entry) =>
+      Array.isArray(entry.sources) ? entry.sources.map((source) => source?.document_id) : []
+    );
+    const authorized = await getAuthorizedDocumentIds(prisma, req.user, documentIds);
+    const turns = entries.map((entry) => {
+      const sources = Array.isArray(entry.sources) ? entry.sources : [];
+      const safe = sources.length > 0 && sources.every((source) =>
+        typeof source?.document_id === 'string' && authorized.has(source.document_id)
+      );
+      return safe
+        ? { id: entry.id, query: entry.question, answer: entry.answer, sources, model: entry.model, has_answer: entry.has_answer }
+        : { id: entry.id, withheld: true };
+    });
+    return res.json({ conversation: { id: share.conversation.id, title: share.conversation.title }, turns });
+  } catch (err) {
+    logInternalError('[ai] shared conversation read failed', err);
+    return res.status(500).json({ error: 'Could not load shared conversation' });
+  }
+}
+
+module.exports = { list, create, rename, remove, share, unshare, sharedList, sharedRead };

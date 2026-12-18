@@ -351,8 +351,23 @@ model AiConversation {
   created_at   DateTime @default(now())
   updated_at   DateTime @default(now())
   answers      AiAnswerHistory[]
+  shares       AiConversationShare[]
 
   @@index([user_id, updated_at])
+}
+
+model AiConversationShare {
+  id             String   @id @default(uuid())
+  conversation_id String
+  owner_user_id  String
+  viewer_user_id String
+  org_id         String
+  workspace_id   String
+  created_at     DateTime @default(now())
+  conversation   AiConversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@unique([conversation_id, viewer_user_id])
+  @@index([viewer_user_id, workspace_id, created_at])
 }
 
 model RefreshToken {

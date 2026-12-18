@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   askQuestion, askSql, createConversation, deleteConversation, getAnswerHistory, getAskProgress,
-  getConversations, getQueryableDataSources, renameConversation,
+  getConversations, getQueryableDataSources, getSharedConversation, getSharedConversations, renameConversation, shareConversation,
 } from "../lib/apiClient";
 import { useAuth } from "../lib/AuthContext";
 import { hasPermission } from "../lib/nav";
@@ -84,15 +84,19 @@ export default function Ask() {
     (async () => {
       try {
         const result = await getConversations();
-        let available = result.conversations;
-        if (!available.length) {
+        let owned = result.conversations;
+        if (!owned.length) {
           const created = await createConversation();
-          available = [created.conversation];
+          owned = [created.conversation];
         }
+        const shared = canSearchDocuments
+          ? (await getSharedConversations()).conversations.map((item) => ({ ...item, shared: true }))
+          : [];
+        const available = [...owned, ...shared];
         if (!active) return;
         setConversations(available);
-        setConversationId(available[0].id);
-        const saved = await getAnswerHistory(available[0].id);
+        setConversationId(owned[0].id);
+        const saved = await getAnswerHistory(owned[0].id);
         if (active) setHistory(saved.entries.map(mapHistoryEntry));
       } catch (err) {
         if (active) setHistoryError(err.message);
@@ -103,7 +107,7 @@ export default function Ask() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [canSearchDocuments]);
 
   useEffect(() => {
     if (!canQueryData) return;
@@ -187,8 +191,16 @@ export default function Ask() {
     setHistoryError("");
     setHistory([]);
     try {
-      const saved = await getAnswerHistory(id);
-      setHistory(saved.entries.map(mapHistoryEntry));
+      const selected = conversations.find((item) => item.id === id);
+      if (selected?.shared) {
+        const shared = await getSharedConversation(id);
+        setHistory(shared.turns.map((turn) => turn.withheld
+          ? { id: turn.id, query: "Restricted turn", result: { error: "This turn is hidden because one or more cited sources are not available to you." } }
+          : { id: turn.id, query: turn.query, result: { answer: turn.answer, sources: turn.sources, model: turn.model, has_answer: turn.has_answer } }));
+      } else {
+        const saved = await getAnswerHistory(id);
+        setHistory(saved.entries.map(mapHistoryEntry));
+      }
       setPreview(null);
       setTextPreview(null);
       setVisualPreview(null);
@@ -217,7 +229,7 @@ export default function Ask() {
 
   async function renameCurrentConversation() {
     const current = conversations.find(({ id }) => id === conversationId);
-    if (!current || clearing || pending) return;
+    if (!current || current.shared || clearing || pending) return;
     const title = window.prompt("Conversation name", current.title);
     if (title == null || !title.trim()) return;
     setHistoryError("");
@@ -231,7 +243,7 @@ export default function Ask() {
   }
 
   async function deleteCurrentConversation() {
-    if (clearing || pending || !conversationId) return;
+    if (clearing || pending || !conversationId || conversations.find(({ id }) => id === conversationId)?.shared) return;
     if (!window.confirm("Delete this conversation and its saved turns? This cannot be undone.")) return;
     setClearing(true);
     setHistoryError("");
@@ -259,6 +271,19 @@ export default function Ask() {
     }
   }
 
+  async function shareCurrentConversation() {
+    if (clearing || pending || !conversationId || conversations.find(({ id }) => id === conversationId)?.shared) return;
+    const email = window.prompt("Workspace member email");
+    if (!email?.trim()) return;
+    setHistoryError("");
+    try {
+      await shareConversation(conversationId, email.trim());
+      window.alert("Conversation shared. Each answer checks source access when opened.");
+    } catch (err) {
+      setHistoryError(err.message);
+    }
+  }
+
   return (
     <PageTransition className="page-stack min-h-full max-w-4xl">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -268,10 +293,11 @@ export default function Ask() {
           <select id="conversation-select" className="form-control max-w-xs" value={conversationId}
             disabled={clearing || historyLoading || !conversations.length}
             onChange={(event) => openConversation(event.target.value)}>
-            {conversations.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+            {conversations.map((item) => <option key={item.id} value={item.id}>{item.shared ? `Shared: ${item.title}` : item.title}</option>)}
           </select>
           <Button type="button" variant="secondary" disabled={clearing || Boolean(pending)} onClick={newConversation}>New chat</Button>
           <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading} onClick={renameCurrentConversation}>Rename</Button>
+          {canSearchDocuments && <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading || conversations.find(({ id }) => id === conversationId)?.shared} onClick={shareCurrentConversation}>Share</Button>}
           <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading} onClick={deleteCurrentConversation}>Delete chat</Button>
         </div>
       </div>

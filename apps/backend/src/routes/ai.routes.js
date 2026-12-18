@@ -57,6 +57,10 @@ router.get('/conversations', requireAnyPermission('documents:search', 'data:quer
 router.post('/conversations', requireAnyPermission('documents:search', 'data:query'), conversations.create);
 router.patch('/conversations/:id', requireAnyPermission('documents:search', 'data:query'), conversations.rename);
 router.delete('/conversations/:id', requireAnyPermission('documents:search', 'data:query'), conversations.remove);
+router.post('/conversations/:id/shares', requirePermission('documents:search'), conversations.share);
+router.delete('/conversations/:id/shares/:viewerId', requirePermission('documents:search'), conversations.unshare);
+router.get('/shared-conversations', requirePermission('documents:search'), conversations.sharedList);
+router.get('/shared-conversations/:id', requirePermission('documents:search'), conversations.sharedRead);
 router.delete('/history', requireAnyPermission('documents:search', 'data:query'), aiController.clearAnswerHistory);
 
 // Upload and process a document (ingestion pipeline)
