@@ -78,6 +78,14 @@ export default function Ask() {
   );
 
   useEffect(() => {
+    const prompt = window.sessionStorage.getItem("ekip:ask-prompt");
+    if (prompt) {
+      window.sessionStorage.removeItem("ekip:ask-prompt");
+      setQuery(prompt);
+    }
+  }, []);
+
+  useEffect(() => {
     let active = true;
     getAnswerHistory()
       .then((result) => {

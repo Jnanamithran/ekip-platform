@@ -21,6 +21,7 @@ const {
   getDepartment,
   updateDepartment,
   deleteDepartment,
+  listKnowledgeGaps,
   queryAnalytics,
   retrievalAnalytics,
   listAuditLogs,
@@ -48,6 +49,7 @@ router.get('/evaluation-candidates', requirePermission('workspace:manage'), eval
 router.get('/evaluation-candidates/export', requirePermission('workspace:manage'), evaluationFeedback.exportApproved);
 router.patch('/evaluation-candidates/:id', requirePermission('workspace:manage'), evaluationFeedback.review);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
+router.get('/knowledge-gaps', requirePermission('workspace:manage'), listKnowledgeGaps);
 router.get('/analytics/retrieval', requirePermission('analytics:view'), retrievalAnalytics);
 router.post('/users', createUser);
 router.get('/users', requirePermission('users:manage'), listUsers);

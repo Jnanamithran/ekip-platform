@@ -289,3 +289,34 @@ def generate_comparison(query: str, chunks: List[RetrievedChunk], model: str = D
         "differences": verified_pairs("differences"),
         "conflicting_claims": verified_pairs("conflicting_claims"),
     }
+
+
+def rewrite_query(query: str, model: str = DEFAULT_MODEL) -> str:
+    """Return one short search rewrite without answering or adding new facts."""
+    prompt = json.dumps({"query": query}, ensure_ascii=False)
+    response = OLLAMA_CLIENT.chat(
+        model=model,
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "Rewrite the user's query as one concise search query. "
+                    "Preserve names, dates, quantities, and intent. Do not answer. "
+                    'Return JSON only: {"query":"..."}.'
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ],
+        format="json",
+        options={"temperature": 0, "num_predict": 96},
+    )
+    try:
+        payload = json.loads(response["message"]["content"])
+    except (KeyError, TypeError, json.JSONDecodeError):
+        return query
+    if not isinstance(payload, dict) or not isinstance(payload.get("query"), str):
+        return query
+    rewritten = re.sub(r"\s+", " ", payload["query"]).strip()
+    if not rewritten or len(rewritten) > 240 or rewritten.casefold() == query.strip().casefold():
+        return query
+    return rewritten

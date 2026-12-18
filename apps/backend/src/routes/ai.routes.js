@@ -6,6 +6,7 @@ const playground = require('../controllers/playground.controller');
 const permissionSimulator = require('../controllers/permissionSimulator.controller');
 const documentVersions = require('../controllers/documentVersions.controller');
 const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
+const prompts = require('../controllers/prompts.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
 const { PLAYGROUND_RUN, SIMULATE_ROLES, SIMULATE_USERS } = require('../utils/permissions');
 const {
@@ -30,6 +31,10 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+router.get('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.list);
+router.post('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.create);
+router.patch('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.update);
+router.delete('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.remove);
 router.post('/compare', requirePermission('documents:search'), queryLimiter, aiController.compareFiles);
 router.get('/index-scope', requirePermission('documents:search'), aiController.documentIndexScope);
 router.get('/documents/:id/versions', requirePermission('documents:search'), documentVersions.list);

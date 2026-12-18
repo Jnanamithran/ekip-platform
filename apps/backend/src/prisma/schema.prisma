@@ -363,6 +363,21 @@ model AiEvaluationFeedback {
   @@index([org_id, workspace_id, status, created_at])
 }
 
+model SavedPrompt {
+  id           String   @id @default(uuid())
+  user_id      String
+  org_id       String
+  workspace_id String
+  name         String
+  content      String
+  is_team      Boolean  @default(false)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  @@index([org_id, workspace_id, is_team, name])
+  @@index([user_id, updated_at])
+}
+
 model RetrievalTrace {
   id               String   @id @default(uuid())
   actor_id         String
