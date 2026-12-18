@@ -361,6 +361,7 @@ async function ask(req, res) {
       token: req.headers['x-ai-token'] || '',
       request_id: requestId,
       versioned_search: true,
+      verify_claim: req.body.verify_claim === true,
     };
 
     failureMessage = 'Failed to reach AI service';
@@ -415,6 +416,8 @@ async function ask(req, res) {
     }
     const sourceDocumentCount = new Set(sources.map((source) => source.filename)).size;
     const conflict = resp.data.conflict === true;
+    const claimStatus = ['supported', 'contradicted', 'not_found'].includes(resp.data.claim_status)
+      ? resp.data.claim_status : undefined;
     const answerSummary = conflict ? 'The cited versions disagree on the answer.'
       : sources.length
       ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${sourceDocumentCount} document${sourceDocumentCount === 1 ? '' : 's'}.`
@@ -444,6 +447,7 @@ async function ask(req, res) {
       has_answer: resp.data.has_answer,
       unsupported_sentences: resp.data.unsupported_sentences || [],
       ...(conflict && { conflict }),
+      ...(claimStatus && { claim_status: claimStatus }),
       answer_summary: answerSummary,
     });
     if (auditEntry) {
