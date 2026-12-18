@@ -9,6 +9,13 @@ const NAV_ITEMS = [
     permissions: ["documents:search", "data:query"],
   },
   {
+    label: "Prompt Library",
+    path: "/app/prompts",
+    section: "main",
+    icon: "clipboard",
+    permissions: ["documents:search", "data:query"],
+  },
+  {
     label: "RAG Playground",
     path: "/app/playground",
     section: "advanced",

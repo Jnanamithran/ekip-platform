@@ -1,0 +1,128 @@
+{
+  "reranker_model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+  "fixture": "tests/fixtures/demo_corpus",
+  "question_count": 11,
+  "supported_question_count": 6,
+  "unsupported_question_count": 5,
+  "recommended_thresholds": {
+    "RAG_MIN_RERANKER_SCORE": 6.62,
+    "RAG_MIN_RERANKER_MARGIN": 0.19
+  },
+  "recommended_metrics": {
+    "min_score": 6.62,
+    "min_margin": 0.19,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "true_positive": 6,
+    "false_positive": 0,
+    "true_negative": 5,
+    "false_negative": 0
+  },
+  "best_sweep_thresholds": {
+    "min_score": 6.625387191772461,
+    "min_margin": 0.19263076782226562,
+    "f1": 1.0
+  },
+  "questions": [
+    {
+      "id": "demo-01",
+      "category": "answerable",
+      "supported": true,
+      "top_score": 10.827211380004883,
+      "top_margin": 12.755440711975098,
+      "gold_rank": 1,
+      "gold_count": 1
+    },
+    {
+      "id": "demo-02",
+      "category": "answerable",
+      "supported": true,
+      "top_score": 8.87330150604248,
+      "top_margin": 0.31931591033935547,
+      "gold_rank": 1,
+      "gold_count": 1
+    },
+    {
+      "id": "demo-03",
+      "category": "answerable",
+      "supported": true,
+      "top_score": 7.582434177398682,
+      "top_margin": 4.030788898468018,
+      "gold_rank": 1,
+      "gold_count": 1
+    },
+    {
+      "id": "demo-04",
+      "category": "answerable",
+      "supported": true,
+      "top_score": 8.324884414672852,
+      "top_margin": 19.687545776367188,
+      "gold_rank": 1,
+      "gold_count": 1
+    },
+    {
+      "id": "demo-05",
+      "category": "answerable",
+      "supported": true,
+      "top_score": 6.625387191772461,
+      "top_margin": 4.725248456001282,
+      "gold_rank": 1,
+      "gold_count": 1
+    },
+    {
+      "id": "demo-06",
+      "category": "conflicting",
+      "supported": true,
+      "top_score": 9.684061050415039,
+      "top_margin": 0.19263076782226562,
+      "gold_rank": 1,
+      "gold_count": 2
+    },
+    {
+      "id": "demo-07",
+      "category": "unanswerable",
+      "supported": false,
+      "top_score": -3.29488468170166,
+      "top_margin": 0.037647247314453125,
+      "gold_rank": null,
+      "gold_count": 0
+    },
+    {
+      "id": "demo-08",
+      "category": "unanswerable",
+      "supported": false,
+      "top_score": 6.6086883544921875,
+      "top_margin": 4.9219970703125,
+      "gold_rank": null,
+      "gold_count": 0
+    },
+    {
+      "id": "demo-09",
+      "category": "unanswerable",
+      "supported": false,
+      "top_score": -0.6932117342948914,
+      "top_margin": 5.505080044269562,
+      "gold_rank": null,
+      "gold_count": 0
+    },
+    {
+      "id": "demo-10",
+      "category": "unanswerable",
+      "supported": false,
+      "top_score": -10.655075073242188,
+      "top_margin": 0.11407184600830078,
+      "gold_rank": null,
+      "gold_count": 0
+    },
+    {
+      "id": "demo-11",
+      "category": "unanswerable",
+      "supported": false,
+      "top_score": -6.178396701812744,
+      "top_margin": 0.3807344436645508,
+      "gold_rank": null,
+      "gold_count": 0
+    }
+  ]
+}

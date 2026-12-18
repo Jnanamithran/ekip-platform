@@ -26,6 +26,7 @@ import AccountSettings from "./pages/AccountSettings";
 import Analytics from "./pages/Analytics";
 import AuditLog from "./pages/AuditLog";
 import KnowledgeGaps from "./pages/KnowledgeGaps";
+import PromptLibrary from "./pages/PromptLibrary";
 import CompareFiles from "./pages/CompareFiles";
 
 function RequireAuth({ children }) {
@@ -84,6 +85,15 @@ function AppRoutes() {
           element={
             <RequirePermission path={ASK_PATH}>
               <Ask />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="prompts"
+          element={
+            <RequirePermission path="/app/prompts">
+              <PromptLibrary />
             </RequirePermission>
           }
         />

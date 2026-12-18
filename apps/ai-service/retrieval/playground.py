@@ -102,5 +102,9 @@ async def run_playground(query: str, rbac: RBACContext, caller: RBACContext, set
         "conflict": cited.conflict,
         "model": cited.model,
         "settings": settings,
+        "token_counts": {
+            "prompt": generated.prompt_tokens,
+            "output": generated.output_tokens,
+        },
         "timings_ms": {name: round(ms, 2) for name, ms in timings.items()},
     }

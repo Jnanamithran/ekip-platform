@@ -106,6 +106,11 @@ The `/ask` flow:
 5. Asks Ollama to select exact supporting quotations from the retrieved context.
 6. Extracts source markers into document/page citations.
 
+Sparse retrieval still uses per-query `rank_bm25` over authorized chunks. The
+Qdrant 1.20.0 persistent BM25 and native sparse-vector comparison is isolated
+in `apps/ai-service/benchmarks/sparse_index/`; production retrieval stays on
+the current path until that evaluation and its access-lifecycle checks pass.
+
 The text service returns only quotations that the backend can verify are
 present in the retrieved chunks; malformed or unsupported quotations produce
 an abstention. It does not return a generated paraphrase as factual prose.
@@ -188,8 +193,9 @@ document access versions on cache hits, including every context document.
 | `ekip_visual_documents` | Visual pages indexed before MaxSim | One 128-dimensional vector |
 
 Collections are created by their respective embedding services as needed.
-Payload indexes support access filters and document operations. Qdrant data is
-persisted by the Compose volume in the Docker setup.
+Keyword payload indexes support tenant, workspace, department, role, and
+document filters. Startup creates missing indexes on existing collections.
+Qdrant data is persisted by the Compose volume in the Docker setup.
 
 Visual search ranks new pages by Qdrant MaxSim. It divides the sum of the
 best per-query-token cosine matches by the query token count for reporting.
@@ -277,17 +283,43 @@ page-image previews.
 | `BACKEND_URL` | `http://localhost:5000` | Progress callback target |
 | `VISUAL_SERVICE_URL` | `http://localhost:8001` | Optional visual-service URL |
 | `AI_SERVICE_API_KEY` | private shared value | Authenticates backend-to-AI and text-to-visual requests |
+| `RAG_MIN_RERANKER_SCORE` | `6.62` | Minimum cross-encoder score from labeled question calibration |
+| `RAG_MIN_RERANKER_MARGIN` | `0.19` | Minimum top-two score gap from labeled question calibration |
 | `VISUAL_INGEST_SECONDS_PER_PAGE` | `10` | Seconds budgeted per PDF page for visual indexing |
 | `VISUAL_INGEST_TIMEOUT` | `600` | Maximum visual-ingestion request timeout in seconds |
 | `VISUAL_ASK_TIMEOUT` | `1800` | Visual-answer timeout, including initial model load |
 | `COLPALI_MODEL` | `vidore/colpali-v1.2` | Visual embedding model |
+| `VISUAL_DEVICE` | `auto` | `auto`, `cuda`, or `cpu`; CPU uses FP32 model inference |
 | `QWEN_MODEL` | `Qwen/Qwen2-VL-2B-Instruct` | Visual QA model |
 | `VISUAL_STORAGE` | `uploads/visual` | Rendered visual page storage |
 | `RENDER_DPI` | `150` | PDF rendering resolution |
 
+Text answers require reranker score `6.62` or higher, a top-two score gap of
+`0.19` or higher, and evidence that passes the exact-quote citation check.
+Low retrieval confidence or an unsupported draft permits one rewritten-query
+retry. The pipeline returns the unable-to-answer response if the retry remains
+low-confidence or lacks verified support. Thresholds were calibrated on the
+11-question synthetic demo set; see the [calibration report](../apps/ai-service/benchmarks/confidence/README.md).
+
 In Compose, service-to-service URLs use the Compose service names rather than
 `localhost`. See the [deployment handbook](10_Deployment_Handbook.md) for
 complete startup commands.
+
+### CPU and text-only fallback
+
+The visual service supports CPU inference with `VISUAL_DEVICE=cpu`. For a
+CPU-only Python installation, install the CPU build of PyTorch before the
+visual requirements, set that variable, and run the service with
+`uvicorn main:app --host 0.0.0.0 --port 8001` from
+`apps/ai-service-visual`. CPU inference uses FP32 and can be substantially
+slower and more memory intensive than the CUDA path. The default Compose image
+installs CUDA PyTorch and reserves an NVIDIA device; use a CPU-built local
+service when no NVIDIA runtime is available.
+
+The backend also runs text retrieval when visual pages are available. If the
+visual service fails and authorized text passages exist, the `/ask` response
+falls back to those passages. This text-only path depends on extracted text;
+it cannot answer content present only in page images.
 
 ## Run the text service locally
 

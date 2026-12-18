@@ -17,6 +17,8 @@ services:
       - VISUAL_INGEST_SECONDS_PER_PAGE=${VISUAL_INGEST_SECONDS_PER_PAGE:-10}
       - VISUAL_INGEST_TIMEOUT=${VISUAL_INGEST_TIMEOUT:-600}
       - PDF_SCANNED_PAGE_RATIO_THRESHOLD=${PDF_SCANNED_PAGE_RATIO_THRESHOLD:-0.30}
+      - RAG_MIN_RERANKER_SCORE=${RAG_MIN_RERANKER_SCORE:-6.62}
+      - RAG_MIN_RERANKER_MARGIN=${RAG_MIN_RERANKER_MARGIN:-0.19}
       - SQL_MODEL=${SQL_MODEL:-qwen2.5-coder:7b}
       - SQL_FEW_SHOT_EXAMPLES=${SQL_FEW_SHOT_EXAMPLES:-}
       - SQL_MAX_ROWS=${SQL_MAX_ROWS:-1000}
@@ -47,6 +49,7 @@ services:
       - QDRANT_URL=http://qdrant:6333
       - BACKEND_URL=http://backend:5000
       - VISUAL_MIN_SCORE=${VISUAL_MIN_SCORE:-0.5}
+      - VISUAL_DEVICE=${VISUAL_DEVICE:-auto}
       - AI_SERVICE_API_KEY=${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in the project root .env file}
       - HF_HOME=/mnt/hf-cache
       - USE_HUB_KERNELS=NO
@@ -92,6 +95,7 @@ services:
       - *backend_database_url
       - AI_SERVICE_URL=http://ai-service:8000
       - AI_SERVICE_API_KEY=${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in the project root .env file}
+      - RETRIEVAL_TRACE_RETENTION_DAYS=${RETRIEVAL_TRACE_RETENTION_DAYS:-30}
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in the project root .env file}
       - TOKEN_ENCRYPTION_KEY=${TOKEN_ENCRYPTION_KEY:?Set TOKEN_ENCRYPTION_KEY in the project root .env file}
       - OAUTH_STATE_SECRET=${OAUTH_STATE_SECRET:?Set OAUTH_STATE_SECRET in the project root .env file}
