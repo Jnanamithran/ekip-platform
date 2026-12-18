@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  askQuestion, askSql, createConversation, deleteConversation, getAnswerHistory, getAskProgress,
+  askQuestion, askSql, branchConversation, createConversation, deleteConversation, getAnswerHistory, getAskProgress,
   getConversations, getQueryableDataSources, renameConversation,
 } from "../lib/apiClient";
 import { useAuth } from "../lib/AuthContext";
@@ -64,6 +64,7 @@ export default function Ask() {
   const [history, setHistory] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [conversationId, setConversationId] = useState("");
+  const [branchSourceTurnId, setBranchSourceTurnId] = useState("");
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState("");
   const [clearing, setClearing] = useState(false);
@@ -76,7 +77,7 @@ export default function Ask() {
   const latestMessageRef = useRef(null);
   const database = canQueryData ? dataSources.find(({ id }) => id === sourceId) : undefined;
   const canSubmit = !pending && !clearing && !historyLoading && Boolean(
-    query.trim() && conversationId && (database || (canSearchDocuments && !sourceId))
+    query.trim() && conversationId && !(branchSourceTurnId && database) && (database || (canSearchDocuments && !sourceId))
   );
 
   useEffect(() => {
@@ -157,19 +158,30 @@ export default function Ask() {
   async function runQuery() {
     if (!canSubmit) return;
     const question = { id: crypto.randomUUID(), query: query.trim() };
-    setPending({ ...question, database });
+    const sourceTurnId = branchSourceTurnId;
+    setPending({ ...question, database, branching: Boolean(sourceTurnId) });
     setProcessingStage("Starting your search");
     setProgressError("");
     setQuery("");
 
     try {
+      let targetConversationId = conversationId;
+      if (sourceTurnId) {
+        const branched = await branchConversation(conversationId, sourceTurnId);
+        targetConversationId = branched.conversation.id;
+        setConversations((items) => [branched.conversation, ...items]);
+        setConversationId(targetConversationId);
+        setBranchSourceTurnId("");
+        const saved = await getAnswerHistory(targetConversationId);
+        setHistory(saved.entries.map(mapHistoryEntry));
+      }
       if (database) {
-        const sqlResult = await askSql(question.query, database.id, conversationId);
+        const sqlResult = await askSql(question.query, database.id, targetConversationId);
         setHistory((entries) => [...entries, {
           ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
         }]);
       } else {
-        const result = await askQuestion(question.query, question.id, conversationId);
+        const result = await askQuestion(question.query, question.id, targetConversationId);
         setHistory((entries) => [...entries, { ...question, id: result.history_id || question.id, result }]);
       }
     } catch (err) {
@@ -183,6 +195,7 @@ export default function Ask() {
   async function openConversation(id) {
     if (clearing || pending || id === conversationId) return;
     setConversationId(id);
+    setBranchSourceTurnId("");
     setHistoryLoading(true);
     setHistoryError("");
     setHistory([]);
@@ -207,6 +220,7 @@ export default function Ask() {
       const created = await createConversation();
       setConversations((items) => [created.conversation, ...items]);
       setConversationId(created.conversation.id);
+      setBranchSourceTurnId("");
       setHistory([]);
     } catch (err) {
       setHistoryError(err.message);
@@ -241,12 +255,14 @@ export default function Ask() {
       if (remaining.length) {
         setConversations(remaining);
         setConversationId(remaining[0].id);
+        setBranchSourceTurnId("");
         const saved = await getAnswerHistory(remaining[0].id);
         setHistory(saved.entries.map(mapHistoryEntry));
       } else {
         const created = await createConversation();
         setConversations([created.conversation]);
         setConversationId(created.conversation.id);
+        setBranchSourceTurnId("");
         setHistory([]);
       }
       setPreview(null);
@@ -286,6 +302,16 @@ export default function Ask() {
               <div className="max-w-[85%] self-end rounded-lg border border-line bg-subtle px-4 py-3">
                 <p className="mb-1 text-xs wrap-anywhere text-muted">{entry.sourceName ?? (isSql ? "Database" : "Documents")}</p>
                 <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">{entry.query}</p>
+                {!isSql && entry.result && !entry.result.error && (
+                  <button type="button" className="mt-2 text-xs text-muted underline"
+                    disabled={Boolean(pending) || clearing}
+                    onClick={() => {
+                      setBranchSourceTurnId(entry.id);
+                      setQuery(entry.query);
+                    }}>
+                    Edit and branch from here
+                  </button>
+                )}
               </div>
               {"sqlResult" in entry ? (
                 <SqlAnswerResult result={entry.sqlResult} />
@@ -345,6 +371,12 @@ export default function Ask() {
             placeholder="Ask a question…"
             className="form-control w-full resize-none"
           />
+          {branchSourceTurnId && (
+            <div className="flex items-center justify-between gap-3 text-xs text-muted">
+              <p role="status">Asking will create a branch. The original conversation stays saved.</p>
+              <button type="button" className="underline" onClick={() => setBranchSourceTurnId("")}>Cancel branch</button>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-3">
             <label className="flex min-w-0 items-center gap-2 text-sm text-muted">
               <span className="shrink-0">Search in</span>

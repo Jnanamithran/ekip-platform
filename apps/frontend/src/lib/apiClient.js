@@ -228,6 +228,12 @@ export async function deleteConversation(conversationId) {
     return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId), { method: 'DELETE' });
 }
 
+export async function branchConversation(conversationId, turnId) {
+    return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId) + '/branches', {
+        method: 'POST', body: JSON.stringify({ turn_id: turnId }),
+    });
+}
+
 export async function clearAnswerHistory() {
     return apiFetch('/ai/history', { method: 'DELETE' });
 }
