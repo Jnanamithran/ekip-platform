@@ -348,11 +348,16 @@ model AiConversation {
   org_id       String?
   workspace_id String?
   title        String   @default("New conversation")
+  parent_conversation_id String?
+  branched_from_turn_id  String?
   created_at   DateTime @default(now())
   updated_at   DateTime @default(now())
   answers      AiAnswerHistory[]
+  parent       AiConversation?  @relation("ConversationBranches", fields: [parent_conversation_id], references: [id], onDelete: SetNull)
+  branches     AiConversation[] @relation("ConversationBranches")
 
   @@index([user_id, updated_at])
+  @@index([parent_conversation_id])
 }
 
 model RefreshToken {

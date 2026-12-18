@@ -55,6 +55,7 @@ router.get('/ask/progress/:requestId', requirePermission('documents:search'), ai
 router.get('/history', requireAnyPermission('documents:search', 'data:query'), aiController.listAnswerHistory);
 router.get('/conversations', requireAnyPermission('documents:search', 'data:query'), conversations.list);
 router.post('/conversations', requireAnyPermission('documents:search', 'data:query'), conversations.create);
+router.post('/conversations/:id/branches', requireAnyPermission('documents:search', 'data:query'), conversations.branch);
 router.patch('/conversations/:id', requireAnyPermission('documents:search', 'data:query'), conversations.rename);
 router.delete('/conversations/:id', requireAnyPermission('documents:search', 'data:query'), conversations.remove);
 router.delete('/history', requireAnyPermission('documents:search', 'data:query'), aiController.clearAnswerHistory);
