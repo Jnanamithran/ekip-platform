@@ -39,6 +39,8 @@ class PageContent(BaseModel):
     char_count: int = 0
     sheet_name: Optional[str] = None
     cell_range: Optional[str] = None
+    # PDF word rectangles normalized to page bounds: [x0, y0, x1, y1].
+    word_boxes: Optional[List[List[float]]] = None
     routing_method: Literal["text", "ocr", "visual"] = "text"
     routing_warning: Optional[str] = None
     tables: List[ExtractedTable] = Field(default_factory=list)

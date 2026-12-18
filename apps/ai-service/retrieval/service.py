@@ -77,6 +77,8 @@ def _dense_search(
                 score       = hit.score,
                 sheet_name  = p.get("sheet_name"),
                 cell_range  = p.get("cell_range"),
+                coordinates = p.get("coordinates"),
+                word_coordinates = p.get("word_coordinates"),
                 source      = "dense",
             )
         )

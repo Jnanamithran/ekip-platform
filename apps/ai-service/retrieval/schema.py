@@ -59,4 +59,6 @@ class RetrievedChunk(BaseModel):
     score: float                 # BM25 relevance score for this query
     sheet_name: str | None = None
     cell_range: str | None = None
+    coordinates: list[float] | None = None
+    word_coordinates: list[list[float]] | None = None
     source: str = "sparse"       # will matter once Step 6 fuses with "dense"

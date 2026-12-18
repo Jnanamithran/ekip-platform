@@ -28,6 +28,8 @@ class Chunk(BaseModel):
     char_count: int = 0
     sheet_name: Optional[str] = None
     cell_range: Optional[str] = None
+    coordinates: Optional[list[float]] = None
+    word_coordinates: Optional[list[list[float]]] = None
 
     def model_post_init(self, __context) -> None:
         self.word_count = len(self.text.split())

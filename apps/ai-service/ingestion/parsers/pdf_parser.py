@@ -186,6 +186,7 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
             routing_method = "text"
             routing_warning = None
             tables = []
+            hidden_on_page = False
             try:
                 visible_text, hidden_on_page = _visible_page_text(page)
                 tables = _extract_tables(page, page_num, visible_text)
@@ -208,6 +209,21 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
                 routing_method = "visual"
                 routing_warning = "Page text extraction failed; visual indexing selected."
 
+            word_boxes = None
+            if page.rotation == 0 and not hidden_on_page and len(text) >= SCANNED_DOC_CHAR_THRESHOLD:
+                words = page.get_text("words")
+                rect = page.rect
+                word_boxes = [
+                    [
+                        max(0.0, (word[0] - rect.x0) / rect.width),
+                        max(0.0, (word[1] - rect.y0) / rect.height),
+                        min(1.0, (word[2] - rect.x0) / rect.width),
+                        min(1.0, (word[3] - rect.y0) / rect.height),
+                    ]
+                    for word in words
+                ] or None
+                if word_boxes and len(word_boxes) != len(text.split()):
+                    word_boxes = None
             if len(text) < SCANNED_DOC_CHAR_THRESHOLD:
                 if has_page_content:
                     scanned_page_count += 1
@@ -231,6 +247,7 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
                 text=text,
                 routing_method=routing_method,
                 routing_warning=routing_warning,
+                word_boxes=word_boxes,
                 tables=tables,
             ))
     finally:

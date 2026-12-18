@@ -47,7 +47,8 @@ def test_search_stays_responsive_during_staged_ingestion(monkeypatch):
     monkeypatch.setattr(main, "AI_SERVICE_API_KEY", service_key)
     seed = SimpleNamespace(
         document_id=str(uuid4()), filename="published.txt", file_type="txt", page_num=1,
-        chunk_index=0, text="Published search result", sheet_name=None, cell_range=None, chunk_id=str(uuid4()),
+        chunk_index=0, text="Published search result", sheet_name=None, cell_range=None, coordinates=None,
+        chunk_id=str(uuid4()),
     )
     embeddings_service.embed_and_upsert(
         [seed], RBACMetadata(

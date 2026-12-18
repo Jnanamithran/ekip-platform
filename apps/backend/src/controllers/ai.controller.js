@@ -463,6 +463,7 @@ async function ask(req, res) {
       source_num: s.source_num ?? null,
       ...(s.sheet_name && { sheet_name: s.sheet_name }),
       ...(s.cell_range && { cell_range: s.cell_range }),
+      ...(Array.isArray(s.coordinates) && s.coordinates.length === 4 && { coordinates: s.coordinates }),
       excerpt: s.excerpt,
       type: s.type || 'text',
     }));
@@ -1991,7 +1992,7 @@ async function getDocumentPageImage(req, res) {
         ...documentAccessWhere(req.user),
         ...edition,
       },
-      select: { id: true, index_version: true },
+      select: { id: true, index_version: true, filename: true, file_type: true, storage_key: true },
     });
     if (!document) {
       return res.status(404).json({
@@ -2005,22 +2006,45 @@ async function getDocumentPageImage(req, res) {
       'visual',
       `${id}${version ? `_${version}` : ''}_page${pageNum}.jpg`
     );
-    await fs.access(imagePath);
+    try {
+      await fs.access(imagePath);
+      res.set({
+        'Content-Type': 'image/jpeg',
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      return res.sendFile(imagePath, (err) => {
+        if (!err) {
+          void audit.log(req, 'document.page_image', { type: 'document', id }, { page: pageNum });
+        } else if (!res.headersSent) {
+          res.status(err.statusCode === 404 ? 404 : 500).json({ error: 'Failed to load page image' });
+        }
+      });
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
 
+    if (document.file_type !== 'pdf' || !document.storage_key) {
+      return res.status(404).json({ error: 'No rendered page image for this document/page.' });
+    }
+    const form = new FORM_DATA();
+    form.append('file', await fs.readFile(storedDocumentPath(document.storage_key)), {
+      filename: document.filename,
+      contentType: DOCUMENT_MIME_TYPES.pdf,
+    });
+    form.append('page_num', String(pageNum));
+    const response = await axios.post(`${AI_SERVICE_URL}/preview/pdf-page-image`, form, {
+      headers: { ...form.getHeaders(), ...AI_SERVICE_HEADERS },
+      responseType: 'arraybuffer',
+      timeout: 60 * 1000,
+    });
     res.set({
       'Content-Type': 'image/jpeg',
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     });
-    res.sendFile(imagePath, (err) => {
-      if (!err) {
-        void audit.log(req, 'document.page_image', { type: 'document', id }, { page: pageNum });
-      } else if (!res.headersSent) {
-        res.status(err.statusCode === 404 ? 404 : 500).json({
-          error: 'Failed to load page image',
-        });
-      }
-    });
+    void audit.log(req, 'document.page_image', { type: 'document', id }, { page: pageNum });
+    return res.send(Buffer.from(response.data));
   } catch (err) {
     if (err.code === 'ENOENT') {
       return res.status(404).json({
