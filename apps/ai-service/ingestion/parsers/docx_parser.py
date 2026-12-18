@@ -8,6 +8,8 @@ input consistent with PDF's page-based structure.
 
 from docx import Document
 from docx.oxml.ns import qn
+from docx.table import Table
+from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 from ..schema import IngestResult, PageContent, FileType
 
@@ -48,19 +50,21 @@ def parse_docx(file_path: str, filename: str) -> IngestResult:
                     parts.append(run.text)
         return "".join(parts)
 
-    # Include table content too — tables often carry key data (specs, pricing)
-    paragraphs = [text for p in doc.paragraphs if (text := visible_paragraph(p).strip())]
-
-    for table in doc.tables:
-        for row in table.rows:
-            cells = ["\n".join(visible_paragraph(p) for p in cell.paragraphs).strip() for cell in row.cells]
-            row_text = " | ".join(filter(None, cells))
-            if row_text:
-                paragraphs.append(row_text)
+    # Keep tables between paragraphs in source order so section context stays valid.
+    content = []
+    for element in doc.iter_inner_content():
+        if isinstance(element, Paragraph):
+            if text := visible_paragraph(element).strip():
+                content.append(text)
+        elif isinstance(element, Table):
+            for row in element.rows:
+                cells = ["\n".join(visible_paragraph(p) for p in cell.paragraphs).strip() for cell in row.cells]
+                if row_text := " | ".join(filter(None, cells)):
+                    content.append(row_text)
 
     pages = []
-    for i in range(0, len(paragraphs), PARAGRAPHS_PER_BLOCK):
-        block = paragraphs[i : i + PARAGRAPHS_PER_BLOCK]
+    for i in range(0, len(content), PARAGRAPHS_PER_BLOCK):
+        block = content[i : i + PARAGRAPHS_PER_BLOCK]
         block_text = "\n".join(block)
         page_num = (i // PARAGRAPHS_PER_BLOCK) + 1
         pages.append(PageContent(page_num=page_num, text=block_text))

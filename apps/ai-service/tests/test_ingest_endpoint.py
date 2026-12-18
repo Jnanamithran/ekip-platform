@@ -203,11 +203,12 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
         ("Current Inventory", 2), ("Current Inventory", 4), ("Archive", 4),
     ]
     chunks = chunk_document(result, "xlsx-doc")
-    assert embeddings_service.embed_and_upsert(chunks, rbac) == 4
+    assert embeddings_service.embed_and_upsert(chunks, rbac) == 5
 
     client.upsert.assert_called_once()
     points = client.upsert.call_args.kwargs["points"]
     assert [(point.payload["sheet_name"], point.payload["page_num"]) for point in points] == [
+        ("Current Inventory", 2),
         ("Current Inventory", 2),
         ("Current Inventory", 2),
         ("Current Inventory", 4),
@@ -216,7 +217,7 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
     assert {point.payload["index_version"] for point in points} == {"xlsx-doc"}
 
     version = "b5cdc6f5-3efb-4d8f-8314-bf03f8dd093f"
-    assert embeddings_service.embed_and_upsert(chunks, rbac, index_version=version) == 4
+    assert embeddings_service.embed_and_upsert(chunks, rbac, index_version=version) == 5
     replacement = client.upsert.call_args.kwargs["points"]
     assert {point.payload["index_version"] for point in replacement} == {version}
     assert {point.id for point in replacement}.isdisjoint(point.id for point in points)
@@ -661,7 +662,7 @@ def test_ingest_rejects_empty_content_when_visual_index_is_unavailable(monkeypat
         empty_document,
     )
     monkeypatch.setattr(main, 'report_progress', fake_report_progress)
-    monkeypatch.setattr(main, 'chunk_document', lambda result, document_id: [])
+    monkeypatch.setattr(main, 'chunk_document', lambda result, document_id, **kwargs: [])
 
     response = TestClient(main.app).post(
         '/ingest',
@@ -686,6 +687,7 @@ def test_ingest_rejects_empty_content_when_visual_index_is_unavailable(monkeypat
 def test_ingest_large_document_upserts_in_batches(monkeypatch, time_out_second_batch):
     service_key = 'test-service-key-12345678901234567890'
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
+    monkeypatch.setattr(main, 'CHUNKING_STRATEGY', 'sliding')
 
     async def fake_report_progress(*args, **kwargs):
         pass
