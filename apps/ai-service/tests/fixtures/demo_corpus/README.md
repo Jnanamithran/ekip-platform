@@ -6,6 +6,8 @@ The 17 synthetic documents span PDF, DOCX, XLSX and TXT. North and South each ha
 
 The question set uses the North Main Employee viewer. Each answerable question names its expected answer and source. The XLSX source is row 2 on the `Crates` sheet. [Question set](questions.json)
 
+Workspace managers can review opted-in answer feedback in **Evaluation Candidates**. Approval requires rewriting the note as a synthetic question, expected answer or behavior, and fixture document slugs. Export returns only approved synthetic questions; append those entries to `questions` here after confirming every slug and phrase refers to demo-corpus content. The export contains no original question, answer, citations, or submitter identity. Run the documented evaluation command after updating the fixture.
+
 | Cases | Expected result |
 | --- | --- |
 | `demo-01`–`demo-05` | Answer with the labeled evidence from all four file types. The January and June remote-work questions cite their respective DOCX revisions. |

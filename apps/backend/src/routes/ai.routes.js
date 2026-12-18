@@ -6,6 +6,7 @@ const playground = require('../controllers/playground.controller');
 const permissionSimulator = require('../controllers/permissionSimulator.controller');
 const documentVersions = require('../controllers/documentVersions.controller');
 const conversations = require('../controllers/conversations.controller');
+const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
 const prompts = require('../controllers/prompts.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
 const { PLAYGROUND_RUN, SIMULATE_ROLES, SIMULATE_USERS } = require('../utils/permissions');
@@ -70,6 +71,8 @@ router.post('/conversations/:id/shares', requirePermission('documents:search'), 
 router.delete('/conversations/:id/shares/:viewerId', requirePermission('documents:search'), conversations.unshare);
 router.get('/shared-conversations', requirePermission('documents:search'), conversations.sharedList);
 router.get('/shared-conversations/:id', requirePermission('documents:search'), conversations.sharedRead);
+router.post('/history/:historyId/rating', requirePermission('documents:search'), evaluationFeedback.rate);
+router.post('/history/:historyId/feedback', requirePermission('documents:search'), evaluationFeedback.submit);
 router.delete('/history', requireAnyPermission('documents:search', 'data:query'), aiController.clearAnswerHistory);
 
 // Upload and process a document (ingestion pipeline)

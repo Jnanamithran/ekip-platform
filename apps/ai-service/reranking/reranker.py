@@ -136,6 +136,10 @@ def rerank(
                 filename    = chunk.filename,
                 page_num    = chunk.page_num,
                 text        = chunk.text,
+                parent_id   = chunk.parent_id,
+                parent_text = chunk.parent_text,
+                section_title = chunk.section_title,
+                structure_type = chunk.structure_type,
                 context     = chunk.context,
                 score       = float(score),   # cross-encoder logit replaces RRF score
                 sheet_name  = chunk.sheet_name,
