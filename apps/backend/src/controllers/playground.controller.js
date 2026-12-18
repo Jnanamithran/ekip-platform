@@ -147,7 +147,10 @@ async function run(req, res) {
         created_at: createdAt,
       } }),
     ]);
-    return res.set('Cache-Control', 'no-store').json({ id: traceId, query, created_at: createdAt, ...trace });
+    const publicTrace = Object.fromEntries(
+      Object.entries(trace).filter(([key]) => key !== 'context_document_versions')
+    );
+    return res.set('Cache-Control', 'no-store').json({ id: traceId, query, created_at: createdAt, ...publicTrace });
   } catch (error) {
     const status = error.response?.status;
     if (status === 422) return res.status(400).json({ error: 'Check the playground tuning limits' });
