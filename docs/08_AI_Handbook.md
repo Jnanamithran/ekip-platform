@@ -60,9 +60,10 @@ the accelerator with indexing and can acquire it between page embeddings.
 
 The text service accepts PDF, DOCX, XLSX, and TXT. The detector checks file
 type signatures in addition to the filename extension. Parsers extract page
-or sheet content; PDF pages with little native text can use EasyOCR. Image-only
-PDFs remain eligible for visual indexing even when OCR successfully extracts
-text, so those documents can be searched by both text and visual content.
+or sheet content. Each PDF page records a route: native text, EasyOCR, or visual
+indexing. Pages with little native text try EasyOCR first; only unresolved
+pages go to ColPali. The ingest response returns page route and outcome, and
+the document stage records a compact per-page routing summary.
 
 PDF tables are extracted into cell rows and Markdown. Each table records its
 page and PDF point-space bounding box; table text is removed from the prose
@@ -90,9 +91,11 @@ metadata and access-control payload fields.
 
 PDF extraction omits nonpainting and fully transparent text. DOCX extraction respects hidden runs and their styles. XLSX extraction skips hidden sheets, rows, columns, and values with the hide-all number format. Ingestion reports these omissions and removes recognizable model-directed instructions while retaining normal document procedures. Re-index previously uploaded files to apply parser-level filtering to their stored chunks.
 
-For scanned/image-based PDFs, the AI service can forward the file to the visual
-service's `POST /visual/ingest`. Visual indexing failures are logged and do
-not necessarily prevent text ingestion from completing.
+For scanned/image-based PDFs, the AI service sends only visual-routed page
+numbers to `POST /visual/ingest`. The visual service indexes pages independently
+and returns indexed and failed page numbers. Failures appear in the document
+stage and response; text and OCR pages remain indexed when visual page handling
+fails.
 
 ### Answering
 
