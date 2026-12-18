@@ -608,7 +608,7 @@ async def run_text_pipeline(
             'page': c.page_num,
             'source_num': c.source_num,
             'sheet_name': c.sheet_name,
-            'cell_range': c.cell_range,
+            'cell_range': getattr(c, 'cell_range', None),
             'excerpt': c.chunk_text,
             'type': 'text',
             **({'version_number': rbac.index_scope.editions.get(c.document_id)} if rbac.index_scope else {}),
