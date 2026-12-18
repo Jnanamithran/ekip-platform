@@ -39,6 +39,8 @@ router.patch(
 );
 const playgroundPermissions = [requirePermission('documents:search'), requirePermission(PLAYGROUND_RUN)];
 router.get('/playground/options', ...playgroundPermissions, playground.options);
+router.get('/playground/traces', ...playgroundPermissions, playground.listTraces);
+router.get('/playground/traces/:id', ...playgroundPermissions, playground.getTrace);
 router.post('/playground', ...playgroundPermissions, queryLimiter, playground.run);
 router.post('/playground/authorize-context', ...playgroundPermissions, playground.authorizeContext);
 const simulatorPermissions = [requirePermission('documents:search'), requireAnyPermission(SIMULATE_ROLES, SIMULATE_USERS)];
