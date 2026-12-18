@@ -293,7 +293,7 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
     for repeat in range(1, repeats + 1):
         rows = []
         for case in fixture["questions"]:
-            trace = {}
+            trace = {"raw": [], "ranked": [], "context": []}
             original_rank = pipeline.rerank
             original_generate = pipeline.generate_answer
 
