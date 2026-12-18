@@ -996,8 +996,8 @@ async def preview(
 ):
     filename = os.path.basename((file.filename or 'upload').replace('\\', '/'))
     file_type = Path(filename).suffix.lower()
-    if file_type not in {'.docx', '.xlsx', '.txt'}:
-        raise HTTPException(status_code=415, detail='Preview supports DOCX, XLSX, and TXT files')
+    if file_type not in {'.docx', '.xlsx', '.csv', '.txt'}:
+        raise HTTPException(status_code=415, detail='Preview supports DOCX, XLSX, CSV, and TXT files')
 
     content = await file.read(50 * 1024 * 1024 + 1)
     if len(content) > 50 * 1024 * 1024:
