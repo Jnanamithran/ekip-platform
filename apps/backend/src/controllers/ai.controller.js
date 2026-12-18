@@ -313,7 +313,6 @@ async function ask(req, res) {
     await prisma.aiRequestProgress.create({
       data: {
         request_id: requestId,
-        conversation_id: conversation.id,
         user_id: req.user.user_id,
         stage: 'Starting your search',
       },

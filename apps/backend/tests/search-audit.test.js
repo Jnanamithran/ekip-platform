@@ -1,6 +1,11 @@
 jest.mock('axios');
 jest.mock('@prisma/client', () => ({
   PrismaClient: jest.fn().mockReturnValue({
+    aiConversation: {
+      create: jest.fn().mockResolvedValue({ id: 'conversation-1' }),
+      findFirst: jest.fn().mockResolvedValue({ id: 'conversation-1' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
     aiAnswerHistory: { create: jest.fn() },
     document: { findMany: jest.fn() },
@@ -28,12 +33,18 @@ function response() {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  prisma.aiConversation.create.mockResolvedValue({ id: 'conversation-1' });
+  prisma.aiConversation.findFirst.mockResolvedValue({ id: 'conversation-1' });
+  prisma.aiConversation.updateMany.mockResolvedValue({ count: 1 });
   prisma.$transaction.mockImplementation((read) => read(prisma));
   prisma.user.findUnique.mockResolvedValue({
     id: 'user', active: true, role_id: 'owner-role', department_id: 'department',
     role: { scope: 'organization', permissions: [] },
     department: { workspace_id: 'workspace', workspace: { org_id: 'org', organization: { owner_user_id: 'user' } } },
   });
+  prisma.aiConversation.create.mockResolvedValue({ id: 'conversation-1' });
+  prisma.aiConversation.findFirst.mockResolvedValue({ id: 'conversation-1' });
+  prisma.aiConversation.updateMany.mockResolvedValue({ count: 1 });
   prisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history' });
   prisma.document.findMany.mockResolvedValue([
     { id: 'doc-a', access_version: 1 },
