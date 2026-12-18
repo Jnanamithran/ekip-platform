@@ -1,20 +1,30 @@
+import { useCallback, useEffect, useState } from "react";
 import PageTransition from "../components/motion/PageTransition";
 import Card from "../components/ui/Card";
+import StatusBanner from "../components/ui/StatusBanner";
 import QueryActivityChart from "../components/dashboard/QueryActivityChart";
-import { useEffect, useState } from "react";
 import { getRetrievalAnalytics } from "../lib/apiClient";
 
 function RetrievalTraceMetrics() {
   const [data, setData] = useState([]);
   const [error, setError] = useState("");
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setError("");
     let active = true;
     getRetrievalAnalytics()
-      .then((result) => { if (active) setData(result.data || []); })
-      .catch((failure) => { if (active) setError(failure.message); });
-    return () => { active = false; };
+      .then((result) => {
+        if (active) setData(result.data || []);
+      })
+      .catch((failure) => {
+        if (active) setError(failure.message);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
+
+  useEffect(() => load(), [load]);
 
   const total = data.reduce((sum, day) => sum + day.count, 0);
   const averageLatency = total
@@ -25,25 +35,61 @@ function RetrievalTraceMetrics() {
 
   return (
     <Card className="p-5">
-      <h2 className="text-base font-semibold text-content">Retrieval traces</h2>
-      <p className="mt-1 text-sm text-muted">Last seven days, within your analytics access scope.</p>
-      {error ? <p role="alert" className="mt-3 text-sm text-danger">Failed to load trace metrics: {error}</p> : (
+      <h2 className="text-sm font-semibold text-content">Retrieval traces</h2>
+      <p className="mt-0.5 text-xs text-secondary">
+        Last seven days, within your analytics access scope.
+      </p>
+      {error ? (
+        <StatusBanner
+          tone="error"
+          title="Failed to load trace metrics"
+          message={error}
+          onRetry={load}
+          className="mt-4"
+        />
+      ) : (
         <>
           <dl className="mt-4 grid gap-3 sm:grid-cols-4">
-            <div><dt className="text-xs text-muted">Queries</dt><dd className="text-lg font-semibold">{total}</dd></div>
-            <div><dt className="text-xs text-muted">Average latency</dt><dd className="text-lg font-semibold">{averageLatency} ms</dd></div>
-            <div><dt className="text-xs text-muted">Prompt tokens</dt><dd className="text-lg font-semibold">{promptTokens.toLocaleString()}</dd></div>
-            <div><dt className="text-xs text-muted">Output tokens</dt><dd className="text-lg font-semibold">{outputTokens.toLocaleString()}</dd></div>
+            {[
+              { label: "Queries", value: total },
+              { label: "Average latency", value: `${averageLatency} ms` },
+              { label: "Prompt tokens", value: promptTokens.toLocaleString() },
+              { label: "Output tokens", value: outputTokens.toLocaleString() },
+            ].map((item) => (
+              <div key={item.label} className="rounded-lg border border-line bg-rail p-3">
+                <dt className="text-[11px] font-medium text-muted">{item.label}</dt>
+                <dd className="mt-1 font-mono text-lg font-semibold tabular-nums text-content">
+                  {item.value}
+                </dd>
+              </div>
+            ))}
           </dl>
-          <div className="mt-5 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead><tr className="border-b border-line text-xs text-muted"><th className="py-2">Date (UTC)</th><th>Queries</th><th>Avg latency</th><th>Prompt tokens</th><th>Output tokens</th></tr></thead>
-              <tbody>{data.map((day) => (
-                <tr key={day.date} className="border-b border-line last:border-0">
-                  <td className="py-2">{day.date}</td><td>{day.count}</td><td>{day.avg_latency_ms} ms</td>
-                  <td>{day.prompt_tokens?.toLocaleString() ?? "—"}</td><td>{day.output_tokens?.toLocaleString() ?? "—"}</td>
+          <div className="mt-5 overflow-x-auto rounded-lg border border-line">
+            <table className="w-full text-left text-[13px]">
+              <thead className="border-b border-line bg-rail text-[11px] uppercase tracking-wider text-muted">
+                <tr>
+                  <th className="px-3.5 py-2.5 font-medium">Date (UTC)</th>
+                  <th className="px-3.5 py-2.5 font-medium">Queries</th>
+                  <th className="px-3.5 py-2.5 font-medium">Avg latency</th>
+                  <th className="px-3.5 py-2.5 font-medium">Prompt tokens</th>
+                  <th className="px-3.5 py-2.5 font-medium">Output tokens</th>
                 </tr>
-              ))}</tbody>
+              </thead>
+              <tbody className="divide-y divide-line font-mono text-xs tabular-nums">
+                {data.map((day) => (
+                  <tr key={day.date} className="hover:bg-subtle/60">
+                    <td className="px-3.5 py-2.5 text-content">{day.date}</td>
+                    <td className="px-3.5 py-2.5 text-content">{day.count}</td>
+                    <td className="px-3.5 py-2.5 text-secondary">{day.avg_latency_ms} ms</td>
+                    <td className="px-3.5 py-2.5 text-secondary">
+                      {day.prompt_tokens?.toLocaleString() ?? "—"}
+                    </td>
+                    <td className="px-3.5 py-2.5 text-secondary">
+                      {day.output_tokens?.toLocaleString() ?? "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
             </table>
           </div>
         </>
@@ -52,15 +98,21 @@ function RetrievalTraceMetrics() {
   );
 }
 
-export default function Analytics() {
-  return (
-    <PageTransition className="page-stack max-w-5xl">
-      <div className="page-heading">
-        <h1 className="text-2xl font-semibold tracking-tight text-content">Analytics</h1>
-        <p className="text-sm text-muted">Organization search activity over the last seven days.</p>
-      </div>
+export default function Analytics({ embedded = false }) {
+  const content = (
+    <div className="page-stack max-w-5xl">
+      {!embedded && (
+        <div className="page-heading">
+          <h1 className="text-2xl font-semibold tracking-tight text-content">Analytics</h1>
+          <p className="text-sm text-secondary">
+            Organization search activity over the last seven days.
+          </p>
+        </div>
+      )}
       <QueryActivityChart />
       <RetrievalTraceMetrics />
-    </PageTransition>
+    </div>
   );
+
+  return embedded ? content : <PageTransition>{content}</PageTransition>;
 }

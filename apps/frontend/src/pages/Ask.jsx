@@ -1,28 +1,54 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
-  askQuestion, askSql, branchConversation, classifyQuestionRoute, createConversation, deleteConversation,
-  getAnswerHistory, getAskProgress,
-  getConversations, getQueryableDataSources, getSavedPrompts, renameConversation,
-  getSharedConversation, getSharedConversations, shareConversation,
+  ArrowUp,
+  ChevronDown,
+  Database,
+  FileText,
+  GitBranch,
+  Loader2,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Users,
+} from "lucide-react";
+import {
+  askQuestion,
+  askSql,
+  branchConversation,
+  classifyQuestionRoute,
+  createConversation,
+  deleteConversation,
+  getAnswerHistory,
+  getAskProgress,
+  getConversations,
+  getQueryableDataSources,
+  getSavedPrompts,
+  getSharedConversation,
+  getSharedConversations,
+  renameConversation,
+  shareConversation,
 } from "../lib/apiClient";
 import { useAuth } from "../lib/AuthContext";
 import { hasPermission } from "../lib/nav";
 import AnswerResult from "../components/citations/AnswerResult";
 import PageImagePreview from "../components/citations/PageImagePreview";
+import SourceVerificationDrawer from "../components/citations/SourceVerificationDrawer";
 import TextPreviewModal from "../components/citations/TextPreviewModal";
 import PdfPreview from "../components/documents/PdfPreview";
 import FadeIn from "../components/motion/FadeIn";
-import PageTransition from "../components/motion/PageTransition";
 import SqlAnswerResult from "../components/results/SqlAnswerResult";
-import Button from "../components/ui/Button";
-import ChatSidebar from "../components/chat/ChatSidebar";
+import Badge from "../components/ui/Badge";
+import StatusBanner from "../components/ui/StatusBanner";
+import Switch from "../components/ui/Switch";
 import ChatActionDialog from "../components/chat/ChatActionDialog";
 import { promptCommand } from "../lib/promptCommand";
 
 function mapHistoryEntry(entry) {
   const { id, query, result, rating } = entry;
-  const claimStatus = result.answer?.match(/^Claim (supported|contradicted)/)?.[1]
-    ?? (result.answer?.startsWith("Not found in the authorized documents.") ? "not_found" : undefined);
+  const claimStatus =
+    result.answer?.match(/^Claim (supported|contradicted)/)?.[1] ??
+    (result.answer?.startsWith("Not found in the authorized documents.") ? "not_found" : undefined);
   if (typeof result.sql === "string") {
     if (
       Array.isArray(result.columns) &&
@@ -48,7 +74,12 @@ function mapHistoryEntry(entry) {
     }
     return { id, query, rating, legacySqlAnswer: result };
   }
-  return { id, query, rating, result: claimStatus ? { ...result, claim_status: claimStatus } : result };
+  return {
+    id,
+    query,
+    rating,
+    result: claimStatus ? { ...result, claim_status: claimStatus } : result,
+  };
 }
 
 function sqlErrorMessage(error) {
@@ -56,20 +87,37 @@ function sqlErrorMessage(error) {
   if (error.status === 403) return "You don't have access to query this data source.";
   if (error.status === 404) return "This data source is no longer available. Select another source.";
   if (error.status === 429) return "Too many queries. Wait a moment and try again.";
-  if (error.status === 400 || error.status === 422) return "The query was rejected. Try rephrasing your question.";
-  return "The query could not run. Try again in a moment.";
+  if (error.code === "NO_AUTHORIZED_TABLE" || error.code === "SQL_VALIDATION_FAILED") {
+    return error.message;
+  }
+  if (error.status === 400 || error.status === 422) {
+    return error.message && error.message !== "SQL query rejected"
+      ? error.message
+      : "The query could not be matched to your authorized tables. Try rephrasing or ask which tables you can access.";
+  }
+  return error.message || "The query could not run. Try again in a moment.";
 }
 
+const STARTER_PROMPTS = [
+  "Summarize our latest policy updates",
+  "What changed in the last quarter?",
+  "Find the onboarding process",
+];
+
 export default function Ask() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const canSearchDocuments = hasPermission(user, "documents:search");
   const canQueryData = hasPermission(user, "data:query");
+
   const [query, setQuery] = useState("");
   const [verifyClaim, setVerifyClaim] = useState(false);
   const [dataSources, setDataSources] = useState([]);
   const [sourceId, setSourceId] = useState("");
   const [loadingSources, setLoadingSources] = useState(canQueryData);
   const [sourceError, setSourceError] = useState("");
+  const [dbMenuOpen, setDbMenuOpen] = useState(false);
+
   const [history, setHistory] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [conversationId, setConversationId] = useState("");
@@ -86,24 +134,66 @@ export default function Ask() {
   const [pending, setPending] = useState(null);
   const [processingStage, setProcessingStage] = useState("");
   const [progressError, setProgressError] = useState("");
+
+  // Right-side Source Verification Drawer + optional full expand modals
+  const [activeCitation, setActiveCitation] = useState(null);
   const [preview, setPreview] = useState(null);
   const [textPreview, setTextPreview] = useState(null);
   const [visualPreview, setVisualPreview] = useState(null);
+
   const latestMessageRef = useRef(null);
   const activeConversationIdRef = useRef("");
+  const textareaRef = useRef(null);
+  const dbMenuRef = useRef(null);
+  const activeRequestRef = useRef(null);
+
   const autoRoute = sourceId === "auto";
   const database = canQueryData
-    ? (autoRoute ? dataSources[0] : dataSources.find(({ id }) => id === sourceId))
+    ? autoRoute
+      ? dataSources[0]
+      : dataSources.find(({ id }) => id === sourceId)
     : undefined;
-  const canSubmit = !pending && !clearing && !historyLoading && Boolean(
-    query.trim() && conversationId && !(branchSourceTurnId && database) &&
-      (autoRoute ? canSearchDocuments && canQueryData && database : database || (canSearchDocuments && !sourceId))
-  );
+  const canSubmit =
+    !pending &&
+    !clearing &&
+    !historyLoading &&
+    Boolean(
+      query.trim() &&
+        conversationId &&
+        !(branchSourceTurnId && database) &&
+        (autoRoute
+          ? canSearchDocuments && canQueryData && database
+          : database || (canSearchDocuments && !sourceId))
+    );
+
   const slashCommands = useMemo(() => {
     if (!/^\/[^\s]*$/.test(query)) return [];
     const typed = query.toLowerCase();
     return savedPrompts.filter((prompt) => promptCommand(prompt.name).startsWith(typed));
   }, [query, savedPrompts]);
+
+  // Auto-grow composer textarea
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+  }, [query]);
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("ekip:threads", { detail: { conversations, conversationId } }));
+  }, [conversations, conversationId]);
+
+  useEffect(() => {
+    if (!dbMenuOpen) return undefined;
+    function close(event) {
+      if (dbMenuRef.current && !dbMenuRef.current.contains(event.target)) {
+        setDbMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [dbMenuOpen]);
 
   function updateQuery(value) {
     setQuery(value);
@@ -112,6 +202,7 @@ export default function Ask() {
 
   function applyPrompt(prompt) {
     updateQuery(prompt.content);
+    textareaRef.current?.focus();
   }
 
   function appendHistory(conversation, entry) {
@@ -168,19 +259,27 @@ export default function Ask() {
 
   useEffect(() => {
     let active = true;
-    getSavedPrompts().then(({ prompts }) => { if (active) setSavedPrompts(prompts); }).catch(() => {});
-    return () => { active = false; };
+    getSavedPrompts()
+      .then(({ prompts }) => {
+        if (active) setSavedPrompts(prompts);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
-  useEffect(() => {
-    if (!canQueryData) return;
+  const loadDataSources = useCallback(() => {
+    if (!canQueryData) return undefined;
+    setLoadingSources(true);
+    setSourceError("");
     let active = true;
     getQueryableDataSources()
       .then(({ data_sources }) => {
         if (active) setDataSources(data_sources);
       })
       .catch(() => {
-        if (active) setSourceError("Could not load databases.");
+        if (active) setSourceError("Unable to reach connected databases.");
       })
       .finally(() => {
         if (active) setLoadingSources(false);
@@ -190,46 +289,117 @@ export default function Ask() {
     };
   }, [canQueryData]);
 
+  useEffect(() => loadDataSources(), [loadDataSources]);
+
   useEffect(() => {
     if (!historyLoading) {
       latestMessageRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [history.length, historyLoading, pending]);
 
+  useEffect(() => () => {
+    activeRequestRef.current?.controller.abort();
+  }, []);
+
   useEffect(() => {
-    if (!pending || pending.database) return;
+    if (!pending || pending.database) return undefined;
     const requestId = pending.id;
     let active = true;
+    const controller = new AbortController();
     let timer = window.setTimeout(pollProgress, 700);
 
     async function pollProgress() {
       try {
-        const progress = await getAskProgress(requestId);
+        const progress = await getAskProgress(requestId, { signal: controller.signal });
         if (active) {
           setProcessingStage(progress.stage);
           setProgressError("");
         }
       } catch (err) {
-        if (active) setProgressError(`Search status unavailable: ${err.message}`);
+        if (active && !controller.signal.aborted && err?.name !== "AbortError") {
+          setProgressError(`Search status unavailable: ${err.message}`);
+        }
       }
       if (active) timer = window.setTimeout(pollProgress, 700);
     }
 
     return () => {
       active = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [pending]);
+
+  function stopQuery() {
+    const activeReq = activeRequestRef.current;
+    if (!activeReq) return;
+    activeRequestRef.current = null;
+    activeReq.controller.abort();
+
+    if (activeReq.previousTitle) {
+      setConversations((items) =>
+        items.map((item) =>
+          item.id === activeReq.conversationId && (item._count?.answers || 0) === 0
+            ? { ...item, title: activeReq.previousTitle }
+            : item
+        )
+      );
+    }
+    if (activeReq.sourceTurnId && !activeReq.branched) {
+      setBranchSourceTurnId(activeReq.sourceTurnId);
+    }
+    setPending(null);
+    setProcessingStage("");
+    setProgressError("");
+    setQuery((current) => {
+      const next = current.trim() ? current : activeReq.query;
+      if (activeReq.conversationId) {
+        setDrafts((draftMap) => ({ ...draftMap, [activeReq.conversationId]: next }));
+      }
+      return next;
+    });
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  }
 
   async function runQuery() {
     if (!canSubmit) return;
     const question = { id: crypto.randomUUID(), query: query.trim() };
     const sourceTurnId = branchSourceTurnId;
     const activeConversation = conversations.find(({ id }) => id === conversationId);
-    if (activeConversation?.title === "New conversation") {
-      setConversations((items) => items.map((item) => item.id === conversationId
-        ? { ...item, title: question.query.trim().slice(0, 80) } : item));
+    const hadDefaultTitle =
+      activeConversation?.title === "New conversation" || activeConversation?.title === "New Chat";
+    if (hadDefaultTitle) {
+      setConversations((items) =>
+        items.map((item) =>
+          item.id === conversationId ? { ...item, title: question.query.trim().slice(0, 80) } : item
+        )
+      );
     }
+    const controller = new AbortController();
+    const requestMeta = {
+      controller,
+      query: question.query,
+      conversationId,
+      previousTitle: hadDefaultTitle ? activeConversation.title : null,
+      sourceTurnId,
+      branched: false,
+    };
+    activeRequestRef.current = requestMeta;
+
+    const recentTurns = history.slice(-3).map((entry) => ({
+      question: entry.query,
+      ...(entry.sqlResult?.summary
+        ? {
+            answer: entry.sqlResult.summary,
+            ...(entry.sqlResult.sql ? { sql: entry.sqlResult.sql } : {}),
+          }
+        : entry.result?.answer
+          ? { answer: entry.result.answer }
+          : entry.result?.error
+            ? { error: entry.result.error }
+            : {}),
+    }));
+
     setDrafts((current) => ({ ...current, [conversationId]: "" }));
     setPending({ ...question, database, branching: Boolean(sourceTurnId), conversationId });
     setProcessingStage("Starting your search");
@@ -240,115 +410,256 @@ export default function Ask() {
     let answerSaved = false;
     try {
       if (sourceTurnId) {
-        const branched = await branchConversation(conversationId, sourceTurnId);
+        const branched = await branchConversation(conversationId, sourceTurnId, { signal: controller.signal });
+        requestMeta.branched = true;
         targetConversationId = branched.conversation.id;
         setConversations((items) => [{ ...branched.conversation, _count: { answers: 0 } }, ...items]);
         if (activeConversationIdRef.current === conversationId) {
           activeConversationIdRef.current = targetConversationId;
           setConversationId(targetConversationId);
         }
-        setPending((current) => current ? { ...current, conversationId: targetConversationId } : current);
+        setPending((current) => (current ? { ...current, conversationId: targetConversationId } : current));
         setBranchSourceTurnId("");
         const saved = await getAnswerHistory(targetConversationId);
+        if (controller.signal.aborted) return;
         if (activeConversationIdRef.current === targetConversationId) {
           setHistory(saved.entries.map(mapHistoryEntry));
         }
-        setConversations((items) => items.map((item) => item.id === targetConversationId
-          ? { ...item, _count: { answers: saved.entries.length } } : item));
+        setConversations((items) =>
+          items.map((item) =>
+            item.id === targetConversationId
+              ? { ...item, _count: { answers: saved.entries.length } }
+              : item
+          )
+        );
       }
       if (autoRoute) {
-        setPending((current) => ({ ...current, database, autoRoute: true, conversationId: targetConversationId }));
+        setPending((current) => ({
+          ...current,
+          database,
+          autoRoute: true,
+          conversationId: targetConversationId,
+        }));
         setProcessingStage("Choosing a source");
-        const { route } = await classifyQuestionRoute(question.query);
+        const { route } = await classifyQuestionRoute(question.query, {
+          signal: controller.signal,
+          conversationHistory: recentTurns,
+        });
+        if (controller.signal.aborted) return;
         if (route === "documents") {
-          const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim);
+          const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim, {
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted) return;
           answerSaved = true;
           appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result });
         } else if (route === "sql") {
-          const sqlResult = await askSql(question.query, database.id, targetConversationId);
+          const sqlResult = await askSql(question.query, database.id, targetConversationId, {
+            signal: controller.signal,
+            conversationHistory: recentTurns,
+          });
+          if (controller.signal.aborted) return;
           answerSaved = true;
           appendHistory(targetConversationId, {
-            ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
+            ...question,
+            id: sqlResult.history_id || question.id,
+            sourceName: database.name,
+            sqlResult,
           });
         } else {
           const [documents, sql] = await Promise.allSettled([
-            askQuestion(question.query, question.id, targetConversationId, verifyClaim),
-            askSql(question.query, database.id, targetConversationId),
+            askQuestion(question.query, question.id, targetConversationId, verifyClaim, {
+              signal: controller.signal,
+            }),
+            askSql(question.query, database.id, targetConversationId, {
+              signal: controller.signal,
+              conversationHistory: recentTurns,
+            }),
           ]);
+          if (controller.signal.aborted) return;
           answerSaved = documents.status === "fulfilled" || sql.status === "fulfilled";
           appendHistory(targetConversationId, {
             ...question,
             sourceName: `Documents and ${database.name}`,
             mixedResult: {
-              documents: documents.status === "fulfilled" ? documents.value : { error: documents.reason?.message || "Document search failed." },
-              sql: sql.status === "fulfilled" ? sql.value : { error: sqlErrorMessage(sql.reason || {}) },
+              documents:
+                documents.status === "fulfilled"
+                  ? documents.value
+                  : { error: documents.reason?.message || "Document search failed." },
+              sql:
+                sql.status === "fulfilled"
+                  ? sql.value
+                  : { error: sqlErrorMessage(sql.reason || {}) },
             },
           });
         }
       } else if (database) {
-        const sqlResult = await askSql(question.query, database.id, targetConversationId);
+        const sqlResult = await askSql(question.query, database.id, targetConversationId, {
+          signal: controller.signal,
+          conversationHistory: recentTurns,
+        });
+        if (controller.signal.aborted) return;
         answerSaved = true;
         appendHistory(targetConversationId, {
-          ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
+          ...question,
+          id: sqlResult.history_id || question.id,
+          sourceName: database.name,
+          sqlResult,
         });
       } else {
-        const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim);
+        const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
         answerSaved = true;
         appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result });
       }
     } catch (err) {
-      const error = database ? sqlErrorMessage(err) : err.message;
-      appendHistory(targetConversationId, { ...question, sourceName: database?.name, result: { error } });
-    } finally {
-      if (answerSaved) {
-        setConversations((items) => items.map((item) => item.id === targetConversationId
-          ? { ...item, _count: { answers: (item._count?.answers || 0) + 1 } } : item));
+      if (controller.signal.aborted || err?.name === "AbortError") {
+        return;
       }
-      setPending(null);
+      const error = database ? sqlErrorMessage(err) : err.message;
+      appendHistory(targetConversationId, {
+        ...question,
+        sourceName: database?.name,
+        result: { error },
+      });
+    } finally {
+      if (activeRequestRef.current === requestMeta) {
+        activeRequestRef.current = null;
+      }
+      if (answerSaved) {
+        setConversations((items) =>
+          items.map((item) =>
+            item.id === targetConversationId
+              ? { ...item, _count: { answers: (item._count?.answers || 0) + 1 } }
+              : item
+          )
+        );
+      }
+      setPending((current) => (current?.id === question.id ? null : current));
     }
   }
 
-  async function openConversation(id) {
-    if (clearing || id === conversationId) return;
-    if (conversationId) setDrafts((current) => ({ ...current, [conversationId]: query }));
-    activeConversationIdRef.current = id;
-    setConversationId(id);
-    setQuery(drafts[id] || "");
-    setBranchSourceTurnId("");
+  const retryHistory = useCallback(async () => {
+    if (!conversationId) return;
     setHistoryLoading(true);
     setHistoryError("");
-    setHistory([]);
     try {
-      const selected = conversations.find((item) => item.id === id);
+      const selected = conversations.find(({ id }) => id === conversationId);
       if (selected?.shared) {
-        const shared = await getSharedConversation(id);
-        setHistory(shared.turns.map((turn) => turn.withheld
-          ? { id: turn.id, query: "Restricted turn", result: { error: "This turn is hidden because one or more cited sources are not available to you." } }
-          : { id: turn.id, query: turn.query, result: { answer: turn.answer, sources: turn.sources, model: turn.model, has_answer: turn.has_answer } }));
+        const shared = await getSharedConversation(conversationId);
+        setHistory(
+          shared.turns.map((turn) =>
+            turn.withheld
+              ? {
+                  id: turn.id,
+                  query: "Restricted turn",
+                  result: {
+                    error: "This turn is hidden because one or more cited sources are not available to you.",
+                  },
+                }
+              : {
+                  id: turn.id,
+                  query: turn.query,
+                  result: {
+                    answer: turn.answer,
+                    sources: turn.sources,
+                    model: turn.model,
+                    has_answer: turn.has_answer,
+                  },
+                }
+          )
+        );
       } else {
-        const saved = await getAnswerHistory(id);
+        const saved = await getAnswerHistory(conversationId);
         setHistory(saved.entries.map(mapHistoryEntry));
       }
-      setPreview(null);
-      setTextPreview(null);
-      setVisualPreview(null);
     } catch (err) {
       setHistoryError(err.message);
     } finally {
       setHistoryLoading(false);
     }
-  }
+  }, [conversationId, conversations]);
 
-  async function newConversation() {
+  const openConversation = useCallback(
+    async (id) => {
+      if (clearing || id === conversationId) return;
+      if (activeRequestRef.current) {
+        activeRequestRef.current.controller.abort();
+        activeRequestRef.current = null;
+        setPending(null);
+      }
+      if (conversationId) setDrafts((current) => ({ ...current, [conversationId]: query }));
+      activeConversationIdRef.current = id;
+      setConversationId(id);
+      setQuery(drafts[id] || "");
+      setBranchSourceTurnId("");
+      setHistoryLoading(true);
+      setHistoryError("");
+      setHistory([]);
+      setActiveCitation(null);
+      try {
+        const selected = conversations.find((item) => item.id === id);
+        if (selected?.shared) {
+          const shared = await getSharedConversation(id);
+          setHistory(
+            shared.turns.map((turn) =>
+              turn.withheld
+                ? {
+                    id: turn.id,
+                    query: "Restricted turn",
+                    result: {
+                      error:
+                        "This turn is hidden because one or more cited sources are not available to you.",
+                    },
+                  }
+                : {
+                    id: turn.id,
+                    query: turn.query,
+                    result: {
+                      answer: turn.answer,
+                      sources: turn.sources,
+                      model: turn.model,
+                      has_answer: turn.has_answer,
+                    },
+                  }
+            )
+          );
+        } else {
+          const saved = await getAnswerHistory(id);
+          setHistory(saved.entries.map(mapHistoryEntry));
+        }
+        setPreview(null);
+        setTextPreview(null);
+        setVisualPreview(null);
+      } catch (err) {
+        setHistoryError(err.message);
+      } finally {
+        setHistoryLoading(false);
+      }
+    },
+    [clearing, conversationId, conversations, drafts, query]
+  );
+
+  const newConversation = useCallback(async () => {
     if (clearing) return;
+    if (activeRequestRef.current) {
+      activeRequestRef.current.controller.abort();
+      activeRequestRef.current = null;
+      setPending(null);
+    }
     const current = conversations.find(({ id }) => id === conversationId);
     if (!pending && current && history.length === 0 && !query.trim() && current._count?.answers === 0) {
       setBranchSourceTurnId("");
       setHistory([]);
+      setActiveCitation(null);
+      textareaRef.current?.focus();
       return;
     }
     setClearing(true);
     setHistoryError("");
+    setActiveCitation(null);
     try {
       const created = await createConversation();
       setConversations((items) => [{ ...created.conversation, _count: { answers: 0 } }, ...items]);
@@ -358,18 +669,22 @@ export default function Ask() {
       setQuery("");
       setBranchSourceTurnId("");
       setHistory([]);
+      textareaRef.current?.focus();
     } catch (err) {
       setHistoryError(err.message);
     } finally {
       setClearing(false);
     }
-  }
+  }, [clearing, conversationId, conversations, history.length, pending, query]);
 
-  function startChatAction(type, conversation) {
-    if (clearing || pending || !conversation || conversation.shared) return;
-    setDialogError("");
-    setDialogAction({ type, conversation });
-  }
+  const startChatAction = useCallback(
+    (type, conversation) => {
+      if (clearing || pending || !conversation || conversation.shared) return;
+      setDialogError("");
+      setDialogAction({ type, conversation });
+    },
+    [clearing, pending]
+  );
 
   async function submitChatAction(value) {
     if (!dialogAction || dialogBusy) return;
@@ -379,16 +694,22 @@ export default function Ask() {
     try {
       if (type === "rename") {
         const updated = await renameConversation(conversation.id, value.trim());
-        setConversations((items) => items.map((item) => item.id === conversation.id
-          ? { ...item, title: updated.title } : item));
+        setConversations((items) =>
+          items.map((item) => (item.id === conversation.id ? { ...item, title: updated.title } : item))
+        );
       } else if (type === "share") {
         await shareConversation(conversation.id, value.trim());
         setNotice("Chat shared. Viewers will only see answers whose sources they can access.");
       } else {
         await deleteConversation(conversation.id);
         let remaining = conversations.filter(({ id }) => id !== conversation.id);
-        setDrafts((current) => { const next = { ...current }; delete next[conversation.id]; return next; });
+        setDrafts((current) => {
+          const next = { ...current };
+          delete next[conversation.id];
+          return next;
+        });
         if (conversation.id === conversationId) {
+          setActiveCitation(null);
           if (remaining.length) {
             const next = remaining[0];
             activeConversationIdRef.current = next.id;
@@ -397,11 +718,31 @@ export default function Ask() {
             const saved = next.shared
               ? await getSharedConversation(next.id)
               : await getAnswerHistory(next.id);
-            setHistory(next.shared
-              ? saved.turns.map((turn) => turn.withheld
-                ? { id: turn.id, query: "Restricted turn", result: { error: "This turn is hidden because one or more cited sources are not available to you." } }
-                : { id: turn.id, query: turn.query, result: { answer: turn.answer, sources: turn.sources, model: turn.model, has_answer: turn.has_answer } })
-              : saved.entries.map(mapHistoryEntry));
+            setHistory(
+              next.shared
+                ? saved.turns.map((turn) =>
+                    turn.withheld
+                      ? {
+                          id: turn.id,
+                          query: "Restricted turn",
+                          result: {
+                            error:
+                              "This turn is hidden because one or more cited sources are not available to you.",
+                          },
+                        }
+                      : {
+                          id: turn.id,
+                          query: turn.query,
+                          result: {
+                            answer: turn.answer,
+                            sources: turn.sources,
+                            model: turn.model,
+                            has_answer: turn.has_answer,
+                          },
+                        }
+                  )
+                : saved.entries.map(mapHistoryEntry)
+            );
           } else {
             const created = await createConversation();
             remaining = [{ ...created.conversation, _count: { answers: 0 } }];
@@ -421,186 +762,496 @@ export default function Ask() {
     }
   }
 
-  return (
-    <PageTransition className="flex min-h-full min-w-0 gap-4">
-      <ChatSidebar
-        conversations={conversations}
-        conversationId={conversationId}
-        disabled={clearing || historyLoading}
-        canShare={canSearchDocuments}
-        onNew={newConversation}
-        onOpen={openConversation}
-        onAction={startChatAction}
-      />
-      <div className="page-stack min-w-0 max-w-4xl flex-1 pb-36">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <h1 className="text-2xl font-semibold tracking-tight text-content">Ask</h1>
-        {conversations.find(({ id }) => id === conversationId)?.shared && <span className="text-sm text-muted">Shared chat</span>}
-      </div>
+  useEffect(() => {
+    const requested = searchParams.get("thread");
+    const startNew = searchParams.get("new");
+    if (startNew) {
+      setSearchParams({}, { replace: true });
+      newConversation();
+    } else if (requested && conversations.some(({ id }) => id === requested) && requested !== conversationId) {
+      setSearchParams({}, { replace: true });
+      openConversation(requested);
+    }
+  }, [searchParams, conversations, conversationId, setSearchParams, newConversation, openConversation]);
 
-      <div className="flex flex-col gap-6">
-        {historyLoading && <p role="status" className="text-sm text-muted">Loading question history.</p>}
-        {historyError && <p role="alert" className="notice notice-error">{historyError}</p>}
-        {notice && <p role="status" className="notice notice-success">{notice}</p>}
-        {history.map((entry) => {
-          const isSql = "sqlResult" in entry || "legacySqlAnswer" in entry;
-          return (
-            <FadeIn key={entry.id} className="flex min-w-0 flex-col gap-3">
-              <div className="max-w-[85%] self-end rounded-lg border border-line bg-subtle px-4 py-3">
-                <p className="mb-1 text-xs wrap-anywhere text-muted">{entry.sourceName ?? (isSql ? "Database" : entry.result?.claim_status ? "Claim verification" : "Documents")}</p>
-                <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">{entry.query}</p>
-                {!isSql && entry.result && !entry.result.error && (
-                  <button type="button" className="mt-2 text-xs text-muted underline"
-                    disabled={Boolean(pending) || clearing}
-                    onClick={() => {
-                      setBranchSourceTurnId(entry.id);
-                      setQuery(entry.query);
-                    }}>
-                    Edit and branch from here
-                  </button>
-                )}
+  useEffect(() => {
+    function onShortcut(event) {
+      if (event.key === "Escape") {
+        if (preview || textPreview || visualPreview) {
+          setPreview(null);
+          setTextPreview(null);
+          setVisualPreview(null);
+        } else if (dbMenuOpen) {
+          setDbMenuOpen(false);
+        } else if (activeCitation) {
+          setActiveCitation(null);
+        }
+      }
+    }
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [activeCitation, dbMenuOpen, preview, textPreview, visualPreview]);
+
+  useEffect(() => {
+    function onThreadAction(event) {
+      const { action, thread } = event.detail || {};
+      if (action === "new") newConversation();
+      if (["share", "rename", "delete"].includes(action)) startChatAction(action, thread);
+    }
+    window.addEventListener("ekip:thread-action", onThreadAction);
+    return () => window.removeEventListener("ekip:thread-action", onThreadAction);
+  }, [newConversation, startChatAction]);
+
+  function openSourceVerification(source, index, allSources) {
+    setActiveCitation({ source, index, allSources });
+  }
+
+  const activeConversation = conversations.find(({ id }) => id === conversationId);
+
+  return (
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* Main Chat Column */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* Scrollable Messages */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
+            {activeConversation?.shared && (
+              <div className="flex items-center justify-between border-b border-line pb-3">
+                <Badge tone="neutral">
+                  <Users className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                  Shared thread
+                </Badge>
               </div>
-              {"sqlResult" in entry ? (
-                <SqlAnswerResult result={entry.sqlResult} />
-              ) : "legacySqlAnswer" in entry ? (
-                <>
-                  <AnswerResult result={entry.legacySqlAnswer} />
-                  <p role="status" className="text-sm text-muted">
-                    Rows weren&apos;t saved for this earlier database answer. Ask again to load its results.
-                  </p>
-                </>
-              ) : entry.mixedResult ? (
-                <div className="flex flex-col gap-3">
-                  {entry.mixedResult.documents.error ? (
-                    <p role="alert" className="notice notice-error">Documents: {entry.mixedResult.documents.error}</p>
+            )}
+
+            {historyLoading && (
+              <div role="status" className="flex items-center gap-2 py-8 text-sm text-muted">
+                <Loader2 className="size-4 animate-spin" strokeWidth={1.75} aria-hidden="true" />
+                <span>Loading conversation…</span>
+              </div>
+            )}
+
+            {historyError && (
+              <StatusBanner
+                tone="error"
+                title="Couldn’t load conversation"
+                message={historyError}
+                onRetry={retryHistory}
+                onDismiss={() => setHistoryError("")}
+              />
+            )}
+
+            {notice && (
+              <StatusBanner
+                tone="success"
+                message={notice}
+                onDismiss={() => setNotice("")}
+              />
+            )}
+
+            {!historyLoading && !historyError && history.length === 0 && (
+              <div className="mx-auto mt-[10vh] flex max-w-lg flex-col items-center text-center">
+                <div className="mb-4 grid size-10 place-items-center rounded-xl border border-line bg-surface text-content shadow-xs">
+                  <Sparkles className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                </div>
+                <h1 className="font-display text-xl font-semibold tracking-tight text-content">
+                  What would you like to know?
+                </h1>
+                <p className="mt-1.5 text-sm text-secondary">
+                  Search your company knowledge base or query connected PostgreSQL sources.
+                </p>
+                <div className="mt-6 flex flex-wrap justify-center gap-2">
+                  {STARTER_PROMPTS.map((starter) => (
+                    <button
+                      key={starter}
+                      type="button"
+                      onClick={() => {
+                        updateQuery(starter);
+                        textareaRef.current?.focus();
+                      }}
+                      className="rounded-lg border border-line bg-surface px-3 py-2 text-xs text-secondary transition-colors hover:border-control hover:bg-subtle hover:text-content"
+                    >
+                      {starter}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {history.map((entry) => {
+              const isSql = "sqlResult" in entry || "legacySqlAnswer" in entry;
+              return (
+                <FadeIn key={entry.id} className="flex min-w-0 flex-col gap-3">
+                  {/* User Message Bubble */}
+                  <div className="max-w-[85%] self-end rounded-xl border border-line bg-surface px-4 py-3">
+                    <div className="mb-1 flex items-center justify-between gap-3">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-muted">
+                        {entry.sourceName ??
+                          (isSql ? "SQL" : entry.result?.claim_status ? "Claim check" : "Documents")}
+                      </span>
+                      {!isSql && entry.result && !entry.result.error && (
+                        <button
+                          type="button"
+                          disabled={Boolean(pending) || clearing}
+                          onClick={() => {
+                            setBranchSourceTurnId(entry.id);
+                            setQuery(entry.query);
+                            textareaRef.current?.focus();
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] text-muted transition-colors hover:text-content disabled:opacity-40"
+                        >
+                          <GitBranch className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                          Branch
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">
+                      {entry.query}
+                    </p>
+                  </div>
+
+                  {/* Assistant / SQL Response */}
+                  {"sqlResult" in entry ? (
+                    <SqlAnswerResult result={entry.sqlResult} />
+                  ) : "legacySqlAnswer" in entry ? (
+                    <>
+                      <AnswerResult result={entry.legacySqlAnswer} />
+                      <StatusBanner
+                        tone="info"
+                        message="Rows weren't saved for this earlier database answer. Ask again to load its results."
+                      />
+                    </>
+                  ) : entry.mixedResult ? (
+                    <div className="flex flex-col gap-3">
+                      {entry.mixedResult.documents.error ? (
+                        <StatusBanner
+                          tone="error"
+                          title="Document search failed"
+                          message={entry.mixedResult.documents.error}
+                        />
+                      ) : (
+                        <AnswerResult
+                          result={entry.mixedResult.documents}
+                          selectedSourceId={activeCitation?.source?.id}
+                          onSelectSource={openSourceVerification}
+                          onPreview={(documentId, filename, page, versionNumber) => {
+                            setPreview({ documentId, filename, page, versionNumber });
+                          }}
+                          onTextPreview={(filename, page, excerpt) => {
+                            setTextPreview({ filename, page, excerpt });
+                          }}
+                          onVisualPreview={(citation) => {
+                            setVisualPreview(citation);
+                          }}
+                        />
+                      )}
+                      {entry.mixedResult.sql.error ? (
+                        <StatusBanner
+                          tone="error"
+                          title="Database query failed"
+                          message={entry.mixedResult.sql.error}
+                        />
+                      ) : (
+                        <SqlAnswerResult result={entry.mixedResult.sql} />
+                      )}
+                    </div>
+                  ) : entry.result.error ? (
+                    <StatusBanner tone="error" message={entry.result.error} />
                   ) : (
-                    <AnswerResult result={entry.mixedResult.documents} onPreview={(documentId, filename, page, versionNumber) => {
-                      setPreview({ documentId, filename, page, versionNumber });
-                    }} onTextPreview={(filename, page, excerpt) => {
-                      setTextPreview({ filename, page, excerpt });
-                    }} onVisualPreview={(citation) => {
-                      setVisualPreview(citation);
-                    }} />
+                    <AnswerResult
+                      result={entry.result}
+                      historyId={entry.id}
+                      rating={entry.rating}
+                      selectedSourceId={activeCitation?.source?.id}
+                      onAskSuggestion={(suggestion) => {
+                        updateQuery(suggestion);
+                        textareaRef.current?.focus();
+                      }}
+                      onSelectSource={openSourceVerification}
+                      onPreview={(documentId, filename, page, versionNumber) => {
+                        setPreview({ documentId, filename, page, versionNumber });
+                      }}
+                      onTextPreview={(filename, page, excerpt) => {
+                        setTextPreview({ filename, page, excerpt });
+                      }}
+                      onVisualPreview={(citation) => {
+                        setVisualPreview(citation);
+                      }}
+                    />
                   )}
-                  {entry.mixedResult.sql.error ? (
-                    <p role="alert" className="notice notice-error">Database: {entry.mixedResult.sql.error}</p>
-                  ) : (
-                    <SqlAnswerResult result={entry.mixedResult.sql} />
+                </FadeIn>
+              );
+            })}
+
+            {pending && pending.conversationId === conversationId && (
+              <FadeIn
+                className="flex flex-col gap-2.5 rounded-xl border border-line bg-surface p-4"
+                aria-live="polite"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">
+                    {pending.query}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={stopQuery}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line bg-rail px-2.5 py-1 text-xs font-medium text-content transition-colors hover:border-control hover:bg-subtle"
+                  >
+                    <Square className="size-3 fill-current" strokeWidth={1.75} aria-hidden="true" />
+                    Stop &amp; edit
+                  </button>
+                </div>
+                <div className="flex items-center gap-2 text-xs text-secondary">
+                  <Loader2 className="size-3.5 animate-spin text-accent" strokeWidth={2} aria-hidden="true" />
+                  <span>{pending.database ? "Running SQL query…" : processingStage}</span>
+                </div>
+                {progressError && <p role="status" className="text-xs text-muted">{progressError}</p>}
+              </FadeIn>
+            )}
+
+            <div ref={latestMessageRef} className="h-4" aria-hidden="true" />
+          </div>
+        </div>
+
+        {/* Unified Command Composer */}
+        <div className="shrink-0 border-t border-line bg-background/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-3xl flex-col gap-2">
+            {sourceError && (
+              <StatusBanner
+                tone="error"
+                message={sourceError}
+                onRetry={loadDataSources}
+                onDismiss={() => setSourceError("")}
+              />
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                runQuery();
+              }}
+              className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-3 transition-colors duration-150 focus-within:border-control focus-within:ring-1 focus-within:ring-focus"
+            >
+              {branchSourceTurnId && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-rail px-3 py-1.5 text-xs text-secondary">
+                  <span className="inline-flex items-center gap-1.5">
+                    <GitBranch className="size-3.5 text-accent" strokeWidth={1.75} aria-hidden="true" />
+                    Asking will branch from this turn. The original thread stays intact.
+                  </span>
+                  <button
+                    type="button"
+                    className="font-medium text-content hover:underline"
+                    onClick={() => setBranchSourceTurnId("")}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              <textarea
+                ref={textareaRef}
+                aria-label={verifyClaim && !database ? "Claim to verify" : "Ask your company documents or query PostgreSQL"}
+                rows={1}
+                value={query}
+                onChange={(e) => updateQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    const exact = slashCommands.find(
+                      (item) => promptCommand(item.name).toLowerCase() === query.toLowerCase()
+                    );
+                    if (exact) {
+                      e.preventDefault();
+                      applyPrompt(exact);
+                      return;
+                    }
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
+                placeholder="Ask your company documents or query PostgreSQL..."
+                className="max-h-42 min-h-[2.25rem] w-full resize-none border-0 bg-transparent px-1 py-1 text-sm leading-6 text-content outline-none placeholder:text-muted focus:ring-0"
+              />
+
+              {slashCommands.length > 0 && (
+                <div
+                  role="listbox"
+                  aria-label="Saved prompt commands"
+                  className="max-h-48 overflow-y-auto rounded-lg border border-line bg-rail p-1"
+                >
+                  {slashCommands.map((prompt) => (
+                    <button
+                      key={prompt.id}
+                      type="button"
+                      role="option"
+                      aria-selected="false"
+                      className="flex min-h-9 w-full items-center justify-between gap-3 rounded-md px-3 text-left text-xs transition-colors hover:bg-subtle"
+                      onClick={() => applyPrompt(prompt)}
+                    >
+                      <span className="truncate font-mono text-accent">{promptCommand(prompt.name)}</span>
+                      <span className="truncate text-secondary">{prompt.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Segmented Mode Pills */}
+                  <div
+                    role="group"
+                    aria-label="Search mode"
+                    className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-rail p-0.5"
+                  >
+                    {canSearchDocuments && canQueryData && dataSources.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={Boolean(pending)}
+                        onClick={() => setSourceId("auto")}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                          autoRoute
+                            ? "bg-surface text-content shadow-xs"
+                            : "text-muted hover:text-content"
+                        }`}
+                      >
+                        <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                        Auto
+                      </button>
+                    )}
+                    {canSearchDocuments && (
+                      <button
+                        type="button"
+                        disabled={Boolean(pending)}
+                        onClick={() => setSourceId("")}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                          !sourceId
+                            ? "bg-surface text-content shadow-xs"
+                            : "text-muted hover:text-content"
+                        }`}
+                      >
+                        <FileText className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                        Documents
+                      </button>
+                    )}
+                    {canQueryData && (
+                      <button
+                        type="button"
+                        disabled={Boolean(pending) || !dataSources.length}
+                        title={
+                          dataSources[0]?.name ||
+                          (loadingSources ? "Loading databases…" : "No database connected")
+                        }
+                        onClick={() => setSourceId(dataSources[0]?.id || "")}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-45 ${
+                          database && !autoRoute
+                            ? "bg-surface text-content shadow-xs"
+                            : "text-muted hover:text-content"
+                        }`}
+                      >
+                        <Database className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                        SQL
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Database Selector Popover */}
+                  {database && dataSources.length > 1 && (
+                    <div ref={dbMenuRef} className="relative">
+                      <button
+                        type="button"
+                        aria-expanded={dbMenuOpen}
+                        onClick={() => setDbMenuOpen((open) => !open)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-line bg-rail px-2.5 py-1 text-xs font-medium text-secondary transition-colors hover:border-control hover:text-content"
+                      >
+                        <span className="max-w-32 truncate">{database.name}</span>
+                        <ChevronDown className="size-3.5 text-muted" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                      {dbMenuOpen && (
+                        <div className="absolute bottom-[calc(100%+6px)] left-0 z-30 min-w-44 rounded-lg border border-line bg-surface p-1 shadow-xl">
+                          {dataSources.map((source) => (
+                            <button
+                              key={source.id}
+                              type="button"
+                              onClick={() => {
+                                setSourceId(source.id);
+                                setDbMenuOpen(false);
+                              }}
+                              className={`block w-full truncate rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                source.id === database.id
+                                  ? "bg-subtle font-medium text-content"
+                                  : "text-secondary hover:bg-subtle hover:text-content"
+                              }`}
+                            >
+                              {source.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Verify Claim Toggle */}
+                  {canSearchDocuments && (!database || autoRoute) && (
+                    <Switch
+                      checked={verifyClaim}
+                      onChange={setVerifyClaim}
+                      label="Verify claim"
+                      icon={ShieldCheck}
+                    />
                   )}
                 </div>
-              ) : entry.result.error ? (
-                <p role="alert" className="notice notice-error">{entry.result.error}</p>
-              ) : (
-                <AnswerResult result={entry.result} historyId={entry.id} rating={entry.rating}
-                  onAskSuggestion={(suggestion) => setQuery(suggestion)} onPreview={(documentId, filename, page, versionNumber) => {
-                  setPreview({ documentId, filename, page, versionNumber });
-                }} onTextPreview={(filename, page, excerpt) => {
-                  setTextPreview({ filename, page, excerpt });
-                }} onVisualPreview={(citation) => {
-                  setVisualPreview(citation);
-                }} />
-              )}
-            </FadeIn>
-          );
-        })}
 
-        {pending && pending.conversationId === conversationId && (
-          <FadeIn className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4" aria-live="polite">
-            <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">{pending.query}</p>
-            <div className="flex items-center gap-2 text-sm text-muted">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
-              <span>{pending.database ? "Running your query…" : processingStage}</span>
-            </div>
-            {progressError && <p role="status" className="text-xs text-muted">{progressError}</p>}
-          </FadeIn>
-        )}
-        <div ref={latestMessageRef} className="h-[calc(9rem+env(safe-area-inset-bottom))]" aria-hidden="true" />
-      </div>
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 md:left-[calc(var(--sidebar-width)+16rem)] lg:px-8">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            runQuery();
-          }}
-          className="mx-auto flex max-w-4xl flex-col gap-2"
-        >
-          <textarea
-            aria-label={verifyClaim && !database ? "Claim to verify" : "Question"}
-            rows={2}
-            value={query}
-            onChange={(e) => updateQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                const exact = slashCommands.find((item) => promptCommand(item.name).toLowerCase() === query.toLowerCase());
-                if (exact) {
-                  e.preventDefault();
-                  applyPrompt(exact);
-                  return;
-                }
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-            placeholder="Ask a question…"
-            className="form-control w-full resize-none"
-          />
-          {slashCommands.length > 0 && (
-            <div role="listbox" aria-label="Saved prompt commands" className="max-h-48 overflow-y-auto rounded-md border border-line bg-surface p-1 shadow-lg">
-              {slashCommands.map((prompt) => (
-                <button key={prompt.id} type="button" role="option" aria-selected="false"
-                  className="flex min-h-10 w-full items-center justify-between gap-3 rounded px-3 text-left text-sm hover:bg-subtle"
-                  onClick={() => applyPrompt(prompt)}>
-                  <span className="truncate font-mono text-accent">{promptCommand(prompt.name)}</span>
-                  <span className="truncate text-muted">{prompt.name}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {branchSourceTurnId && (
-            <div className="flex items-center justify-between gap-3 text-xs text-muted">
-              <p role="status">Asking will create a branch. The original conversation stays saved.</p>
-              <button type="button" className="underline" onClick={() => setBranchSourceTurnId("")}>Cancel branch</button>
-            </div>
-          )}
-          <div className="flex items-center justify-between gap-3">
-            <label className="flex min-w-0 items-center gap-2 text-sm text-muted">
-              <span className="shrink-0">Search in</span>
-              <select
-                className="form-control truncate"
-                value={sourceId}
-                disabled={Boolean(pending) || !canQueryData || dataSources.length === 0}
-                onChange={(e) => setSourceId(e.target.value)}
-              >
-                {canSearchDocuments ? (
-                  <option value="">Documents</option>
-                ) : (
-                  <option value="" disabled>
-                    {loadingSources ? "Loading databases…" : dataSources.length || sourceError ? "Select a database" : "No databases available"}
-                  </option>
-                )}
-                {canSearchDocuments && canQueryData && dataSources.length > 0 && (
-                  <option value="auto">Choose source automatically</option>
-                )}
-                {canQueryData && dataSources.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-              </select>
-            </label>
-            <Button type="submit" disabled={!canSubmit}>
-              {pending ? "Checking…" : verifyClaim && !database ? "Verify claim" : "Ask"}
-            </Button>
+                <div className="flex items-center gap-2">
+                  {canSearchDocuments && canQueryData && !sourceError && dataSources.length === 0 && loadingSources && (
+                    <span role="status" className="text-[11px] text-muted">
+                      Syncing DBs…
+                    </span>
+                  )}
+                  {pending ? (
+                    <button
+                      type="button"
+                      onClick={stopQuery}
+                      aria-label="Stop generating"
+                      title="Stop and edit prompt"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--cta-bg)] px-2.5 text-xs font-semibold text-[var(--cta-text)] transition-colors hover:bg-[var(--cta-hover)]"
+                    >
+                      <Square className="size-3 fill-current" strokeWidth={2} aria-hidden="true" />
+                      <span>Stop</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      aria-label="Send question"
+                      disabled={!canSubmit}
+                      className="inline-flex size-8 items-center justify-center rounded-lg bg-[var(--cta-bg)] text-[var(--cta-text)] transition-colors enabled:hover:bg-[var(--cta-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      <ArrowUp className="size-4" strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </form>
           </div>
-          {canSearchDocuments && !database && (
-            <label className="flex items-center gap-2 text-xs text-muted">
-              <input type="checkbox" checked={verifyClaim} onChange={(event) => setVerifyClaim(event.target.checked)} />
-              Verify a claim
-            </label>
-          )}
-          {sourceError && <p role="alert" className="text-xs text-danger">{sourceError}</p>}
-          {canSearchDocuments && canQueryData && !sourceError && dataSources.length === 0 && (
-            <p role="status" className="text-xs text-muted">{loadingSources ? "Loading databases…" : "No databases available"}</p>
-          )}
-        </form>
+        </div>
       </div>
-      </div>
+
+      {/* Right-Side Source Verification Drawer (360px) */}
+      {activeCitation && (
+        <SourceVerificationDrawer
+          citation={activeCitation}
+          onSelectSource={(source, index) =>
+            setActiveCitation((current) =>
+              current ? { ...current, source, index } : null
+            )
+          }
+          onClose={() => setActiveCitation(null)}
+          onExpandPdf={(documentId, filename, page, versionNumber) =>
+            setPreview({ documentId, filename, page, versionNumber })
+          }
+          onExpandVisual={(citation) => setVisualPreview(citation)}
+        />
+      )}
+
+      {/* Optional Full-Screen Expand Modals */}
       {preview && (
         <PdfPreview
           documentId={preview.documentId}
@@ -632,6 +1283,6 @@ export default function Ask() {
         onClose={() => setDialogAction(null)}
         onSubmit={submitChatAction}
       />
-    </PageTransition>
+    </div>
   );
 }

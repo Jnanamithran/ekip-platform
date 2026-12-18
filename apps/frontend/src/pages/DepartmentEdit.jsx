@@ -1,14 +1,17 @@
-import ModalBackdrop from "../components/motion/ModalBackdrop";
-import PageTransition from "../components/motion/PageTransition";
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { Plus } from "lucide-react";
+import ModalBackdrop from "../components/motion/ModalBackdrop";
+import PageTransition from "../components/motion/PageTransition";
 import { apiFetch } from "../lib/apiClient";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
+import Select from "../components/ui/Select";
+import StatusBanner from "../components/ui/StatusBanner";
 import Badge from "../components/ui/Badge";
 
-export default function DepartmentEdit() {
+export default function DepartmentEdit({ embedded = false }) {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [departments, setDepartments] = useState([]);
@@ -17,16 +20,14 @@ export default function DepartmentEdit() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState("list"); // "list" | "create" | "edit"
+  const [activeTab, setActiveTab] = useState("list");
 
-  // Create form state
   const [createName, setCreateName] = useState("");
   const [createDescription, setCreateDescription] = useState("");
   const [createWorkspaceId, setCreateWorkspaceId] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
-  // Edit form state
   const [editId, setEditId] = useState("");
   const [editName, setEditName] = useState("");
   const [editDescription, setEditDescription] = useState("");
@@ -35,7 +36,6 @@ export default function DepartmentEdit() {
   const [updating, setUpdating] = useState(false);
   const [editError, setEditError] = useState("");
 
-  // Delete modal state
   const [deletingDept, setDeletingDept] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -62,7 +62,6 @@ export default function DepartmentEdit() {
     loadData();
   }, [loadData]);
 
-  // Handle URL search param ?department=<id>
   useEffect(() => {
     const departmentId = searchParams.get("department");
     if (departmentId && departments.length) {
@@ -92,7 +91,6 @@ export default function DepartmentEdit() {
     });
     setEditError("");
     setActiveTab("edit");
-    setSearchParams({ department: dept.id }, { replace: true });
   }
 
   function cancelEdit() {
@@ -101,7 +99,11 @@ export default function DepartmentEdit() {
     setEditDescription("");
     setEditError("");
     setActiveTab("list");
-    setSearchParams({}, { replace: true });
+    if (searchParams.has("department")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("department");
+      setSearchParams(next, { replace: true });
+    }
   }
 
   async function handleCreate(e) {
@@ -159,7 +161,7 @@ export default function DepartmentEdit() {
         }),
       });
 
-      setSuccess(`Department updated successfully.`);
+      setSuccess("Department updated successfully.");
       cancelEdit();
       await loadData();
     } catch (err) {
@@ -171,7 +173,6 @@ export default function DepartmentEdit() {
 
   async function handleDelete() {
     if (!deletingDept) return;
-
     setDeleting(true);
     setDeleteError("");
     setError("");
@@ -184,9 +185,7 @@ export default function DepartmentEdit() {
 
       setSuccess(`Department "${deletingDept.name}" deleted successfully.`);
       setDeletingDept(null);
-      if (editId === deletingDept.id) {
-        cancelEdit();
-      }
+      if (editId === deletingDept.id) cancelEdit();
       await loadData();
     } catch (err) {
       setDeleteError(err.message || "Could not delete department");
@@ -198,25 +197,34 @@ export default function DepartmentEdit() {
   const filteredDepartments = departments.filter((dept) => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
-    const nameMatch = dept.name?.toLowerCase().includes(q);
-    const descMatch = dept.description?.toLowerCase().includes(q);
-    const wsMatch = dept.workspace?.name?.toLowerCase().includes(q);
-    return nameMatch || descMatch || wsMatch;
+    return (
+      dept.name?.toLowerCase().includes(q) ||
+      dept.description?.toLowerCase().includes(q) ||
+      dept.workspace?.name?.toLowerCase().includes(q)
+    );
   });
 
-  return (
-    <PageTransition className="page-stack max-w-5xl">
-      {/* Header */}
+  const content = (
+    <div className="page-stack max-w-5xl">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="page-heading">
-          <h1 className="text-2xl font-semibold tracking-tight text-content">Department management</h1>
-          <p className="text-sm text-muted">
+        {!embedded ? (
+          <div className="page-heading">
+            <h1 className="text-2xl font-semibold tracking-tight text-content">
+              Department management
+            </h1>
+            <p className="text-sm text-secondary">
+              Create, edit, and organize departments across your workspaces.
+            </p>
+          </div>
+        ) : (
+          <p className="text-sm text-secondary">
             Create, edit, and organize departments across your workspaces.
           </p>
-        </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
+            size="sm"
             variant={activeTab === "list" ? "primary" : "secondary"}
             onClick={() => {
               if (activeTab === "edit") cancelEdit();
@@ -227,66 +235,44 @@ export default function DepartmentEdit() {
           </Button>
           <Button
             type="button"
+            size="sm"
             variant={activeTab === "create" ? "primary" : "secondary"}
             onClick={() => {
               setCreateError("");
               setActiveTab("create");
             }}
           >
-            + Add department
+            <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            Add department
           </Button>
         </div>
       </div>
 
-      {/* Global Alerts */}
-      {success && (
-        <div
-          role="status"
-          className="notice notice-success"
-        >
-          {success}
-        </div>
-      )}
-      {error && (
-        <div
-          role="alert"
-          className="notice notice-error"
-        >
-          {error}
-        </div>
-      )}
+      {success && <StatusBanner tone="success" message={success} onDismiss={() => setSuccess("")} />}
+      {error && <StatusBanner tone="error" message={error} onRetry={loadData} onDismiss={() => setError("")} />}
 
-      {/* CREATE TAB */}
       {activeTab === "create" && (
-        <Card className="p-4 sm:p-6">
+        <Card className="p-5">
           <div className="mb-4">
-            <h2 className="text-base font-semibold text-content">Create new department</h2>
+            <h2 className="text-sm font-semibold text-content">Create new department</h2>
             <p className="text-xs text-muted">
               Departments group members and documents within a workspace.
             </p>
           </div>
-          <form onSubmit={handleCreate} className="flex max-w-lg flex-col gap-4">
+          <form onSubmit={handleCreate} className="flex max-w-lg flex-col gap-3.5">
             {workspaces.length > 1 && (
-              <div className="flex flex-col gap-1.5">
-                <label
-                  htmlFor="create-workspace"
-                  className="text-sm font-medium text-content"
-                >
-                  Workspace
-                </label>
-                <select
-                  id="create-workspace"
-                  value={createWorkspaceId}
-                  onChange={(e) => setCreateWorkspaceId(e.target.value)}
-                  className="form-control"
-                >
-                  {workspaces.map((ws) => (
-                    <option key={ws.id} value={ws.id}>
-                      {ws.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <Select
+                id="create-workspace"
+                label="Workspace"
+                value={createWorkspaceId}
+                onChange={(e) => setCreateWorkspaceId(e.target.value)}
+              >
+                {workspaces.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.name}
+                  </option>
+                ))}
+              </Select>
             )}
 
             <Input
@@ -300,10 +286,8 @@ export default function DepartmentEdit() {
               autoFocus
             />
 
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="create-dept-desc" className="text-sm font-medium text-content">
-                Description (optional)
-              </label>
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
+              Description (optional)
               <textarea
                 id="create-dept-desc"
                 rows={2}
@@ -313,21 +297,18 @@ export default function DepartmentEdit() {
                 placeholder="Brief summary of department responsibilities..."
                 className="form-control resize-none"
               />
-            </div>
+            </label>
 
-            {createError && (
-              <p role="alert" className="text-xs text-danger">
-                {createError}
-              </p>
-            )}
+            {createError && <StatusBanner tone="error" message={createError} />}
 
-            <div className="flex items-center gap-3 pt-2">
-              <Button type="submit" disabled={creating || !createName.trim()}>
+            <div className="flex items-center gap-2 pt-1">
+              <Button type="submit" size="sm" disabled={creating || !createName.trim()}>
                 {creating ? "Creating…" : "Create department"}
               </Button>
               <Button
                 type="button"
                 variant="secondary"
+                size="sm"
                 onClick={() => {
                   setCreateName("");
                   setCreateDescription("");
@@ -342,17 +323,16 @@ export default function DepartmentEdit() {
         </Card>
       )}
 
-      {/* EDIT TAB */}
       {activeTab === "edit" && (
-        <Card className="p-4 sm:p-6">
+        <Card className="p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
             <div>
-              <h2 className="text-base font-semibold text-content">Edit department</h2>
+              <h2 className="text-sm font-semibold text-content">Edit department</h2>
               <p className="text-xs text-muted">
-                Workspace: <span className="text-content font-medium">{editWorkspaceName || "Default"}</span>
+                Workspace: <span className="font-medium text-content">{editWorkspaceName || "Default"}</span>
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Badge>
                 {editCounts.users} member{editCounts.users === 1 ? "" : "s"}
               </Badge>
@@ -362,7 +342,7 @@ export default function DepartmentEdit() {
             </div>
           </div>
 
-          <form onSubmit={handleUpdate} className="flex max-w-lg flex-col gap-4">
+          <form onSubmit={handleUpdate} className="flex max-w-lg flex-col gap-3.5">
             <Input
               id="edit-dept-name"
               label="Department name"
@@ -374,10 +354,8 @@ export default function DepartmentEdit() {
               autoFocus
             />
 
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="edit-dept-desc" className="text-sm font-medium text-content">
-                Description (optional)
-              </label>
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
+              Description (optional)
               <textarea
                 id="edit-dept-desc"
                 rows={2}
@@ -387,19 +365,15 @@ export default function DepartmentEdit() {
                 placeholder="Brief summary of department responsibilities..."
                 className="form-control resize-none"
               />
-            </div>
+            </label>
 
-            {editError && (
-              <p role="alert" className="text-xs text-danger">
-                {editError}
-              </p>
-            )}
+            {editError && <StatusBanner tone="error" message={editError} />}
 
-            <div className="flex items-center gap-3 pt-2">
-              <Button type="submit" disabled={updating || !editName.trim()}>
+            <div className="flex items-center gap-2 pt-1">
+              <Button type="submit" size="sm" disabled={updating || !editName.trim()}>
                 {updating ? "Saving…" : "Save changes"}
               </Button>
-              <Button type="button" variant="secondary" onClick={cancelEdit}>
+              <Button type="button" variant="secondary" size="sm" onClick={cancelEdit}>
                 Cancel
               </Button>
             </div>
@@ -407,10 +381,9 @@ export default function DepartmentEdit() {
         </Card>
       )}
 
-      {/* LIST TAB */}
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
-          <h2 className="text-base font-semibold text-content">All departments</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-rail px-5 py-3">
+          <h2 className="text-sm font-semibold text-content">All departments</h2>
           <div className="w-full sm:w-64">
             <input
               type="text"
@@ -443,27 +416,21 @@ export default function DepartmentEdit() {
               return (
                 <div
                   key={dept.id}
-                  className="flex flex-wrap items-center justify-between gap-4 p-4 transition-colors duration-150 hover:bg-background"
+                  className="flex flex-wrap items-center justify-between gap-4 p-4 transition-colors hover:bg-subtle/40"
                 >
-                  <div className="flex min-w-0 flex-col gap-2 wrap-anywhere">
+                  <div className="flex min-w-0 flex-col gap-1.5 wrap-anywhere">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-sm text-content">{dept.name}</span>
-                      {dept.is_default && (
-                        <span className="rounded-md border border-line bg-subtle px-2 py-1 text-xs text-muted">
-                          Default
-                        </span>
-                      )}
-                      {dept.workspace?.name && (
-                        <span className="rounded-md border border-line bg-subtle px-2 py-1 text-xs text-muted">
-                          {dept.workspace.name}
-                        </span>
-                      )}
+                      <span className="text-sm font-medium text-content">{dept.name}</span>
+                      {dept.is_default && <Badge>Default</Badge>}
+                      {dept.workspace?.name && <Badge>{dept.workspace.name}</Badge>}
                     </div>
                     {dept.description && (
-                      <p className="text-xs text-muted max-w-md">{dept.description}</p>
+                      <p className="max-w-md text-xs text-secondary">{dept.description}</p>
                     )}
-                    <p className="text-xs text-muted">
-                      {memberCount} member{memberCount === 1 ? "" : "s"} · {docCount} document{docCount === 1 ? "" : "s"} · {additionalAccessCount} additional access grant{additionalAccessCount === 1 ? "" : "s"}
+                    <p className="font-mono text-[11px] text-muted">
+                      {memberCount} member{memberCount === 1 ? "" : "s"} · {docCount} document
+                      {docCount === 1 ? "" : "s"} · {additionalAccessCount} additional access grant
+                      {additionalAccessCount === 1 ? "" : "s"}
                     </p>
                   </div>
 
@@ -471,16 +438,16 @@ export default function DepartmentEdit() {
                     <Button
                       type="button"
                       variant="secondary"
-                      className="px-3 py-1 text-xs"
+                      size="sm"
                       onClick={() => startEdit(dept)}
                     >
                       Edit
                     </Button>
                     <Button
                       type="button"
-                      variant="secondary"
+                      variant="danger"
+                      size="sm"
                       disabled={hasRecords || dept.is_default}
-                      className={`px-3 py-1 text-xs hover:text-danger ${hasRecords || dept.is_default ? "opacity-60" : ""}`}
                       onClick={() => {
                         setDeleteError("");
                         setDeletingDept(dept);
@@ -489,8 +456,8 @@ export default function DepartmentEdit() {
                         dept.is_default
                           ? "The default department cannot be deleted"
                           : hasRecords
-                          ? "Department has members, documents, or additional access grants"
-                          : "Delete department"
+                            ? "Department has members, documents, or additional access grants"
+                            : "Delete department"
                       }
                     >
                       Delete
@@ -503,59 +470,43 @@ export default function DepartmentEdit() {
         )}
       </Card>
 
-      {/* DELETE CONFIRMATION MODAL */}
       {deletingDept && (
         <ModalBackdrop>
-          <Card className="flex w-full max-w-md flex-col max-h-[calc(100dvh-3rem)] gap-4 overflow-y-auto p-4 sm:p-6">
+          <Card className="flex max-h-[calc(100dvh-3rem)] w-full max-w-md flex-col gap-4 overflow-y-auto p-5">
             <div>
-              <h2 className="text-lg text-content">Delete department</h2>
-              <p className="mt-1 text-sm text-muted">
+              <h2 className="text-base font-semibold text-content">Delete department</h2>
+              <p className="mt-1 text-sm text-secondary">
                 Department: <strong className="text-content">{deletingDept.name}</strong>
               </p>
             </div>
 
             {deletingDept.is_default ? (
-              <div className="rounded-md border border-line bg-surface p-4 text-xs text-muted">
-                <p className="font-medium text-danger">The default department cannot be deleted</p>
-              </div>
-            ) : (
-              (deletingDept._count?.users ?? 0) > 0 ||
+              <StatusBanner tone="error" message="The default department cannot be deleted." />
+            ) : (deletingDept._count?.users ?? 0) > 0 ||
               (deletingDept._count?.documents ?? 0) > 0 ||
-              (deletingDept._count?.authorized_users ?? 0) > 0
-            ) ? (
-              <div className="rounded-md border border-line bg-surface p-4 text-xs text-muted">
-                <p className="font-medium text-danger">Cannot delete this department</p>
-                <p className="mt-1 leading-relaxed">
-                  This department currently has{" "}
-                  <strong>{deletingDept._count?.users ?? 0} member(s)</strong> and{" "}
-                  <strong>{deletingDept._count?.documents ?? 0} document(s)</strong> plus{" "}
-                  <strong>{deletingDept._count?.authorized_users ?? 0} additional access grant(s)</strong>.
-                </p>
-                <p className="mt-2 text-muted">
-                  Reassign all members, documents, and additional access grants before deleting this department.
-                </p>
-              </div>
+              (deletingDept._count?.authorized_users ?? 0) > 0 ? (
+              <StatusBanner
+                tone="error"
+                title="Cannot delete this department"
+                message={`Has ${deletingDept._count?.users ?? 0} member(s), ${deletingDept._count?.documents ?? 0} document(s), and ${deletingDept._count?.authorized_users ?? 0} additional access grant(s). Reassign them first.`}
+              />
             ) : (
-              <p className="text-sm text-muted">
-                Are you sure you want to delete this department? This action is permanent and cannot be undone.
+              <p className="text-sm text-secondary">
+                Are you sure you want to delete this department? This action is permanent.
               </p>
             )}
 
-            {deleteError && (
-              <p role="alert" className="text-xs text-danger">
-                {deleteError}
-              </p>
-            )}
+            {deleteError && <StatusBanner tone="error" message={deleteError} />}
 
-            <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2 pt-1">
               <Button
                 type="button"
                 variant="secondary"
+                size="sm"
                 disabled={deleting}
                 onClick={() => setDeletingDept(null)}
               >
-                {
-                deletingDept.is_default ||
+                {deletingDept.is_default ||
                 (deletingDept._count?.users ?? 0) > 0 ||
                 (deletingDept._count?.documents ?? 0) > 0 ||
                 (deletingDept._count?.authorized_users ?? 0) > 0
@@ -569,6 +520,7 @@ export default function DepartmentEdit() {
                   <Button
                     type="button"
                     variant="danger"
+                    size="sm"
                     disabled={deleting}
                     onClick={handleDelete}
                   >
@@ -579,6 +531,8 @@ export default function DepartmentEdit() {
           </Card>
         </ModalBackdrop>
       )}
-    </PageTransition>
+    </div>
   );
+
+  return embedded ? content : <PageTransition>{content}</PageTransition>;
 }

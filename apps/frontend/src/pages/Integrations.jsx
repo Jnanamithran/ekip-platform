@@ -1,3 +1,4 @@
+import { Folder } from "lucide-react";
 import ModalBackdrop from "../components/motion/ModalBackdrop";
 import PageTransition from "../components/motion/PageTransition";
 import { useCallback, useEffect, useState } from "react";
@@ -15,8 +16,12 @@ import {
   getOrganizationRoles,
   importDriveFiles,
 } from "../lib/apiClient";
+import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+import Checkbox from "../components/ui/Checkbox";
+import Select from "../components/ui/Select";
+import StatusBanner from "../components/ui/StatusBanner";
 
 const MAX_FILES_PER_IMPORT = 5;
 
@@ -50,22 +55,19 @@ function RoleSelector({
   }
 
   return (
-    <div className="rounded-md border border-line bg-background p-3">
-      <p className="mb-2 text-sm font-medium wrap-anywhere text-content">
+    <div className="rounded-lg border border-line bg-rail p-3">
+      <p className="mb-2 text-xs font-medium wrap-anywhere text-content">
         Who can search &ldquo;<span className="font-mono">{filename}</span>&rdquo;?
       </p>
       <div className="flex flex-wrap gap-3">
         {roles.map((role) => (
-          <label key={role.id} className="flex cursor-pointer items-center gap-1.5 text-sm text-content">
-            <input
-              type="checkbox"
-              checked={selected.includes(role.id)}
-              disabled={!canManageAccess || role.id === ownRoleId}
-              onChange={() => toggle(role.id)}
-              className="h-4 w-4 rounded accent-accent"
-            />
-            {role.name}
-          </label>
+          <Checkbox
+            key={role.id}
+            checked={selected.includes(role.id)}
+            disabled={!canManageAccess || role.id === ownRoleId}
+            onChange={() => toggle(role.id)}
+            label={role.name}
+          />
         ))}
         {roles.length === 0 && (
           <p className="text-xs text-muted">
@@ -74,7 +76,7 @@ function RoleSelector({
         )}
       </div>
       {selected.length === 0 && (
-        <p role="alert" className="mt-1 text-xs text-danger">
+        <p role="alert" className="mt-1.5 text-xs text-danger">
           Select at least one role.
         </p>
       )}
@@ -427,36 +429,33 @@ export default function Integrations() {
       </div>
 
       {notice && (
-        <p role="status" className="notice notice-success">
-          {notice}
-        </p>
+        <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />
       )}
       {error && (
-        <p role="alert" className="notice notice-error">
-          {error}
-        </p>
+        <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />
       )}
 
-      <Card className="p-4 sm:p-6">
+      <Card className="p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-content">Google Drive</h2>
-            <p className="text-sm text-muted">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-sm font-semibold text-content">Google Drive</h2>
+            <Badge tone={connected ? "success" : "neutral"}>
               {connected ? "Connected" : "Not connected"}
-            </p>
+            </Badge>
           </div>
           {!connected && (user?.is_owner || user?.permissions?.includes("drive:connect")) ? (
-            <Button onClick={connectDrive} disabled={connecting}>
+            <Button size="sm" onClick={connectDrive} disabled={connecting}>
               {connecting ? "Connecting…" : "Connect Google Drive"}
             </Button>
           ) : connected && (
-            <button
+            <Button
               type="button"
+              variant="danger"
+              size="sm"
               onClick={handleDisconnect}
-              className="text-sm text-danger hover:underline"
             >
               Disconnect
-            </button>
+            </Button>
           )}
         </div>
 
@@ -479,18 +478,17 @@ export default function Integrations() {
                   {departments.length === 0 ? (
                     <span className="text-xs text-danger">No departments found.</span>
                   ) : (
-                    <select
+                    <Select
                       id="drive-dept-select"
                       value={selectedDepartmentId}
                       onChange={(e) => setSelectedDepartmentId(e.target.value)}
-                      className="form-control"
                     >
                       {departments.map((dept) => (
                         <option key={dept.id} value={dept.id}>
                           {dept.name} {dept.workspace?.name ? `(${dept.workspace.name})` : ""}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   )}
                 </div>
 
@@ -544,15 +542,14 @@ export default function Integrations() {
                   return (
                     <div key={item.id} className="rounded-md border border-line p-3 transition-colors duration-150 hover:bg-background">
                       <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={checked}
                           onChange={() => toggleSelection(item)}
                           aria-label={`Select ${item.name}`}
-                          className="size-4 shrink-0 accent-accent"
                         />
-                        <span className="min-w-0 flex-1 truncate font-mono text-sm font-medium text-content">
-                          {item.is_folder ? "📁 " : ""}{item.name}
+                        <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 truncate font-mono text-xs font-medium text-content">
+                          {item.is_folder && <Folder className="size-3.5 shrink-0 text-secondary" strokeWidth={1.75} aria-hidden="true" />}
+                          <span className="truncate">{item.name}</span>
                         </span>
                         {item.is_folder && (
                           <button
@@ -578,7 +575,7 @@ export default function Integrations() {
                               <span className="font-medium text-content">
                                 {item.is_folder ? "Folder Department:" : "Department:"}
                               </span>
-                              <select
+                              <Select
                                 value={itemDept}
                                 onChange={(event) => {
                                   const departmentId = event.target.value;
@@ -602,14 +599,13 @@ export default function Integrations() {
                                     ),
                                   }));
                                 }}
-                                className="form-control"
                               >
                                 {departments.map((dept) => (
                                   <option key={dept.id} value={dept.id}>
                                     {dept.name}
                                   </option>
                                 ))}
-                              </select>
+                              </Select>
                               {item.is_folder && (
                                 <span className="text-xs text-muted">
                                   (files in folder inherit this department)
@@ -740,20 +736,17 @@ export default function Integrations() {
 
             <form onSubmit={handleCreateDepartment} className="flex flex-col gap-4">
               {workspaces.length > 1 && (
-                <label className="flex flex-col gap-1 text-xs font-medium text-content">
-                  Workspace
-                  <select
-                    value={newDeptWsId}
-                    onChange={(e) => setNewDeptWsId(e.target.value)}
-                    className="form-control"
-                  >
-                    {workspaces.map((ws) => (
-                      <option key={ws.id} value={ws.id}>
-                        {ws.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <Select
+                  label="Workspace"
+                  value={newDeptWsId}
+                  onChange={(e) => setNewDeptWsId(e.target.value)}
+                >
+                  {workspaces.map((ws) => (
+                    <option key={ws.id} value={ws.id}>
+                      {ws.name}
+                    </option>
+                  ))}
+                </Select>
               )}
 
               <label className="flex flex-col gap-1 text-xs font-medium text-content">

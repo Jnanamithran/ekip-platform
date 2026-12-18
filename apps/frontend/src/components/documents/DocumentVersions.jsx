@@ -1,23 +1,38 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { X } from "lucide-react";
 import { getDocumentVersions, setDocumentSupersedes } from "../../lib/apiClient";
+import ModalBackdrop from "../motion/ModalBackdrop";
 import Button from "../ui/Button";
+import Select from "../ui/Select";
+import StatusBanner from "../ui/StatusBanner";
 
 export default function DocumentVersions({ document, options, canEdit, onClose }) {
-  const dialog = useRef(null);
   const [versions, setVersions] = useState(null);
   const [error, setError] = useState("");
   const [target, setTarget] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    const element = dialog.current;
-    element.showModal();
     let mounted = true;
     getDocumentVersions(document.id)
-      .then((data) => { if (mounted) setVersions(data.versions); })
-      .catch((failure) => { if (mounted) setError(failure.message); });
-    return () => { mounted = false; element.close(); };
+      .then((data) => {
+        if (mounted) setVersions(data.versions);
+      })
+      .catch((failure) => {
+        if (mounted) setError(failure.message);
+      });
+    return () => {
+      mounted = false;
+    };
   }, [document.id]);
+
+  useEffect(() => {
+    function onKeyDown(event) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   async function save(event) {
     event.preventDefault();
@@ -35,57 +50,81 @@ export default function DocumentVersions({ document, options, canEdit, onClose }
   }
 
   return (
-    <dialog
-      ref={dialog}
-      onCancel={onClose}
-      aria-labelledby="document-versions-title"
-      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border border-line bg-background p-6 text-content backdrop:bg-overlay"
+    <ModalBackdrop
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
     >
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2 id="document-versions-title" className="text-lg font-semibold">Versions</h2>
-          <p className="break-all font-mono text-xs text-muted">{document.filename}</p>
-        </div>
-        <Button type="button" variant="secondary" onClick={onClose}>Close</Button>
-      </div>
-      {!versions && !error && <p className="mt-4 text-sm text-muted">Loading versions…</p>}
-      {versions?.length === 0 && <p className="mt-4 text-sm text-muted">No published versions yet.</p>}
-      {versions?.length > 0 && (
-        <ol className="mt-4 max-h-56 space-y-2 overflow-y-auto">
-          {versions.map((version, index) => (
-            <li key={version.id} className="rounded-md border border-line px-3 py-2 text-sm">
-              <p className="font-medium">Version {version.number}{index === 0 ? " · Current" : ""}</p>
-              <p className="text-xs text-muted">{new Date(version.published_at).toLocaleString()}</p>
-              {version.supersedes && (
-                <p className="mt-1 break-words text-xs text-muted">
-                  Supersedes {version.supersedes.filename} · Version {version.supersedes.number}
-                </p>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-      {canEdit && versions?.length > 0 && (
-        <form onSubmit={save} className="mt-4 flex flex-col gap-2">
-          <label htmlFor="supersedes-document" className="text-sm font-medium">Supersedes</label>
-          <select
-            id="supersedes-document"
-            value={target}
-            onChange={(event) => setTarget(event.target.value)}
-            className="w-full rounded-md border border-line bg-background px-3 py-2 text-sm"
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="document-versions-title"
+        className="w-[min(32rem,calc(100%-2rem))] rounded-xl border border-line bg-surface p-5 text-content shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h2 id="document-versions-title" className="text-base font-semibold">
+              Versions
+            </h2>
+            <p className="mt-0.5 break-all font-mono text-xs text-muted">{document.filename}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close versions"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-content"
           >
-            <option value="">Choose an action</option>
-            <option value="remove">Clear supersession</option>
-            {options.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.filename} · Version {option.versionNumber} · {option.departmentName}
-              </option>
+            <X className="size-4" strokeWidth={1.75} />
+          </button>
+        </div>
+
+        {!versions && !error && <p className="mt-4 text-sm text-muted">Loading versions…</p>}
+        {versions?.length === 0 && <p className="mt-4 text-sm text-muted">No published versions yet.</p>}
+        {versions?.length > 0 && (
+          <ol className="mt-4 max-h-56 space-y-2 overflow-y-auto">
+            {versions.map((version, index) => (
+              <li key={version.id} className="rounded-lg border border-line bg-rail px-3.5 py-2.5 text-sm">
+                <p className="text-xs font-medium text-content">
+                  Version {version.number}
+                  {index === 0 ? " · Current" : ""}
+                </p>
+                <p className="mt-0.5 font-mono text-[11px] text-muted">
+                  {new Date(version.published_at).toLocaleString()}
+                </p>
+                {version.supersedes && (
+                  <p className="mt-1 break-words text-xs text-secondary">
+                    Supersedes {version.supersedes.filename} · Version {version.supersedes.number}
+                  </p>
+                )}
+              </li>
             ))}
-          </select>
-          <Button type="submit" disabled={!target || saving}>{saving ? "Saving…" : "Save"}</Button>
-        </form>
-      )}
-      {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
-    </dialog>
+          </ol>
+        )}
+
+        {canEdit && versions?.length > 0 && (
+          <form onSubmit={save} className="mt-4 flex flex-col gap-2.5 border-t border-line pt-4">
+            <Select
+              id="supersedes-document"
+              label="Supersedes"
+              value={target}
+              onChange={(event) => setTarget(event.target.value)}
+            >
+              <option value="">Choose an action</option>
+              <option value="remove">Clear supersession</option>
+              {options.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.filename} · Version {option.versionNumber} · {option.departmentName}
+                </option>
+              ))}
+            </Select>
+            <Button type="submit" size="sm" disabled={!target || saving} className="self-start">
+              {saving ? "Saving…" : "Save"}
+            </Button>
+          </form>
+        )}
+
+        {error && <StatusBanner tone="error" message={error} className="mt-3" />}
+      </section>
+    </ModalBackdrop>
   );
 }

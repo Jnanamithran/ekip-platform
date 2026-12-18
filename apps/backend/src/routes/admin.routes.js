@@ -40,16 +40,16 @@ const {
 const router = express.Router();
 
 router.use(authenticate);
-router.post('/data-sources', requirePermission('workspace:manage'), createDataSource);
-router.get('/data-sources', requirePermission('workspace:manage'), listDataSources);
-router.delete('/data-sources/:id', requirePermission('workspace:manage'), deleteDataSource);
+router.post('/data-sources', requireAnyPermission('data_sources:manage', 'workspace:manage'), createDataSource);
+router.get('/data-sources', requireAnyPermission('data_sources:manage', 'workspace:manage'), listDataSources);
+router.delete('/data-sources/:id', requireAnyPermission('data_sources:manage', 'workspace:manage'), deleteDataSource);
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
 router.get('/audit/export', requirePermission('audit:view'), exportAuditLogs);
-router.get('/evaluation-candidates', requirePermission('workspace:manage'), evaluationFeedback.list);
-router.get('/evaluation-candidates/export', requirePermission('workspace:manage'), evaluationFeedback.exportApproved);
-router.patch('/evaluation-candidates/:id', requirePermission('workspace:manage'), evaluationFeedback.review);
+router.get('/evaluation-candidates', requireAnyPermission('evaluations:manage', 'workspace:manage'), evaluationFeedback.list);
+router.get('/evaluation-candidates/export', requireAnyPermission('evaluations:manage', 'workspace:manage'), evaluationFeedback.exportApproved);
+router.patch('/evaluation-candidates/:id', requireAnyPermission('evaluations:manage', 'workspace:manage'), evaluationFeedback.review);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
-router.get('/knowledge-gaps', requirePermission('workspace:manage'), listKnowledgeGaps);
+router.get('/knowledge-gaps', requireAnyPermission('knowledge_gaps:view', 'workspace:manage'), listKnowledgeGaps);
 router.get('/analytics/retrieval', requirePermission('analytics:view'), retrievalAnalytics);
 router.post('/users', createUser);
 router.get('/users', requirePermission('users:manage'), listUsers);
@@ -90,15 +90,15 @@ router.get(
 );
 router.post(
   '/data-sources/:id/test-connection',
-  requirePermission('workspace:manage'),
+  requireAnyPermission('data_sources:manage', 'workspace:manage'),
   testDataSourceConnection
 );
 
-router.get('/data-sources/:id/schema', requirePermission('workspace:manage'), getDataSourceSchema);
-router.post('/data-sources/:id/schema/refresh', requirePermission('workspace:manage'), refreshDataSourceSchema);
-router.get('/data-sources/:id/policy', requirePermission('workspace:manage'), getDataSourcePolicy);
-router.put('/data-sources/:id/policy', requirePermission('workspace:manage'), updateDataSourcePolicy);
-router.post('/data-sources/:id/activate', requirePermission('workspace:manage'), activateDataSource);
-router.post('/data-sources/:id/deactivate', requirePermission('workspace:manage'), deactivateDataSource);
+router.get('/data-sources/:id/schema', requireAnyPermission('data_sources:manage', 'workspace:manage'), getDataSourceSchema);
+router.post('/data-sources/:id/schema/refresh', requireAnyPermission('data_sources:manage', 'workspace:manage'), refreshDataSourceSchema);
+router.get('/data-sources/:id/policy', requireAnyPermission('data_sources:manage', 'workspace:manage'), getDataSourcePolicy);
+router.put('/data-sources/:id/policy', requireAnyPermission('data_sources:manage', 'workspace:manage'), updateDataSourcePolicy);
+router.post('/data-sources/:id/activate', requireAnyPermission('data_sources:manage', 'workspace:manage'), activateDataSource);
+router.post('/data-sources/:id/deactivate', requireAnyPermission('data_sources:manage', 'workspace:manage'), deactivateDataSource);
 
 module.exports = router;

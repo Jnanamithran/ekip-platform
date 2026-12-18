@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { GitCompareArrows } from "lucide-react";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+import Select from "../components/ui/Select";
+import StatusBanner from "../components/ui/StatusBanner";
 import PageTransition from "../components/motion/PageTransition";
 import { compareDocuments, getDocumentsPage } from "../lib/apiClient";
 
@@ -21,22 +24,27 @@ export default function CompareFiles() {
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState("");
 
-  async function loadDocuments(nextCursor = null) {
+  const loadDocuments = useCallback(async (nextCursor = null) => {
     setError("");
     try {
       const result = await getDocumentsPage(nextCursor, { status: "Indexed", limit: 100 });
-      setDocuments((current) => nextCursor ? [...current, ...result.documents] : result.documents);
+      setDocuments((current) => (nextCursor ? [...current, ...result.documents] : result.documents));
       setCursor(result.next_cursor || null);
       setLeftId((current) => current || result.documents[0]?.id || "");
-      setRightId((current) => current || result.documents.find(({ id }) => id !== result.documents[0]?.id)?.id || "");
+      setRightId(
+        (current) =>
+          current || result.documents.find(({ id }) => id !== result.documents[0]?.id)?.id || ""
+      );
     } catch (err) {
       setError(err.message || "Could not load accessible documents.");
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  useEffect(() => { loadDocuments(); }, []);
+  useEffect(() => {
+    loadDocuments();
+  }, [loadDocuments]);
 
   async function runComparison(event) {
     event.preventDefault();
@@ -55,64 +63,141 @@ export default function CompareFiles() {
 
   const sourceByNumber = useMemo(
     () => new Map((comparison?.sources || []).map((source) => [source.source_num, source])),
-    [comparison],
+    [comparison]
   );
 
   return (
     <PageTransition className="page-stack max-w-5xl">
       <div className="page-heading">
-        <h1 className="text-2xl font-semibold tracking-tight text-content">Compare documents</h1>
-        <p className="text-sm text-muted">Compare two accessible, indexed document editions. Both documents are rechecked before results return.</p>
+        <h1 className="text-2xl font-semibold tracking-tight text-content">Compare</h1>
+        <p className="text-sm text-secondary">
+          Compare two accessible, indexed document editions. Both documents are rechecked before results return.
+        </p>
       </div>
-      {error && <p role="alert" className="notice notice-error">{error}</p>}
+
+      {error && (
+        <StatusBanner
+          tone="error"
+          message={error}
+          onRetry={() => loadDocuments()}
+          onDismiss={() => setError("")}
+        />
+      )}
+
       <Card className="p-5">
         <form className="flex flex-col gap-4" onSubmit={runComparison}>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 text-sm text-muted">First document
-              <select className="form-control" value={leftId} onChange={(event) => setLeftId(event.target.value)} disabled={loading || comparing}>
-                {documents.map((document) => <option key={document.id} value={document.id}>{document.filename} · edition {document.version_number}</option>)}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm text-muted">Second document
-              <select className="form-control" value={rightId} onChange={(event) => setRightId(event.target.value)} disabled={loading || comparing}>
-                {documents.map((document) => <option key={document.id} value={document.id}>{document.filename} · edition {document.version_number}</option>)}
-              </select>
-            </label>
+            <Select
+              label="First document"
+              value={leftId}
+              onChange={(event) => setLeftId(event.target.value)}
+              disabled={loading || comparing}
+            >
+              {documents.map((document) => (
+                <option key={document.id} value={document.id}>
+                  {document.filename} · edition {document.version_number}
+                </option>
+              ))}
+            </Select>
+            <Select
+              label="Second document"
+              value={rightId}
+              onChange={(event) => setRightId(event.target.value)}
+              disabled={loading || comparing}
+            >
+              {documents.map((document) => (
+                <option key={document.id} value={document.id}>
+                  {document.filename} · edition {document.version_number}
+                </option>
+              ))}
+            </Select>
           </div>
-          <label className="flex flex-col gap-1 text-sm text-muted">Comparison focus
-            <textarea className="form-control" rows={2} maxLength={2000} required value={query} onChange={(event) => setQuery(event.target.value)} />
+          <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
+            Comparison focus
+            <textarea
+              className="form-control min-h-20 resize-y"
+              rows={2}
+              maxLength={2000}
+              required
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={loading || comparing || documents.length < 2 || !leftId || !rightId || leftId === rightId || !query.trim()}>
+            <Button
+              type="submit"
+              disabled={
+                loading ||
+                comparing ||
+                documents.length < 2 ||
+                !leftId ||
+                !rightId ||
+                leftId === rightId ||
+                !query.trim()
+              }
+            >
+              <GitCompareArrows className="size-4" strokeWidth={1.75} aria-hidden="true" />
               {comparing ? "Comparing…" : "Compare"}
             </Button>
-            {cursor && <Button type="button" variant="secondary" disabled={loading || comparing} onClick={() => loadDocuments(cursor)}>Load more documents</Button>}
-            {loading && <span role="status" className="text-sm text-muted">Loading documents.</span>}
+            {cursor && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={loading || comparing}
+                onClick={() => loadDocuments(cursor)}
+              >
+                Load more documents
+              </Button>
+            )}
+            {loading && (
+              <span role="status" className="text-xs text-muted">
+                Loading documents…
+              </span>
+            )}
           </div>
         </form>
       </Card>
+
       {comparison && (
         <>
           {sections.map(([key, title]) => (
             <section key={key} className="page-stack">
-              <h2 className="text-lg font-semibold text-content">{title}</h2>
-              {comparison[key].length ? comparison[key].map((pair, index) => {
-                const left = sourceByNumber.get(pair.left_source);
-                const right = sourceByNumber.get(pair.right_source);
-                return (
-                  <Card key={`${key}-${index}`} className="grid gap-4 p-5 sm:grid-cols-2">
-                    {[ [left, pair.left_quote], [right, pair.right_quote] ].map(([source, quote]) => (
-                      <blockquote key={`${source?.document_id}-${source?.page}`} className="min-w-0 border-l-2 border-accent pl-3">
-                        <p className="text-xs font-medium text-muted">{source?.filename} · page {source?.page}</p>
-                        <p className="mt-2 whitespace-pre-wrap text-sm text-content">“{quote}”</p>
-                      </blockquote>
-                    ))}
-                  </Card>
-                );
-              }) : <p className="text-sm text-muted">No supported comparison found.</p>}
+              <h2 className="text-base font-semibold text-content">{title}</h2>
+              {comparison[key].length ? (
+                comparison[key].map((pair, index) => {
+                  const left = sourceByNumber.get(pair.left_source);
+                  const right = sourceByNumber.get(pair.right_source);
+                  return (
+                    <Card key={`${key}-${index}`} className="grid gap-4 p-5 sm:grid-cols-2">
+                      {[
+                        [left, pair.left_quote],
+                        [right, pair.right_quote],
+                      ].map(([source, quote], sideIdx) => (
+                        <blockquote
+                          key={`${source?.document_id ?? sideIdx}-${source?.page ?? sideIdx}`}
+                          className={`min-w-0 border-l-2 pl-3.5 ${
+                            key === "conflicting_claims" ? "border-warning" : "border-accent"
+                          }`}
+                        >
+                          <p className="font-mono text-[11px] text-muted">
+                            {source?.filename} · p.{source?.page}
+                          </p>
+                          <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-content">
+                            &ldquo;{quote}&rdquo;
+                          </p>
+                        </blockquote>
+                      ))}
+                    </Card>
+                  );
+                })
+              ) : (
+                <p className="text-sm text-muted">No supported comparison found.</p>
+              )}
             </section>
           ))}
-          <p className="text-xs text-muted">Each comparison point quotes both sources. Open documents to verify the cited text.</p>
+          <p className="text-xs text-muted">
+            Each comparison point quotes both sources. Open documents to verify the cited text.
+          </p>
         </>
       )}
     </PageTransition>

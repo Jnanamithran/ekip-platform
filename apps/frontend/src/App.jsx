@@ -16,25 +16,23 @@ import Ask from "./pages/Ask";
 import RagPlayground from "./pages/RagPlayground";
 import PermissionSimulator from "./pages/PermissionSimulator";
 import Upload from "./pages/Upload";
-import ManageUsers from "./pages/ManageUsers";
 import WorkspaceSettings from "./pages/WorkspaceSettings";
 import DataSources from "./pages/DataSources";
 import Integrations from "./pages/Integrations";
-import RoleManagement from "./pages/RoleManagement";
-import DepartmentEdit from "./pages/DepartmentEdit";
 import AccountSettings from "./pages/AccountSettings";
-import Analytics from "./pages/Analytics";
-import AuditLog from "./pages/AuditLog";
-import EvaluationCandidates from "./pages/EvaluationCandidates";
-import KnowledgeGaps from "./pages/KnowledgeGaps";
 import PromptLibrary from "./pages/PromptLibrary";
 import CompareFiles from "./pages/CompareFiles";
+import AdminConsole from "./pages/AdminConsole";
 
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
 
   if (loading) {
-    return <div className="p-8 text-sm text-muted">Loading…</div>;
+    return (
+      <div className="flex h-dvh items-center justify-center bg-background text-sm text-muted">
+        Loading workspace…
+      </div>
+    );
   }
 
   return user ? children : <Navigate to="/login" replace />;
@@ -70,7 +68,7 @@ function AppRoutes() {
           </RequireAuth>
         }
       >
-        <Route index element={<Navigate to="account" replace />} />
+        <Route index element={<Navigate to="ask" replace />} />
 
         <Route
           path="account"
@@ -139,10 +137,19 @@ function AppRoutes() {
         />
 
         <Route
+          path="admin"
+          element={
+            <RequirePermission path="/app/admin">
+              <AdminConsole />
+            </RequirePermission>
+          }
+        />
+
+        <Route
           path="users"
           element={
             <RequirePermission path="/app/users">
-              <ManageUsers />
+              <AdminConsole defaultTab="users" />
             </RequirePermission>
           }
         />
@@ -151,7 +158,7 @@ function AppRoutes() {
           path="roles"
           element={
             <RequirePermission path="/app/roles">
-              <RoleManagement />
+              <AdminConsole defaultTab="roles" />
             </RequirePermission>
           }
         />
@@ -160,7 +167,7 @@ function AppRoutes() {
           path="departments"
           element={
             <RequirePermission path="/app/departments">
-              <DepartmentEdit />
+              <AdminConsole defaultTab="departments" />
             </RequirePermission>
           }
         />
@@ -174,7 +181,7 @@ function AppRoutes() {
           path="analytics"
           element={
             <RequirePermission path="/app/analytics">
-              <Analytics />
+              <AdminConsole defaultTab="analytics" />
             </RequirePermission>
           }
         />
@@ -183,7 +190,25 @@ function AppRoutes() {
           path="knowledge-gaps"
           element={
             <RequirePermission path="/app/knowledge-gaps">
-              <KnowledgeGaps />
+              <AdminConsole defaultTab="knowledge-gaps" />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="audit"
+          element={
+            <RequirePermission path="/app/audit">
+              <AdminConsole defaultTab="audit" />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="evaluation-candidates"
+          element={
+            <RequirePermission path="/app/evaluation-candidates">
+              <AdminConsole defaultTab="evaluation-candidates" />
             </RequirePermission>
           }
         />
@@ -202,24 +227,6 @@ function AppRoutes() {
           element={
             <RequirePermission path="/app/data-sources">
               <DataSources />
-            </RequirePermission>
-          }
-        />
-
-        <Route
-          path="audit"
-          element={
-            <RequirePermission path="/app/audit">
-              <AuditLog />
-            </RequirePermission>
-          }
-        />
-
-        <Route
-          path="evaluation-candidates"
-          element={
-            <RequirePermission path="/app/evaluation-candidates">
-              <EvaluationCandidates />
             </RequirePermission>
           }
         />

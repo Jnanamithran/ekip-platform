@@ -47,15 +47,24 @@ async function authenticate(req, res, next) {
   }
 }
 
+const ORGANIZATION_ONLY_PERMISSIONS = new Set([
+  'workspace:manage',
+  'data_sources:manage',
+  'evaluations:manage',
+]);
+
+function hasEffectivePermission(user, permission) {
+  if (!user) return false;
+  if (user.is_owner) return true;
+  if (ORGANIZATION_ONLY_PERMISSIONS.has(permission) && user.role_scope === 'department') {
+    return false;
+  }
+  return user.permissions.includes(permission);
+}
+
 function requirePermission(permission) {
   return (req, res, next) => {
-    if (
-      !req.user ||
-      (permission === 'workspace:manage' &&
-        req.user.role_scope === 'department' &&
-        !req.user.is_owner) ||
-      (!req.user.is_owner && !req.user.permissions.includes(permission))
-    ) {
+    if (!hasEffectivePermission(req.user, permission)) {
       return res.status(403).json({ error: 'You do not have permission to do this' });
     }
     next();
@@ -64,17 +73,10 @@ function requirePermission(permission) {
 
 function requireAnyPermission(...permissions) {
   return (req, res, next) => {
-    const effectivePermissions = permissions.filter(
-      (permission) => !(
-        permission === 'workspace:manage' &&
-        req.user?.role_scope === 'department' &&
-        !req.user.is_owner
-      )
-    );
     if (
       !req.user ||
       (!req.user.is_owner &&
-        !effectivePermissions.some((permission) => req.user.permissions.includes(permission)))
+        !permissions.some((permission) => hasEffectivePermission(req.user, permission)))
     ) {
       return res.status(403).json({ error: 'You do not have permission to do this' });
     }

@@ -1,3 +1,4 @@
+import { Upload as UploadIcon, FolderUp } from "lucide-react";
 import ModalBackdrop from "../components/motion/ModalBackdrop";
 import PageTransition from "../components/motion/PageTransition";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,6 +21,9 @@ import DocumentPreview from "../components/documents/DocumentPreview";
 import DocumentVersions from "../components/documents/DocumentVersions";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+import Checkbox from "../components/ui/Checkbox";
+import Select from "../components/ui/Select";
+import StatusBanner from "../components/ui/StatusBanner";
 
 export default function Upload() {
   const { user } = useAuth();
@@ -527,22 +531,23 @@ export default function Upload() {
     <PageTransition className="page-stack max-w-5xl">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight text-content">Documents</h1>
+        <div className="page-heading">
+          <h1 className="text-2xl font-semibold tracking-tight text-content">Documents</h1>
+          <p className="text-sm text-secondary">
+            Upload, organize, and manage role-scoped knowledge base documents.
+          </p>
+        </div>
         {canUpload && (
           <Button type="button" aria-expanded={uploadOpen} aria-controls="document-upload-panel"
             disabled={uploadingFiles || readingDrop} onClick={() => setUploadOpen(!uploadOpen)}>
+            <UploadIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
             {uploadOpen ? "Close upload" : "Upload files or folders"}
           </Button>
         )}
       </div>
 
       {notice && (
-        <div
-          role="status"
-          className="notice notice-success"
-        >
-          {notice}
-        </div>
+        <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />
       )}
       {/* Upload Dropzone */}
       {canUpload && uploadOpen && (
@@ -558,7 +563,7 @@ export default function Upload() {
               ) : departments.length === 0 ? (
                 <span className="py-2 text-xs font-normal text-danger">No departments found.</span>
               ) : (
-                <select
+                <Select
                   id="dept-select"
                   value={selectedDeptId}
                   onChange={(event) => {
@@ -578,14 +583,13 @@ export default function Upload() {
                       current.filter((id) => allowedRoleIds.has(id))
                     );
                   }}
-                  className="form-control"
                 >
                   {departments.map((dept) => (
                     <option key={dept.id} value={dept.id}>
                       {dept.name} {dept.workspace?.name ? `(${dept.workspace.name})` : ""}
                     </option>
                   ))}
-                </select>
+                </Select>
               )}
               {selectedDeptId && departments.length > 0 && departments.find(
                 (department) => department.id === selectedDeptId
@@ -596,9 +600,9 @@ export default function Upload() {
               )}
             </label>
           </div>
-          {uploadError && <p role="alert" className="notice notice-error mb-3">{uploadError}</p>}
+          {uploadError && <StatusBanner tone="error" message={uploadError} className="mb-3" onDismiss={() => setUploadError("")} />}
           <label
-            className="block cursor-pointer rounded-lg border border-dashed border-control bg-background transition-colors duration-150 hover:bg-subtle focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent"
+            className="block cursor-pointer rounded-xl border border-dashed border-control bg-rail transition-colors duration-150 hover:bg-subtle focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent"
             onDragOver={(event) => {
               event.preventDefault();
               if (!readingDrop && !uploadingFiles) setDragging(true);
@@ -645,9 +649,11 @@ export default function Upload() {
             <Button
               type="button"
               variant="secondary"
+              size="sm"
               disabled={readingDrop || uploadingFiles}
               onClick={() => folderInput.current?.click()}
             >
+              <FolderUp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               Select a folder
             </Button>
             <p className="text-xs text-muted">
@@ -681,49 +687,39 @@ export default function Upload() {
               ) : rolesForSelectedDepartment.length === 0 ? (
                 <p className="text-xs text-danger">No roles are available; uploads are disabled.</p>
               ) : (
-                <fieldset className="flex flex-col gap-2">
+                <fieldset className="flex flex-col gap-2.5">
                   <legend className="sr-only">Select roles that can access these documents</legend>
-                  <label className="flex items-center gap-2 text-xs font-medium text-content">
-                    <input
-                      type="checkbox"
-                      checked={
-                        rolesForSelectedDepartment.length > 0 &&
-                        selectedScopedRoleIds.length === rolesForSelectedDepartment.length
-                      }
-                      onChange={(event) =>
-                        setSelectedRoleIds(
-                          event.target.checked
-                            ? rolesForSelectedDepartment.map((role) => role.id)
-                            : rolesForSelectedDepartment
-                                .filter((role) => role.is_owner)
-                                .map((role) => role.id)
-                        )
-                      }
-                    />
-                    Select all
-                  </label>
-                  <div className="flex flex-wrap gap-x-4 gap-y-2">
+                  <Checkbox
+                    checked={
+                      rolesForSelectedDepartment.length > 0 &&
+                      selectedScopedRoleIds.length === rolesForSelectedDepartment.length
+                    }
+                    onChange={(event) =>
+                      setSelectedRoleIds(
+                        event.target.checked
+                          ? rolesForSelectedDepartment.map((role) => role.id)
+                          : rolesForSelectedDepartment
+                              .filter((role) => role.is_owner)
+                              .map((role) => role.id)
+                      )
+                    }
+                    label="Select all"
+                  />
+                  <div className="flex flex-wrap gap-x-5 gap-y-2">
                     {rolesForSelectedDepartment.map((role) => (
-                      <label key={role.id} className="flex items-center gap-2 text-xs text-content">
-                        <input
-                          type="checkbox"
-                          checked={role.is_owner || selectedScopedRoleIds.includes(role.id)}
-                          disabled={role.is_owner}
-                          onChange={() =>
-                            setSelectedRoleIds((current) =>
-                              current.includes(role.id)
-                                ? current.filter((id) => id !== role.id)
-                                : [...current, role.id]
-                            )
-                          }
-                        />
-                        {role.name}
-                        {role.scope === "department" && (
-                          <span className="text-muted">
-                            {" "}({departments.find((department) => department.id === role.department_id)?.name || "Department"})
-                          </span>
-                        )}
-                      </label>
+                      <Checkbox
+                        key={role.id}
+                        checked={role.is_owner || selectedScopedRoleIds.includes(role.id)}
+                        disabled={role.is_owner}
+                        onChange={() =>
+                          setSelectedRoleIds((current) =>
+                            current.includes(role.id)
+                              ? current.filter((id) => id !== role.id)
+                              : [...current, role.id]
+                          )
+                        }
+                        label={`${role.name}${role.scope === "department" ? ` (${departments.find((department) => department.id === role.department_id)?.name || "Department"})` : ""}`}
+                      />
                     ))}
                   </div>
                 </fieldset>
@@ -789,8 +785,8 @@ export default function Upload() {
         </Card>
       )}
 
-      {deleteError && <p role="alert" className="notice notice-error">{deleteError}</p>}
-      {reindexError && <p role="alert" className="notice notice-error">{reindexError}</p>}
+      {deleteError && <StatusBanner tone="error" message={deleteError} onDismiss={() => setDeleteError("")} />}
+      {reindexError && <StatusBanner tone="error" message={reindexError} onDismiss={() => setReindexError("")} />}
 
       {/* Documents List */}
       <DocumentLibrary
@@ -879,26 +875,24 @@ export default function Upload() {
             </div>
             <form onSubmit={saveFolderAccess} className="flex flex-col gap-4">
               <fieldset className="flex flex-col gap-2">
-                <legend className="text-xs font-medium text-content">Allowed roles</legend>
+                <legend className="mb-1 text-xs font-medium text-secondary">Allowed roles</legend>
                 {roles.filter((role) =>
                   role.scope !== "department" || role.department_id === folderAccessEdit.department_id
                 ).map((role) => (
-                  <label key={role.id} className="flex items-center gap-2 text-xs text-content">
-                    <input
-                      type="checkbox"
-                      checked={role.is_owner || folderAccessRoleIds.includes(role.id)}
-                      disabled={role.is_owner || role.id === user?.role_id}
-                      onChange={() => setFolderAccessRoleIds((current) =>
-                        current.includes(role.id)
-                          ? current.filter((id) => id !== role.id)
-                          : [...current, role.id]
-                      )}
-                    />
-                    {role.name}{role.scope === "department" ? " · department role" : ""}
-                  </label>
+                  <Checkbox
+                    key={role.id}
+                    checked={role.is_owner || folderAccessRoleIds.includes(role.id)}
+                    disabled={role.is_owner || role.id === user?.role_id}
+                    onChange={() => setFolderAccessRoleIds((current) =>
+                      current.includes(role.id)
+                        ? current.filter((id) => id !== role.id)
+                        : [...current, role.id]
+                    )}
+                    label={`${role.name}${role.scope === "department" ? " · department role" : ""}`}
+                  />
                 ))}
               </fieldset>
-              {folderAccessError && <p role="alert" className="text-sm text-danger">{folderAccessError}</p>}
+              {folderAccessError && <StatusBanner tone="error" message={folderAccessError} />}
               <div className="flex justify-end gap-2">
                 <Button
                   type="button"
@@ -928,61 +922,56 @@ export default function Upload() {
               </p>
             </div>
             <form onSubmit={saveDocumentAccess} className="flex flex-col gap-4">
-              <label className="flex flex-col gap-1 text-xs font-medium text-content">
-                Department
-                <select
-                  value={accessDepartmentId}
-                  onChange={(event) => {
-                    const departmentId = event.target.value;
-                    setAccessDepartmentId(departmentId);
-                    const allowedRoleIds = new Set(
-                      roles
-                        .filter(
-                          (role) =>
-                            role.scope !== "department" ||
-                            role.department_id === departmentId
-                        )
-                        .map((role) => role.id)
-                    );
-                    setAccessRoleIds((current) =>
-                      [
-                        ...new Set([
-                          ...current.filter((id) => allowedRoleIds.has(id)),
-                          ...roles
-                            .filter((role) => role.is_owner)
-                            .map((role) => role.id),
-                        ]),
-                      ]
-                    );
-                  }}
-                  className="form-control"
-                  required
-                >
-                  {departments.map((department) => (
-                    <option key={department.id} value={department.id}>{department.name}</option>
-                  ))}
-                </select>
-              </label>
+              <Select
+                label="Department"
+                value={accessDepartmentId}
+                onChange={(event) => {
+                  const departmentId = event.target.value;
+                  setAccessDepartmentId(departmentId);
+                  const allowedRoleIds = new Set(
+                    roles
+                      .filter(
+                        (role) =>
+                          role.scope !== "department" ||
+                          role.department_id === departmentId
+                      )
+                      .map((role) => role.id)
+                  );
+                  setAccessRoleIds((current) =>
+                    [
+                      ...new Set([
+                        ...current.filter((id) => allowedRoleIds.has(id)),
+                        ...roles
+                          .filter((role) => role.is_owner)
+                          .map((role) => role.id),
+                      ]),
+                    ]
+                  );
+                }}
+                required
+              >
+                {departments.map((department) => (
+                  <option key={department.id} value={department.id}>{department.name}</option>
+                ))}
+              </Select>
               <fieldset className="flex flex-col gap-2">
-                <legend className="mb-1 text-xs font-medium text-content">Allowed Roles</legend>
+                <legend className="mb-1 text-xs font-medium text-secondary">Allowed Roles</legend>
                 {rolesLoading && <p className="text-xs text-muted">Loading roles…</p>}
-                {rolesError && <p role="alert" className="text-xs text-danger">{rolesError}</p>}
+                {rolesError && <StatusBanner tone="error" message={rolesError} />}
                 {rolesForAccessDepartment.map((role) => (
-                  <label key={role.id} className="flex items-center gap-2 text-sm text-content">
-                    <input
-                      type="checkbox"
-                      checked={role.is_owner || accessRoleIds.includes(role.id)}
-                      disabled={role.is_owner}
-                      onChange={() =>
-                        setAccessRoleIds((current) =>
-                          current.includes(role.id)
-                            ? current.filter((id) => id !== role.id)
-                            : [...current, role.id]
-                        )
-                      }
-                    />
-                    {role.name}
-                  </label>
+                  <Checkbox
+                    key={role.id}
+                    checked={role.is_owner || accessRoleIds.includes(role.id)}
+                    disabled={role.is_owner}
+                    onChange={() =>
+                      setAccessRoleIds((current) =>
+                        current.includes(role.id)
+                          ? current.filter((id) => id !== role.id)
+                          : [...current, role.id]
+                      )
+                    }
+                    label={role.name}
+                  />
                 ))}
                 {!rolesForAccessDepartment.length && !rolesLoading && !rolesError && (
                   <p className="text-xs text-muted">
@@ -990,7 +979,7 @@ export default function Upload() {
                   </p>
                 )}
               </fieldset>
-              {accessError && <p role="alert" className="text-sm text-danger">{accessError}</p>}
+              {accessError && <StatusBanner tone="error" message={accessError} />}
               <div className="flex justify-end gap-3">
                 <Button
                   type="button"

@@ -1,7 +1,8 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, GripVertical, Lock } from "lucide-react";
 import ModalBackdrop from "../components/motion/ModalBackdrop";
 import PageTransition from "../components/motion/PageTransition";
 import { useAuth } from "../lib/AuthContext";
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
   createOrganizationRole,
   deleteOrganizationRole,
@@ -10,8 +11,12 @@ import {
   reorderOrganizationRole,
   updateOrganizationRole,
 } from "../lib/apiClient";
+import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+import Checkbox from "../components/ui/Checkbox";
+import Select from "../components/ui/Select";
+import StatusBanner from "../components/ui/StatusBanner";
 
 const emptyDraft = {
   id: null,
@@ -26,6 +31,11 @@ const PERMISSION_DETAILS = {
     label: "Query connected data",
     group: "Data sources",
     description: "Ask questions about data covered by the role’s table and row grants",
+  },
+  "data_sources:manage": {
+    label: "Manage data sources",
+    group: "Data sources",
+    description: "Connect PostgreSQL sources, refresh schemas, and configure table and row access policies",
   },
   "documents:search": {
     label: "Search documents",
@@ -67,6 +77,11 @@ const PERMISSION_DETAILS = {
     group: "Testing tools",
     description: "Check which documents an eligible user can retrieve. Requires Search documents.",
   },
+  "evaluations:manage": {
+    label: "Review evaluation candidates",
+    group: "Testing tools",
+    description: "Approve, reject, and export user-flagged evaluation feedback cases",
+  },
   "drive:connect": {
     label: "Connect Google Drive",
     group: "Integrations",
@@ -92,22 +107,30 @@ const PERMISSION_DETAILS = {
     group: "Administration",
     description: "Create, rename, and delete workspace departments",
   },
+  "prompts:manage_team": {
+    label: "Manage team prompts",
+    group: "Administration",
+    description: "Create, edit, and delete shared team slash prompts in Prompt Library",
+  },
   "workspace:manage": {
     label: "Manage workspace",
     group: "Administration",
-    description: "Manage workspace settings and configure data sources",
+    description: "Manage workspace settings and general workspace configuration",
   },
   "analytics:view": {
     label: "View analytics",
     group: "Analytics",
     description: "View search queries, user trends, and document analytics",
   },
+  "knowledge_gaps:view": {
+    label: "View knowledge gaps",
+    group: "Analytics",
+    description: "Review unanswered question clusters and recurring retrieval gaps",
+  },
 };
 
 function getPermissionMeta(permission) {
-  if (PERMISSION_DETAILS[permission]) {
-    return PERMISSION_DETAILS[permission];
-  }
+  if (PERMISSION_DETAILS[permission]) return PERMISSION_DETAILS[permission];
   return {
     label: permission
       .split(":")
@@ -118,7 +141,7 @@ function getPermissionMeta(permission) {
   };
 }
 
-export default function RoleManagement() {
+export default function RoleManagement({ embedded = false }) {
   const { user } = useAuth();
   const isOrgOwner = user?.is_owner ?? false;
   const [roles, setRoles] = useState([]);
@@ -145,8 +168,11 @@ export default function RoleManagement() {
   );
   const editingRole = roles.find((role) => role.id === draft.id);
   const roleScopeLocked = Boolean(
-    editingRole && (editingRole.member_count || editingRole.document_count ||
-      editingRole.folder_count || editingRole.data_source_grant_count)
+    editingRole &&
+      (editingRole.member_count ||
+        editingRole.document_count ||
+        editingRole.folder_count ||
+        editingRole.data_source_grant_count)
   );
 
   const load = useCallback(async () => {
@@ -157,7 +183,10 @@ export default function RoleManagement() {
       ]);
       setRoles(result.roles || []);
       setPermissions(result.permissions || []);
-      setDepartments(departmentResult.departments ?? (Array.isArray(departmentResult) ? departmentResult : []));
+      setDepartments(
+        departmentResult.departments ??
+          (Array.isArray(departmentResult) ? departmentResult : [])
+      );
       setError("");
     } catch (loadError) {
       setError(loadError.message || "Failed to load roles");
@@ -173,9 +202,15 @@ export default function RoleManagement() {
   const canGrant = (permission) => isOrgOwner || user?.permissions?.includes(permission);
 
   function canMove(from, to) {
-    return from >= 0 && from < roles.length && to >= 0 && to < roles.length && from !== to &&
+    return (
+      from >= 0 &&
+      from < roles.length &&
+      to >= 0 &&
+      to < roles.length &&
+      from !== to &&
       Math.abs(roles[from].position - roles[to].position) === Math.abs(from - to) &&
-      roles.slice(Math.min(from, to), Math.max(from, to) + 1).every((role) => role.can_manage);
+      roles.slice(Math.min(from, to), Math.max(from, to) + 1).every((role) => role.can_manage)
+    );
   }
 
   async function moveRole(from, to) {
@@ -288,10 +323,6 @@ export default function RoleManagement() {
     }
   }
 
-  function cancelDelete() {
-    setDeleteConfirm(null);
-  }
-
   const groupedPermissions = permissions.reduce((acc, permission) => {
     const meta = getPermissionMeta(permission);
     if (!acc[meta.group]) acc[meta.group] = [];
@@ -299,66 +330,71 @@ export default function RoleManagement() {
     return acc;
   }, {});
 
-  return (
-    <PageTransition className="flex min-h-0 min-w-0 flex-col gap-3 lg:h-full">
-      {/* Header */}
-      <h1 className="shrink-0 text-2xl font-semibold tracking-tight text-content">
-        Organization roles & permissions
-      </h1>
+  const content = (
+    <div className="flex min-h-0 min-w-0 flex-col gap-4">
+      {!embedded && (
+        <h1 className="shrink-0 text-2xl font-semibold tracking-tight text-content">
+          Organization roles &amp; permissions
+        </h1>
+      )}
 
-      {/* Global Alerts */}
       {error && (
-        <div
-          role="alert"
-          className="notice notice-error shrink-0"
-        >
-          {error}
-        </div>
+        <StatusBanner tone="error" message={error} onRetry={load} onDismiss={() => setError("")} />
       )}
       {notice && (
-        <div
-          role="status"
-          className="notice notice-success shrink-0"
-        >
-          {notice}
-        </div>
+        <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />
       )}
 
-      <div className="grid min-h-0 gap-3 lg:flex-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-[minmax(0,1fr)]">
-        {/* Roles List Card */}
-        <Card className="flex min-h-0 flex-col lg:max-h-full lg:self-start">
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
+      <div className="grid min-h-0 items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        {/* Roles Hierarchy */}
+        <Card className="flex min-h-0 flex-col overflow-hidden">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-rail px-4 py-3">
             <div>
-              <h2 id="role-hierarchy-heading" className="text-base text-content">Role hierarchy</h2>
-              <p className="text-xs text-muted">Drag or use the arrows to reorder.</p>
+              <h2 id="role-hierarchy-heading" className="text-sm font-semibold text-content">
+                Role hierarchy
+              </h2>
+              <p className="text-xs text-muted">Drag or use arrows to reorder rank.</p>
             </div>
-            <Button type="button" variant="secondary" className="min-h-8 px-3 py-1 text-xs"
-              disabled={loading || saving} onClick={startCreatingRole}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={loading || saving}
+              onClick={startCreatingRole}
+            >
               Add role
             </Button>
           </div>
+
           <div
             role="region"
             aria-labelledby="role-hierarchy-heading"
             tabIndex={0}
-            className="max-h-[55dvh] min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-b-lg focus-visible:outline-offset-[-2px] lg:max-h-none"
+            className="max-h-[65dvh] min-h-0 overflow-y-auto"
           >
             {loading ? (
-              <p className="p-3 text-sm text-muted">Loading roles…</p>
+              <p className="p-4 text-sm text-muted">Loading roles…</p>
             ) : roles.length === 0 ? (
-              <p className="p-3 text-sm text-muted">No roles defined yet.</p>
+              <p className="p-4 text-sm text-muted">No roles defined yet.</p>
             ) : (
               <ol className="divide-y divide-line">
                 {roles.map((role, index) => (
                   <li
                     key={role.id}
-                    className={`grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 px-3 py-3 transition-colors duration-150 ${
+                    className={`grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 px-3 py-3 transition-colors duration-150 ${
                       dropTarget === role.id
-                        ? "bg-accent/10 ring-1 ring-inset ring-accent"
-                        : draft.id === role.id ? "bg-accent-subtle" : "hover:bg-background"
+                        ? "bg-accent-subtle ring-1 ring-inset ring-accent"
+                        : draft.id === role.id
+                          ? "bg-subtle"
+                          : "hover:bg-subtle/50"
                     }`}
                     onDragOver={(event) => {
-                      if (moving || !canMove(roles.findIndex(({ id }) => id === draggedRole), index)) return;
+                      if (
+                        moving ||
+                        !canMove(roles.findIndex(({ id }) => id === draggedRole), index)
+                      ) {
+                        return;
+                      }
                       event.preventDefault();
                       event.dataTransfer.dropEffect = "move";
                       setDropTarget(role.id);
@@ -371,13 +407,13 @@ export default function RoleManagement() {
                       moveRole(roles.findIndex(({ id }) => id === draggedRole), index);
                     }}
                   >
-                    <div className="flex shrink-0 flex-col items-center text-muted">
+                    <div className="flex shrink-0 flex-col items-center gap-1 text-muted">
                       {role.can_manage ? (
                         <>
                           <span
                             draggable={!moving}
                             title={`Drag to move ${role.name}`}
-                            className="cursor-grab select-none px-2 text-xl active:cursor-grabbing"
+                            className="cursor-grab rounded p-0.5 hover:bg-subtle hover:text-content active:cursor-grabbing"
                             onDragStart={(event) => {
                               event.dataTransfer.effectAllowed = "move";
                               event.dataTransfer.setData("text/plain", role.id);
@@ -387,70 +423,72 @@ export default function RoleManagement() {
                               setDraggedRole(null);
                               setDropTarget(null);
                             }}
-                          >⠿</span>
-                          <div className="flex gap-1">
+                          >
+                            <GripVertical className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                          </span>
+                          <div className="flex gap-0.5">
                             <button
                               type="button"
-                              className="rounded px-1 enabled:hover:bg-subtle disabled:opacity-30"
+                              className="rounded p-0.5 enabled:hover:bg-subtle enabled:hover:text-content disabled:opacity-30"
                               aria-label={`Move ${role.name} up`}
                               disabled={moving || !canMove(index, index - 1)}
                               onClick={() => moveRole(index, index - 1)}
-                            >↑</button>
+                            >
+                              <ArrowUp className="size-3" strokeWidth={1.75} />
+                            </button>
                             <button
                               type="button"
-                              className="rounded px-1 enabled:hover:bg-subtle disabled:opacity-30"
+                              className="rounded p-0.5 enabled:hover:bg-subtle enabled:hover:text-content disabled:opacity-30"
                               aria-label={`Move ${role.name} down`}
                               disabled={moving || !canMove(index, index + 1)}
                               onClick={() => moveRole(index, index + 1)}
-                            >↓</button>
+                            >
+                              <ArrowDown className="size-3" strokeWidth={1.75} />
+                            </button>
                           </div>
                         </>
                       ) : (
-                        <span title={role.management_error} role="img" aria-label="Locked" className="mt-1 px-2">
-                          <span aria-hidden="true" className="relative mt-2 block h-2.5 w-3 rounded-sm border border-current before:absolute before:bottom-full before:left-0.5 before:h-1.5 before:w-1.5 before:rounded-t-full before:border before:border-b-0 before:border-current before:content-['']" />
+                        <span
+                          title={role.management_error}
+                          role="img"
+                          aria-label="Locked"
+                          className="p-1.5 text-muted"
+                        >
+                          <Lock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                         </span>
                       )}
                     </div>
-                    <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1.5">
-                      <div className="min-w-0 flex-[1_1_10rem]">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-medium wrap-anywhere text-content">{role.name}</h3>
-                          {role.is_owner && (
-                            <span className="rounded bg-role-admin/10 px-2 py-0.5 text-xs font-medium text-role-admin">
-                              Protected Owner
-                            </span>
-                          )}
+
+                    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="text-sm font-medium wrap-anywhere text-content">
+                            {role.name}
+                          </h3>
+                          {role.is_owner && <Badge tone="accent">Protected Owner</Badge>}
                           {role.scope_review_required && (
-                            <span className="rounded-md border border-line bg-danger-subtle px-2 py-1 text-xs font-medium text-danger">
-                              Owner review required
-                            </span>
+                            <Badge tone="danger">Owner review required</Badge>
                           )}
                         </div>
-
-                        <p className="mt-1 text-xs wrap-anywhere text-muted">
+                        <p className="mt-0.5 text-xs wrap-anywhere text-muted">
                           {role.scope === "department"
-                            ? `Department-specific · ${role.department?.name || "Department"} · `
+                            ? `Department · ${role.department?.name || "Department"} · `
                             : "Organization-wide · "}
                           {role.member_count} member{role.member_count === 1 ? "" : "s"}
                         </p>
-
-                        {/* Permissions Badges */}
                         {role.permissions.length ? (
-                          <details className="mt-1 text-xs text-muted">
-                            <summary className="w-fit rounded-sm hover:text-content">
-                              {role.permissions.length} permission{role.permissions.length === 1 ? "" : "s"}
+                          <details className="mt-1.5 text-xs text-muted">
+                            <summary className="w-fit cursor-pointer hover:text-content">
+                              {role.permissions.length} permission
+                              {role.permissions.length === 1 ? "" : "s"}
                             </summary>
                             <div className="mt-1.5 flex flex-wrap gap-1">
                               {role.permissions.map((perm) => {
                                 const meta = getPermissionMeta(perm);
                                 return (
-                                  <span
-                                    key={perm}
-                                    className="rounded-md border border-line bg-subtle px-2 py-1 text-xs font-medium text-muted"
-                                    title={meta.description || meta.label}
-                                  >
+                                  <Badge key={perm} tone="neutral" title={meta.description || meta.label}>
                                     {meta.label}
-                                  </span>
+                                  </Badge>
                                 );
                               })}
                             </div>
@@ -459,11 +497,12 @@ export default function RoleManagement() {
                           <p className="mt-1 text-xs text-muted">No permissions granted</p>
                         )}
                       </div>
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5" title={role.management_error ?? undefined}>
+
+                      <div className="flex shrink-0 items-center gap-1.5" title={role.management_error ?? undefined}>
                         <Button
                           type="button"
                           variant="secondary"
-                          className="min-h-8 px-2.5 py-1 text-xs"
+                          size="sm"
                           disabled={!role.can_manage || moving || saving}
                           onClick={() => startEditingRole(role)}
                         >
@@ -471,8 +510,8 @@ export default function RoleManagement() {
                         </Button>
                         <Button
                           type="button"
-                          variant="secondary"
-                          className="min-h-8 px-2.5 py-1 text-xs enabled:hover:text-danger"
+                          variant="danger"
+                          size="sm"
                           onClick={() => requestDelete(role)}
                           disabled={!role.can_manage || moving}
                         >
@@ -488,28 +527,31 @@ export default function RoleManagement() {
         </Card>
 
         {/* Create / Edit Role Card */}
-        <Card className="flex min-h-0 flex-col">
-          <h2 id="role-editor-heading" className="shrink-0 border-b border-line px-3 py-2.5 text-base wrap-anywhere text-content">
-            {draft.id ? `Edit role: ${editingRole?.name ?? draft.name}` : "Create role"}
-          </h2>
+        <Card className="flex min-h-0 flex-col overflow-hidden">
+          <div className="border-b border-line bg-rail px-4 py-3">
+            <h2 id="role-editor-heading" className="text-sm font-semibold wrap-anywhere text-content">
+              {draft.id ? `Edit role: ${editingRole?.name ?? draft.name}` : "Create role"}
+            </h2>
+          </div>
+
           <form onSubmit={save} className="flex min-h-0 flex-1 flex-col">
             <div
               ref={editorBody}
               role="region"
               aria-labelledby="role-editor-heading"
               tabIndex={0}
-              className="max-h-[60dvh] min-h-0 flex-1 overflow-y-auto focus-visible:outline-offset-[-2px] lg:max-h-none lg:overscroll-contain"
+              className="max-h-[60dvh] overflow-y-auto p-4"
             >
-              <fieldset disabled={loading || saving} className="flex min-w-0 flex-col gap-3 p-3">
+              <fieldset disabled={loading || saving} className="flex min-w-0 flex-col gap-4">
                 {editingRole?.scope_review_required && (
-                  <div className="notice notice-error">
-                    This legacy role is quarantined until the organization Owner explicitly confirms its scope.
-                    Reassign all users and access grants before resolving it.
-                  </div>
+                  <StatusBanner
+                    tone="error"
+                    message="This legacy role is quarantined until the organization Owner explicitly confirms its scope."
+                  />
                 )}
 
-                <div className="flex flex-col gap-3">
-                  <label className="flex flex-col gap-1 text-sm text-content">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
                     Role name
                     <input
                       ref={roleNameInput}
@@ -521,78 +563,77 @@ export default function RoleManagement() {
                       className="form-control"
                     />
                   </label>
-                  <label className="flex flex-col gap-1 text-sm text-content">
-                    Role scope
-                    <select
-                      className="form-control"
-                      value={draft.scope}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          scope: event.target.value,
-                          department_id: event.target.value === "organization" ? "" : draft.department_id,
-                        })
-                      }
+                  <Select
+                    label="Role scope"
+                    value={draft.scope}
+                    onChange={(event) =>
+                      setDraft({
+                        ...draft,
+                        scope: event.target.value,
+                        department_id:
+                          event.target.value === "organization" ? "" : draft.department_id,
+                      })
+                    }
+                    disabled={roleScopeLocked}
+                  >
+                    <option
+                      value="organization"
+                      disabled={!isOrgOwner && user?.role_scope === "department"}
+                    >
+                      Organization-wide
+                    </option>
+                    <option
+                      value="department"
+                      disabled={!isOrgOwner && !user?.permissions?.includes("departments:manage")}
+                    >
+                      Department-specific
+                    </option>
+                  </Select>
+                  {draft.scope === "department" && (
+                    <Select
+                      required
+                      label="Department"
+                      wrapperClassName="sm:col-span-2"
+                      value={draft.department_id}
+                      onChange={(event) => setDraft({ ...draft, department_id: event.target.value })}
                       disabled={roleScopeLocked}
                     >
-                      <option
-                        value="organization"
-                        disabled={!isOrgOwner && user?.role_scope === "department"}
-                      >
-                        Organization-wide
-                      </option>
-                      <option
-                        value="department"
-                        disabled={!isOrgOwner && !user?.permissions?.includes("departments:manage")}
-                      >
-                        Department-specific
-                      </option>
-                    </select>
-                  </label>
-                  {draft.scope === "department" && (
-                    <label className="flex flex-col gap-1 text-sm text-content">
-                      Department
-                      <select
-                        required
-                        className="form-control"
-                        value={draft.department_id}
-                        onChange={(event) => setDraft({ ...draft, department_id: event.target.value })}
-                        disabled={roleScopeLocked}
-                      >
-                        <option value="">Select a department</option>
-                        {editingRole?.department_id && draft.department_id === editingRole.department_id &&
-                          !manageableDepartments.some(({ id }) => id === editingRole.department_id) && (
-                            <option value={editingRole.department_id}>{editingRole.department?.name}</option>
-                          )}
-                        {manageableDepartments.map((department) => (
-                          <option key={department.id} value={department.id}>{department.name}</option>
-                        ))}
-                      </select>
-                    </label>
+                      <option value="">Select a department</option>
+                      {editingRole?.department_id &&
+                        draft.department_id === editingRole.department_id &&
+                        !manageableDepartments.some(({ id }) => id === editingRole.department_id) && (
+                          <option value={editingRole.department_id}>
+                            {editingRole.department?.name}
+                          </option>
+                        )}
+                      {manageableDepartments.map((department) => (
+                        <option key={department.id} value={department.id}>
+                          {department.name}
+                        </option>
+                      ))}
+                    </Select>
                   )}
                 </div>
 
-                {/* Grouped Permissions */}
                 <div className="flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-1">
-                    <span className="text-sm font-medium text-content">Role permissions</span>
-                    <span className="text-xs text-muted">
-                      {draft.permissions.length} of {permissions.length} permissions enabled
+                    <span className="text-xs font-semibold text-content">Permissions</span>
+                    <span className="font-mono text-[11px] text-muted">
+                      {draft.permissions.length} / {permissions.length} enabled
                     </span>
                   </div>
 
-                  <div className="flex flex-col gap-2">
+                  <div className="flex flex-col gap-2.5">
                     {Object.entries(groupedPermissions).map(([groupName, items]) => {
                       const grantable = items.map(({ permission }) => permission).filter(canGrant);
-                      const allSelected = grantable.every((permission) => draft.permissions.includes(permission));
+                      const allSelected =
+                        grantable.length > 0 &&
+                        grantable.every((permission) => draft.permissions.includes(permission));
 
                       return (
-                        <div
-                          key={groupName}
-                          className="rounded-md border border-line p-2.5"
-                        >
-                          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 border-b border-line pb-1.5">
-                            <span className="text-xs font-semibold uppercase tracking-wider text-content">
+                        <div key={groupName} className="rounded-lg border border-line bg-rail p-3">
+                          <div className="mb-2 flex flex-wrap items-center justify-between gap-1 border-b border-line pb-1.5">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
                               {groupName}
                             </span>
                             <button
@@ -605,38 +646,20 @@ export default function RoleManagement() {
                             </button>
                           </div>
 
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col gap-2">
                             {items.map(({ permission, label, description }) => {
                               const isChecked = draft.permissions.includes(permission);
                               const disabled = !canGrant(permission);
                               return (
-                                <label
+                                <Checkbox
                                   key={permission}
-                                  title={disabled ? "You need this permission to grant it." : undefined}
-                                  className={`flex items-start gap-2.5 rounded-md p-1.5 transition-colors duration-150 ${
-                                    disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-background"
-                                  } ${
-                                    isChecked ? "bg-subtle" : ""
-                                  }`}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={isChecked}
-                                    disabled={disabled}
-                                    onChange={() => togglePermission(permission)}
-                                    className="mt-0.5 size-4 shrink-0 accent-accent"
-                                  />
-                                  <div className="flex flex-col">
-                                    <span className="text-xs font-medium text-content">
-                                      {label}
-                                    </span>
-                                    {description && (
-                                      <span className="text-xs leading-tight text-muted">
-                                        {description}
-                                      </span>
-                                    )}
-                                  </div>
-                                </label>
+                                  checked={isChecked}
+                                  disabled={disabled}
+                                  onChange={() => togglePermission(permission)}
+                                  label={label}
+                                  description={description}
+                                  className="rounded-md p-1 hover:bg-surface"
+                                />
                               );
                             })}
                           </div>
@@ -647,12 +670,28 @@ export default function RoleManagement() {
                 </div>
               </fieldset>
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-3 py-2">
-              <Button type="submit" disabled={loading || saving || !draft.name.trim() || (draft.id && !editingRole?.can_manage)}>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-rail px-4 py-3">
+              <Button
+                type="submit"
+                size="sm"
+                disabled={
+                  loading ||
+                  saving ||
+                  !draft.name.trim() ||
+                  (draft.id && !editingRole?.can_manage)
+                }
+              >
                 {saving ? "Saving…" : draft.id ? "Save role changes" : "Create role"}
               </Button>
               {draft.id && (
-                <Button type="button" variant="secondary" disabled={saving} onClick={startCreatingRole}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={saving}
+                  onClick={startCreatingRole}
+                >
                   Cancel
                 </Button>
               )}
@@ -661,40 +700,40 @@ export default function RoleManagement() {
         </Card>
       </div>
 
-      {/* Delete Confirmation Modal */}
       {deleteConfirm && (
         <ModalBackdrop>
-          <Card className="flex w-full max-w-sm flex-col max-h-[calc(100dvh-3rem)] gap-4 overflow-y-auto p-4 sm:p-6">
-            <h2 className="text-lg text-content">Delete role?</h2>
-            <p className="text-sm text-content">
-              Are you sure you want to delete the role{" "}
-              <strong>{deleteConfirm.name}</strong>?
+          <Card className="flex max-h-[calc(100dvh-3rem)] w-full max-w-sm flex-col gap-4 overflow-y-auto p-5">
+            <h2 className="text-base font-semibold text-content">Delete role?</h2>
+            <p className="text-sm text-secondary">
+              Are you sure you want to delete <strong className="text-content">{deleteConfirm.name}</strong>?
             </p>
             {deleteConfirm.member_count > 0 && (
-              <div className="rounded-md border border-line bg-surface p-3 text-xs text-danger">
-                This role is assigned to {deleteConfirm.member_count} user
-                {deleteConfirm.member_count === 1 ? "" : "s"}. Reassign them before deleting it.
-              </div>
+              <StatusBanner
+                tone="error"
+                message={`Assigned to ${deleteConfirm.member_count} user${deleteConfirm.member_count === 1 ? "" : "s"}. Reassign them first.`}
+              />
             )}
             {deleteConfirm.document_count > 0 && (
-              <div className="rounded-md border border-line bg-surface p-3 text-xs text-danger">
-                This role grants access to {deleteConfirm.document_count} document
-                {deleteConfirm.document_count === 1 ? "" : "s"}. Reassign the document permissions before deleting it.
-              </div>
+              <StatusBanner
+                tone="error"
+                message={`Grants access to ${deleteConfirm.document_count} document${deleteConfirm.document_count === 1 ? "" : "s"}. Reassign permissions first.`}
+              />
             )}
             {(deleteConfirm.folder_count > 0 || deleteConfirm.data_source_grant_count > 0) && (
-              <div className="rounded-md border border-line bg-surface p-3 text-xs text-danger">
-                Clear this role’s folder and data source grants before deleting it.
-              </div>
+              <StatusBanner
+                tone="error"
+                message="Clear this role’s folder and data source grants before deleting it."
+              />
             )}
-            {error && <p role="alert" className="text-sm text-danger">{error}</p>}
-            <div className="flex flex-wrap justify-end gap-2 pt-2">
-              <Button type="button" variant="secondary" onClick={cancelDelete}>
+            {error && <StatusBanner tone="error" message={error} />}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="secondary" size="sm" onClick={() => setDeleteConfirm(null)}>
                 Cancel
               </Button>
               <Button
                 type="button"
                 variant="danger"
+                size="sm"
                 onClick={confirmDelete}
                 disabled={
                   deletingRole === deleteConfirm.id ||
@@ -706,15 +745,19 @@ export default function RoleManagement() {
               >
                 {deletingRole === deleteConfirm.id
                   ? "Deleting…"
-                  : deleteConfirm.member_count > 0 || deleteConfirm.document_count > 0 ||
-                      deleteConfirm.folder_count > 0 || deleteConfirm.data_source_grant_count > 0
-                  ? "Reassign first"
-                  : "Delete role"}
+                  : deleteConfirm.member_count > 0 ||
+                      deleteConfirm.document_count > 0 ||
+                      deleteConfirm.folder_count > 0 ||
+                      deleteConfirm.data_source_grant_count > 0
+                    ? "Reassign first"
+                    : "Delete role"}
               </Button>
             </div>
           </Card>
         </ModalBackdrop>
       )}
-    </PageTransition>
+    </div>
   );
+
+  return embedded ? content : <PageTransition>{content}</PageTransition>;
 }

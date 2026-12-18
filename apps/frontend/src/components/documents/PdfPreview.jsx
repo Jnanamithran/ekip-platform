@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import ModalBackdrop from "../motion/ModalBackdrop";
 import { useEffect, useState } from "react";
 import { getPdfPreview } from "../../lib/apiClient";
@@ -58,9 +59,9 @@ export default function PdfPreview({ documentId, filename, page = 1, versionNumb
             type="button"
             onClick={onClose}
             aria-label="Close PDF preview"
-            className="size-10 shrink-0 rounded-md border border-line text-lg text-muted hover:bg-subtle hover:text-content"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-line text-muted transition-colors hover:bg-subtle hover:text-content"
           >
-            ×
+            <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
         </header>
         {currentPreview?.error ? (

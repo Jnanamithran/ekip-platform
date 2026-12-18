@@ -7,8 +7,12 @@ function workspaceScope(req) {
   return { org_id: req.user.org_id, workspace_id: req.user.workspace_id };
 }
 
-function canManageWorkspace(user) {
-  return Boolean(user.is_owner || user.permissions?.includes('workspace:manage'));
+function canManageTeamPrompts(user) {
+  return Boolean(
+    user.is_owner ||
+      user.permissions?.includes('prompts:manage_team') ||
+      user.permissions?.includes('workspace:manage')
+  );
 }
 
 function validPrompt(name, content) {
@@ -29,7 +33,7 @@ async function list(req, res) {
     });
     return res.json({ prompts: prompts.map(({ user_id, ...prompt }) => ({
       ...prompt,
-      can_manage: prompt.is_team ? canManageWorkspace(req.user) : user_id === req.user.user_id,
+      can_manage: prompt.is_team ? canManageTeamPrompts(req.user) : user_id === req.user.user_id,
     })) });
   } catch (err) {
     logInternalError('[prompts] list failed', err);
@@ -43,7 +47,7 @@ async function create(req, res) {
     return res.status(400).json({ error: 'Provide a prompt name and content within the allowed limits' });
   }
   if (!req.user.org_id || !req.user.workspace_id) return res.status(403).json({ error: 'Workspace is required' });
-  if (isTeam && !canManageWorkspace(req.user)) return res.status(403).json({ error: 'Workspace management permission is required for team prompts' });
+  if (isTeam && !canManageTeamPrompts(req.user)) return res.status(403).json({ error: 'Team prompt management permission is required for team prompts' });
   try {
     const prompt = await prisma.savedPrompt.create({
       data: {
@@ -71,7 +75,7 @@ async function update(req, res) {
       select: { id: true, user_id: true, is_team: true },
     });
     if (!prompt) return res.status(404).json({ error: 'Prompt not found' });
-    if (prompt.is_team ? !canManageWorkspace(req.user) : prompt.user_id !== req.user.user_id) {
+    if (prompt.is_team ? !canManageTeamPrompts(req.user) : prompt.user_id !== req.user.user_id) {
       return res.status(403).json({ error: 'You cannot edit this prompt' });
     }
     const updated = await prisma.savedPrompt.update({
@@ -93,7 +97,7 @@ async function remove(req, res) {
       select: { id: true, user_id: true, is_team: true },
     });
     if (!prompt) return res.status(404).json({ error: 'Prompt not found' });
-    if (prompt.is_team ? !canManageWorkspace(req.user) : prompt.user_id !== req.user.user_id) {
+    if (prompt.is_team ? !canManageTeamPrompts(req.user) : prompt.user_id !== req.user.user_id) {
       return res.status(403).json({ error: 'You cannot delete this prompt' });
     }
     await prisma.savedPrompt.delete({ where: { id: prompt.id } });

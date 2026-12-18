@@ -346,11 +346,25 @@ def generate_comparison(query: str, chunks: List[RetrievedChunk], model: str = D
     }
 
 
-def classify_query_route(query: str, available_routes: List[str], model: str = DEFAULT_MODEL) -> str:
+def classify_query_route(
+    query: str,
+    available_routes: List[str],
+    model: str = DEFAULT_MODEL,
+    conversation_history: list | None = None,
+) -> str:
     routes = [route for route in available_routes if route in {"documents", "sql"}]
     if len(routes) < 2:
         return routes[0] if routes else "documents"
-    prompt = json.dumps({"question": query[:2000], "available_routes": routes}, ensure_ascii=False)
+    recent = []
+    for turn in (conversation_history or [])[-3:]:
+        if hasattr(turn, "model_dump"):
+            turn = turn.model_dump()
+        if isinstance(turn, dict):
+            recent.append({k: v for k, v in turn.items() if k in {"question", "answer", "error"} and v})
+    prompt = json.dumps(
+        {"question": query[:2000], "available_routes": routes, **({"recent_turns": recent} if recent else {})},
+        ensure_ascii=False,
+    )
     try:
         response = OLLAMA_CLIENT.chat(
             model=model,
@@ -358,7 +372,8 @@ def classify_query_route(query: str, available_routes: List[str], model: str = D
                 {"role": "system", "content": (
                     "Choose the best route for the question. Return JSON only as "
                     '{"route":"documents"} or {"route":"sql"}. Use documents for questions about uploaded '
-                    "files or knowledge base content; use sql for questions about connected structured data. "
+                    "files or knowledge base content; use sql for questions about connected structured data, "
+                    "database schemas/tables/columns, or follow-ups to a previous database error or SQL query. "
                     "Choose only an available route."
                 )},
                 {"role": "user", "content": prompt},

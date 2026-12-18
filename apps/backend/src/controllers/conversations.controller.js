@@ -35,7 +35,7 @@ async function create(req, res) {
   if (title.length > 80) return res.status(400).json({ error: 'Conversation title is too long' });
   try {
     const conversation = await prisma.aiConversation.create({
-      data: { ...scope(req), title: title || 'New conversation' },
+      data: { ...scope(req), title: title || 'New Chat' },
       select: {
         id: true, title: true, created_at: true, updated_at: true,
         _count: { select: { answers: true } },

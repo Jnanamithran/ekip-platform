@@ -42,11 +42,11 @@ def test_rejects_sql_that_cannot_be_tenant_scoped(sql):
         validate_tenant_sql(sql, SCHEMA, TENANT, default_schema='public')
 
 
-def test_table_free_query_has_no_bind_parameters():
-    sql, params = validate_tenant_sql('SELECT 1 AS value', SCHEMA, TENANT, default_schema='public')
+def test_table_free_query_is_rejected_with_no_authorized_table():
+    with pytest.raises(SqlValidationError) as exc_info:
+        validate_tenant_sql('SELECT 1 AS value', SCHEMA, TENANT, default_schema='public')
 
-    assert sql == 'SELECT 1 AS "value"'
-    assert params == ()
+    assert exc_info.value.code == 'NO_AUTHORIZED_TABLE'
 
 
 def test_dedicated_source_does_not_require_external_tenant_columns():
