@@ -2,6 +2,7 @@
 
 import csv
 from pathlib import Path
+from openpyxl.utils import get_column_letter
 
 from ..schema import FileType, IngestResult, PageContent
 
@@ -33,6 +34,7 @@ def parse_csv(file_path: str, filename: str) -> IngestResult:
                 pages.append(PageContent(
                     page_num=row_number,
                     sheet_name=Path(filename).stem,
+                    cell_range=f"A{row_number}:{get_column_letter(max(1, len(headers)))}{row_number}",
                     text=f"CSV row {row_number} | " + " | ".join(fields),
                 ))
 

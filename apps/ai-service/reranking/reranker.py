@@ -139,6 +139,7 @@ def rerank(
                 context     = chunk.context,
                 score       = float(score),   # cross-encoder logit replaces RRF score
                 sheet_name  = chunk.sheet_name,
+                cell_range  = chunk.cell_range,
                 source      = "reranked",
             )
         )

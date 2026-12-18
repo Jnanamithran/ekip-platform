@@ -63,6 +63,8 @@ def embed_and_upsert(
         }
         if chunk.sheet_name is not None:
             payload["sheet_name"] = chunk.sheet_name
+        if chunk.cell_range is not None:
+            payload["cell_range"] = chunk.cell_range
         if index_pending:
             payload["index_pending"] = True
         point_id = chunk.chunk_id
