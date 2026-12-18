@@ -5,8 +5,8 @@ regardless of internal implementation differences.
 """
 
 from enum import Enum
-from typing import List, Optional
-from pydantic import BaseModel
+from typing import List, Literal, Optional
+from pydantic import BaseModel, Field
 
 
 class FileType(str, Enum):
@@ -15,6 +15,14 @@ class FileType(str, Enum):
     XLSX = "xlsx"
     CSV = "csv"
     TXT = "txt"
+
+
+class ExtractedTable(BaseModel):
+    """A table with cell values and its source-page bounding box."""
+    table_index: int
+    rows: List[List[str]]
+    markdown: str
+    bbox: List[float]
 
 
 class PageContent(BaseModel):
@@ -30,6 +38,9 @@ class PageContent(BaseModel):
     text: str
     char_count: int = 0
     sheet_name: Optional[str] = None
+    routing_method: Literal["text", "ocr", "visual"] = "text"
+    routing_warning: Optional[str] = None
+    tables: List[ExtractedTable] = Field(default_factory=list)
 
     def model_post_init(self, __context) -> None:
         self.char_count = len(self.text)

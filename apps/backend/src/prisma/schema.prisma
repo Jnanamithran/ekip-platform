@@ -348,11 +348,66 @@ model AiConversation {
   org_id       String?
   workspace_id String?
   title        String   @default("New conversation")
+  parent_conversation_id String?
+  branched_from_turn_id  String?
   created_at   DateTime @default(now())
   updated_at   DateTime @default(now())
   answers      AiAnswerHistory[]
+  parent       AiConversation?  @relation("ConversationBranches", fields: [parent_conversation_id], references: [id], onDelete: SetNull)
+  branches     AiConversation[] @relation("ConversationBranches")
+  shares       AiConversationShare[]
 
   @@index([user_id, updated_at])
+  @@index([parent_conversation_id])
+}
+
+model AiConversationShare {
+  id             String   @id @default(uuid())
+  conversation_id String
+  owner_user_id  String
+  viewer_user_id String
+  org_id         String
+  workspace_id   String
+  created_at     DateTime @default(now())
+  conversation   AiConversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@unique([conversation_id, viewer_user_id])
+  @@index([viewer_user_id, workspace_id, created_at])
+}
+
+model SavedPrompt {
+  id           String   @id @default(uuid())
+  user_id      String
+  org_id       String
+  workspace_id String
+  name         String
+  content      String
+  is_team      Boolean  @default(false)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  @@index([org_id, workspace_id, is_team, name])
+  @@index([user_id, updated_at])
+}
+
+model RetrievalTrace {
+  id               String   @id @default(uuid())
+  actor_id         String
+  org_id           String
+  workspace_id     String
+  department_id    String
+  selected_role_id String
+  selected_department_id String?
+  query            String
+  trace            Json
+  latency_ms       Float
+  prompt_tokens    Int?
+  output_tokens    Int?
+  created_at       DateTime @default(now())
+
+  @@index([org_id, created_at])
+  @@index([workspace_id, department_id, created_at])
+  @@index([actor_id, created_at])
 }
 
 model RefreshToken {

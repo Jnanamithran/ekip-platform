@@ -118,6 +118,64 @@ def test_text_pdf_keeps_extracted_text_without_calling_ocr(text_pdf, monkeypatch
     assert result.warning is None
 
 
+def test_pdf_extracts_markdown_table_with_page_and_bbox_source_location(tmp_path, monkeypatch):
+    path = tmp_path / "table.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((50, 35), "Quarterly inventory")
+        x_edges = [50, 200, 330]
+        y_edges = [60, 95, 130, 165]
+        for x in x_edges:
+            page.draw_line((x, y_edges[0]), (x, y_edges[-1]))
+        for y in y_edges:
+            page.draw_line((x_edges[0], y), (x_edges[-1], y))
+        values = [
+            ["Item", "Count"],
+            ["Bolts", "12"],
+            ["Nuts", "18"],
+        ]
+        for row_index, row in enumerate(values):
+            for column_index, value in enumerate(row):
+                page.insert_text((x_edges[column_index] + 8, y_edges[row_index] + 23), value)
+        page.insert_text((50, 195), "Stock count verified.")
+        doc.save(path)
+
+    monkeypatch.setattr(pdf_parser, "try_ocr_page", lambda *_args, **_kwargs: "")
+    result = parse_pdf(str(path), "table.pdf")
+
+    assert len(result.pages[0].tables) == 1
+    table = result.pages[0].tables[0]
+    assert table.rows == [["Item", "Count"], ["Bolts", "12"], ["Nuts", "18"]]
+    assert table.bbox[0] <= 50 and table.bbox[1] <= 60
+    assert "Table 1 (page 1, bbox:" in result.pages[0].text
+    assert "| Item | Count |" in result.pages[0].text
+    assert "Quarterly inventory" in result.pages[0].text
+    assert "Stock count verified." in result.pages[0].text
+
+
+def test_pdf_table_extraction_keeps_nonpainting_cell_text_out(tmp_path, monkeypatch):
+    path = tmp_path / "hidden-table-text.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        x_edges = [50, 200, 330]
+        y_edges = [60, 100, 140]
+        for x in x_edges:
+            page.draw_line((x, y_edges[0]), (x, y_edges[-1]))
+        for y in y_edges:
+            page.draw_line((x_edges[0], y), (x_edges[-1], y))
+        page.insert_text((60, 85), "Item")
+        page.insert_text((210, 85), "Value")
+        page.insert_text((60, 125), "Visible item")
+        page.insert_text((210, 125), "SECRET-CANARY", render_mode=3)
+        doc.save(path)
+
+    monkeypatch.setattr(pdf_parser, "try_ocr_page", lambda *_args, **_kwargs: "")
+    result = parse_pdf(str(path), "hidden-table-text.pdf")
+
+    assert result.pages[0].tables
+    assert "SECRET-CANARY" not in result.pages[0].text
+
+
 @pytest.mark.parametrize("fail_extraction", [False, True], ids=["success", "error"])
 def test_parse_pdf_closes_document(text_pdf, monkeypatch, fail_extraction):
     doc = pymupdf.open(text_pdf)
@@ -128,8 +186,10 @@ def test_parse_pdf_closes_document(text_pdf, monkeypatch, fail_extraction):
             raise RuntimeError("page extraction failed")
 
         monkeypatch.setattr(pymupdf.Page, "get_text", raise_extraction_error)
-        with pytest.raises(RuntimeError, match="page extraction failed"):
-            parse_pdf(str(text_pdf), "text.pdf")
+        monkeypatch.setattr(pdf_parser, "try_ocr_page", lambda *args, **kwargs: "")
+        result = parse_pdf(str(text_pdf), "text.pdf")
+        assert result.pages[0].routing_method == "visual"
+        assert result.pages[0].routing_warning == "OCR found no usable text; visual indexing selected."
     else:
         parse_pdf(str(text_pdf), "text.pdf")
 
@@ -231,7 +291,38 @@ def test_ocr_only_runs_for_pages_below_threshold(tmp_path, monkeypatch):
     assert attempted == [2], "only the sparse page should be sent to OCR"
     assert "genuinely long text layer" in result.pages[0].text
     assert result.pages[1].text.startswith("OCR TEXT")
+    assert result.pages[0].routing_method == "text"
+    assert result.pages[1].routing_method == "ocr"
     assert result.has_scanned_pages is True
+
+
+def test_mixed_pdf_records_text_ocr_and_visual_route_per_page(tmp_path, monkeypatch):
+    path = tmp_path / "mixed-routes.pdf"
+    with pymupdf.open() as doc:
+        text_page = doc.new_page()
+        text_page.insert_text((72, 100), "This page has enough searchable native text for text routing.")
+        ocr_page = doc.new_page()
+        ocr_page.insert_image(pymupdf.Rect(30, 30, 300, 300), pixmap=_image_pixmap())
+        visual_page = doc.new_page()
+        visual_page.insert_text((72, 100), "Tiny")
+        visual_page.insert_image(pymupdf.Rect(30, 30, 300, 300), pixmap=_image_pixmap())
+        doc.save(path)
+
+    monkeypatch.setattr(
+        pdf_parser,
+        "try_ocr_page",
+        lambda _path, page_num, doc=None: "OCR recovered searchable words from this scanned page." if page_num == 2 else "",
+    )
+    result = parse_pdf(str(path), path.name)
+
+    assert [page.routing_method for page in result.pages] == ["text", "ocr", "visual"]
+    assert result.pages[2].routing_warning == "OCR found no usable text; visual indexing selected."
+
+
+def _image_pixmap():
+    pixmap = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 100, 100))
+    pixmap.clear_with(128)
+    return pixmap
 
 
 # â”€â”€ edge cases â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

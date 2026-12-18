@@ -36,6 +36,7 @@ from qdrant_client.models import (
     Filter, FieldCondition, MatchValue, MatchAny, PayloadSchemaType,
 )
 from qdrant_client.http.exceptions import UnexpectedResponse
+from visual.runtime import visual_device_config
 
 if TYPE_CHECKING:
     from colpali_engine.models import ColPali, ColPaliProcessor
@@ -70,11 +71,11 @@ def get_colpali() -> tuple[ColPali, ColPaliProcessor]:
     if _model is None:
         from colpali_engine.models import ColPali, ColPaliProcessor
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        print(f"[colpali] Loading {COLPALI_MODEL} on {device} …")
+        device, dtype = visual_device_config(torch)
+        print(f"[colpali] Loading {COLPALI_MODEL} on {device} ({dtype})")
         _model = ColPali.from_pretrained(
             COLPALI_MODEL,
-            torch_dtype=torch.bfloat16,
+            torch_dtype=dtype,
             device_map=device,
         ).eval()
         _processor = ColPaliProcessor.from_pretrained(COLPALI_MODEL)
@@ -219,6 +220,70 @@ def embed_and_upsert_visual(
 
     print(f"[colpali] Upserted {total_pages} pages for document {document_id}.")
     return total_pages
+
+
+def index_visual_pages(
+    pdf_path: str,
+    document_id: str,
+    filename: str,
+    rbac: dict,
+    page_numbers: list[int],
+    index_version: str | None = None,
+    index_pending: bool = False,
+    encode_page: Callable[[Image.Image], torch.Tensor] | None = None,
+) -> dict[str, list]:
+    """Index selected PDF pages independently and report page-level failures."""
+    ensure_visual_collection()
+    client = get_qdrant()
+    encode_page = encode_page or embed_image
+    image_prefix = f"{document_id}_{index_version}" if index_version else document_id
+    indexed_pages = []
+    failed_pages = []
+
+    with pymupdf.open(pdf_path) as doc:
+        for page_num in page_numbers:
+            image_path = VISUAL_STORAGE / f"{image_prefix}_page{page_num}.jpg"
+            point_id = str(uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                f"{VISUAL_COLLECTION}/{image_prefix}/{page_num}",
+            ))
+            try:
+                image = _render_document_page(doc, page_num)
+                VISUAL_STORAGE.mkdir(parents=True, exist_ok=True)
+                image.save(image_path, "JPEG", quality=85)
+                point = PointStruct(
+                    id=point_id,
+                    vector=encode_page(image).float().tolist(),
+                    payload={
+                        "document_id": document_id,
+                        "index_version": index_version or document_id,
+                        **({"index_pending": True} if index_pending else {}),
+                        "filename": filename,
+                        "page_num": page_num,
+                        "image_path": str(image_path),
+                        "pipeline": "visual",
+                        "org_id": rbac["org_id"],
+                        "workspace_id": rbac["workspace_id"],
+                        "department_id": rbac["department_id"],
+                        "allowed_role_ids": rbac["allowed_role_ids"],
+                        "uploaded_by": rbac["uploaded_by"],
+                    },
+                )
+                client.upsert(collection_name=VISUAL_COLLECTION, points=[point])
+                indexed_pages.append(page_num)
+            except Exception as exc:
+                try:
+                    client.delete(collection_name=VISUAL_COLLECTION, points_selector=[point_id])
+                except Exception:
+                    pass
+                if image_path.exists():
+                    try:
+                        image_path.unlink()
+                    except OSError:
+                        pass
+                failed_pages.append({"page_num": page_num, "reason": type(exc).__name__})
+
+    return {"indexed_pages": indexed_pages, "failed_pages": failed_pages}
 
 
 def search_visual(

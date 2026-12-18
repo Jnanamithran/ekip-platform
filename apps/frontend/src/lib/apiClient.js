@@ -194,11 +194,27 @@ export async function registerOrganization(payload) {
  * Backend route: POST /ai/ask
  * Response: { answer, sources: [{ id, filename, page, excerpt }], model, has_answer }
  */
-export async function askQuestion(query, requestId, conversationId) {
+export async function askQuestion(query, requestId, conversationId, verifyClaim = false) {
     return apiFetch('/ai/ask', {
         method: 'POST',
-        body: JSON.stringify({ query, request_id: requestId, conversation_id: conversationId }),
+        body: JSON.stringify({ query, request_id: requestId, conversation_id: conversationId, verify_claim: verifyClaim }),
     });
+}
+
+export async function getSavedPrompts() {
+    return apiFetch('/ai/prompts');
+}
+
+export async function createSavedPrompt(prompt) {
+    return apiFetch('/ai/prompts', { method: 'POST', body: JSON.stringify(prompt) });
+}
+
+export async function updateSavedPrompt(id, prompt) {
+    return apiFetch('/ai/prompts/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(prompt) });
+}
+
+export async function deleteSavedPrompt(id) {
+    return apiFetch('/ai/prompts/' + encodeURIComponent(id), { method: 'DELETE' });
 }
 
 export async function getAskProgress(requestId) {
@@ -226,6 +242,26 @@ export async function renameConversation(conversationId, title) {
 
 export async function deleteConversation(conversationId) {
     return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId), { method: 'DELETE' });
+}
+
+export async function branchConversation(conversationId, turnId) {
+    return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId) + '/branches', {
+        method: 'POST', body: JSON.stringify({ turn_id: turnId }),
+    });
+}
+
+export async function shareConversation(conversationId, viewerEmail) {
+    return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId) + '/shares', {
+        method: 'POST', body: JSON.stringify({ viewer_email: viewerEmail }),
+    });
+}
+
+export async function getSharedConversations() {
+    return apiFetch('/ai/shared-conversations');
+}
+
+export async function getSharedConversation(conversationId) {
+    return apiFetch('/ai/shared-conversations/' + encodeURIComponent(conversationId));
 }
 
 export async function clearAnswerHistory() {
@@ -371,7 +407,15 @@ export function getDocumentsPage(cursor, filters = {}, signal) {
     if (filters.q) query.set('q', filters.q);
     if (filters.status) query.set('status', filters.status);
     if (filters.sort) query.set('sort', filters.sort);
+    if (filters.limit) query.set('limit', filters.limit);
     return apiFetch('/ai/documents' + (query.size ? '?' + query : ''), { signal });
+}
+
+export async function compareDocuments(documentIds, query) {
+    return apiFetch('/ai/compare', {
+        method: 'POST',
+        body: JSON.stringify({ document_ids: documentIds, query }),
+    });
 }
 
 export function getDocumentVersions(id) {
@@ -425,6 +469,15 @@ export function updateDocumentFolderAccess(id, allowedRoleIds) {
 /** Response: { data: [{ date: 'YYYY-MM-DD' (UTC), count }] }, 7 days, oldest first */
 export async function getQueryAnalytics() {
     return apiFetch('/admin/analytics/queries');
+}
+
+export async function getKnowledgeGaps() {
+    return apiFetch('/admin/knowledge-gaps');
+}
+
+/** Daily retrieval trace volume, latency, and generation token counts for the last 7 days. */
+export async function getRetrievalAnalytics() {
+    return apiFetch('/admin/analytics/retrieval');
 }
 
 // ---------------------------------------------------------------------------

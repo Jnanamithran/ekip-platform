@@ -9,6 +9,13 @@ const NAV_ITEMS = [
     permissions: ["documents:search", "data:query"],
   },
   {
+    label: "Prompt Library",
+    path: "/app/prompts",
+    section: "main",
+    icon: "clipboard",
+    permissions: ["documents:search", "data:query"],
+  },
+  {
     label: "RAG Playground",
     path: "/app/playground",
     section: "advanced",
@@ -30,6 +37,13 @@ const NAV_ITEMS = [
     section: "main",
     icon: "folder",
     permissions: ["documents:upload", "documents:delete", "documents:reindex", "documents:manage_access"],
+  },
+  {
+    label: "Compare documents",
+    path: "/app/compare",
+    section: "main",
+    icon: "folder",
+    permissions: ["documents:search"],
   },
   {
     label: "Manage Users",
@@ -79,6 +93,13 @@ const NAV_ITEMS = [
     section: "admin",
     icon: "chart",
     permissions: ["analytics:view"],
+  },
+  {
+    label: "Knowledge Gaps",
+    path: "/app/knowledge-gaps",
+    section: "admin",
+    icon: "search",
+    permissions: ["workspace:manage"],
   },
   {
     label: "Audit Logs",

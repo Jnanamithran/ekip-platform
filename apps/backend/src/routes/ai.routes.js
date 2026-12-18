@@ -6,6 +6,7 @@ const playground = require('../controllers/playground.controller');
 const permissionSimulator = require('../controllers/permissionSimulator.controller');
 const documentVersions = require('../controllers/documentVersions.controller');
 const conversations = require('../controllers/conversations.controller');
+const prompts = require('../controllers/prompts.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
 const { PLAYGROUND_RUN, SIMULATE_ROLES, SIMULATE_USERS } = require('../utils/permissions');
 const {
@@ -30,6 +31,11 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+router.get('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.list);
+router.post('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.create);
+router.patch('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.update);
+router.delete('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.remove);
+router.post('/compare', requirePermission('documents:search'), queryLimiter, aiController.compareFiles);
 router.get('/index-scope', requirePermission('documents:search'), aiController.documentIndexScope);
 router.get('/documents/:id/versions', requirePermission('documents:search'), documentVersions.list);
 router.patch(
@@ -38,6 +44,8 @@ router.patch(
 );
 const playgroundPermissions = [requirePermission('documents:search'), requirePermission(PLAYGROUND_RUN)];
 router.get('/playground/options', ...playgroundPermissions, playground.options);
+router.get('/playground/traces', ...playgroundPermissions, playground.listTraces);
+router.get('/playground/traces/:id', ...playgroundPermissions, playground.getTrace);
 router.post('/playground', ...playgroundPermissions, queryLimiter, playground.run);
 router.post('/playground/authorize-context', ...playgroundPermissions, playground.authorizeContext);
 const simulatorPermissions = [requirePermission('documents:search'), requireAnyPermission(SIMULATE_ROLES, SIMULATE_USERS)];
@@ -55,8 +63,13 @@ router.get('/ask/progress/:requestId', requirePermission('documents:search'), ai
 router.get('/history', requireAnyPermission('documents:search', 'data:query'), aiController.listAnswerHistory);
 router.get('/conversations', requireAnyPermission('documents:search', 'data:query'), conversations.list);
 router.post('/conversations', requireAnyPermission('documents:search', 'data:query'), conversations.create);
+router.post('/conversations/:id/branches', requireAnyPermission('documents:search', 'data:query'), conversations.branch);
 router.patch('/conversations/:id', requireAnyPermission('documents:search', 'data:query'), conversations.rename);
 router.delete('/conversations/:id', requireAnyPermission('documents:search', 'data:query'), conversations.remove);
+router.post('/conversations/:id/shares', requirePermission('documents:search'), conversations.share);
+router.delete('/conversations/:id/shares/:viewerId', requirePermission('documents:search'), conversations.unshare);
+router.get('/shared-conversations', requirePermission('documents:search'), conversations.sharedList);
+router.get('/shared-conversations/:id', requirePermission('documents:search'), conversations.sharedRead);
 router.delete('/history', requireAnyPermission('documents:search', 'data:query'), aiController.clearAnswerHistory);
 
 // Upload and process a document (ingestion pipeline)

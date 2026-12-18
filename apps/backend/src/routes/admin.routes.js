@@ -21,7 +21,9 @@ const {
   getDepartment,
   updateDepartment,
   deleteDepartment,
+  listKnowledgeGaps,
   queryAnalytics,
+  retrievalAnalytics,
   listAuditLogs,
   exportAuditLogs,
 } = require('../controllers/admin.controller');
@@ -43,6 +45,8 @@ router.delete('/data-sources/:id', requirePermission('workspace:manage'), delete
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
 router.get('/audit/export', requirePermission('audit:view'), exportAuditLogs);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
+router.get('/knowledge-gaps', requirePermission('workspace:manage'), listKnowledgeGaps);
+router.get('/analytics/retrieval', requirePermission('analytics:view'), retrievalAnalytics);
 router.post('/users', createUser);
 router.get('/users', requirePermission('users:manage'), listUsers);
 router.patch('/users/:id', updateUser);
