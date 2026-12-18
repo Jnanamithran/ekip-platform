@@ -67,6 +67,9 @@ def embed_and_upsert(
         }
         if chunk.sheet_name is not None:
             payload["sheet_name"] = chunk.sheet_name
+        cell_range = getattr(chunk, "cell_range", None)
+        if cell_range is not None:
+            payload["cell_range"] = cell_range
         if chunk.coordinates is not None:
             payload["coordinates"] = chunk.coordinates
         word_coordinates = getattr(chunk, "word_coordinates", None)

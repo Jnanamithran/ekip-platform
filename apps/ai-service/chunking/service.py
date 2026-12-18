@@ -52,6 +52,7 @@ def _make_chunk(
     section_title: str | None,
     structure_type: str,
     sheet_name: str | None = None,
+    cell_range: str | None = None,
     coordinates: list[float] | None = None,
     word_coordinates: list[list[float]] | None = None,
 ) -> Chunk:
@@ -67,6 +68,7 @@ def _make_chunk(
         section_title=section_title,
         structure_type=structure_type,
         sheet_name=sheet_name,
+        cell_range=cell_range,
         coordinates=coordinates,
         word_coordinates=word_coordinates,
     )
@@ -95,7 +97,7 @@ def _chunk_text_segment(
             result.append(_make_chunk(
                 ingest_result, document_id, page.page_num, first_chunk_index + len(result),
                 _with_title(title, child), parent_id, parent_text, title, "text", page.sheet_name,
-                coordinates, word_coordinates,
+                getattr(page, "cell_range", None), coordinates, word_coordinates,
             ))
     return result
 
@@ -122,7 +124,7 @@ def _chunk_table_segment(
             result.append(_make_chunk(
                 ingest_result, document_id, page.page_num, first_chunk_index + len(result),
                 _with_title(title, child), parent_id, parent_text, title, "table", page.sheet_name,
-                coordinates, word_coordinates,
+                getattr(page, "cell_range", None), coordinates, word_coordinates,
             ))
     return result
 
@@ -192,6 +194,7 @@ def _chunk_xlsx_tables(
                     chunks.append(_make_chunk(
                         ingest_result, document_id, page.page_num, part_index, part, parent_id,
                         _with_title(title, parent_body), title, "table", page.sheet_name,
+                        getattr(page, "cell_range", None),
                     ))
     return chunks
 
@@ -209,7 +212,7 @@ def _chunk_sliding(
             chunks.append(_make_chunk(
                 ingest_result, document_id, page.page_num, index, text,
                 _parent_id(document_id, page.page_num, f"baseline/{index}"), "", None, "text",
-                page.sheet_name, coordinates, word_coordinates,
+                page.sheet_name, getattr(page, "cell_range", None), coordinates, word_coordinates,
             ))
     return chunks
 

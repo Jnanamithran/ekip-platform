@@ -9,7 +9,7 @@ import logging
 from contextlib import closing
 
 import openpyxl
-from openpyxl.utils import column_index_from_string
+from openpyxl.utils import column_index_from_string, get_column_letter
 from ..schema import IngestResult, PageContent, FileType
 
 
@@ -102,7 +102,13 @@ def parse_xlsx(file_path: str, filename: str) -> IngestResult:
                     continue
 
                 row_text = f"Sheet: {sheet.title} | " + " | ".join(paired)
-                pages.append(PageContent(page_num=row_num, text=row_text, sheet_name=sheet.title))
+                last_column = max(headers, default=1)
+                pages.append(PageContent(
+                    page_num=row_num,
+                    text=row_text,
+                    sheet_name=sheet.title,
+                    cell_range=f"A{row_num}:{get_column_letter(last_column)}{row_num}",
+                ))
 
     is_empty = len(pages) == 0
     warning = "No data rows found in any sheet." if is_empty else None

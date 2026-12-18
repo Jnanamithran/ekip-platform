@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  askQuestion, askSql, branchConversation, createConversation, deleteConversation, getAnswerHistory, getAskProgress,
+  askQuestion, askSql, branchConversation, classifyQuestionRoute, clearAnswerHistory, createConversation, deleteConversation,
+  getAnswerHistory, getAskProgress,
   getConversations, getQueryableDataSources, renameConversation,
   getSharedConversation, getSharedConversations, shareConversation,
 } from "../lib/apiClient";
@@ -80,9 +81,13 @@ export default function Ask() {
   const [textPreview, setTextPreview] = useState(null);
   const [visualPreview, setVisualPreview] = useState(null);
   const latestMessageRef = useRef(null);
-  const database = canQueryData ? dataSources.find(({ id }) => id === sourceId) : undefined;
+  const autoRoute = sourceId === "auto";
+  const database = canQueryData
+    ? (autoRoute ? dataSources[0] : dataSources.find(({ id }) => id === sourceId))
+    : undefined;
   const canSubmit = !pending && !clearing && !historyLoading && Boolean(
-    query.trim() && conversationId && !(branchSourceTurnId && database) && (database || (canSearchDocuments && !sourceId))
+    query.trim() && conversationId && !(branchSourceTurnId && database) &&
+      (autoRoute ? canSearchDocuments && canQueryData && database : database || (canSearchDocuments && !sourceId))
   );
 
   useEffect(() => {
@@ -192,7 +197,33 @@ export default function Ask() {
         const saved = await getAnswerHistory(targetConversationId);
         setHistory(saved.entries.map(mapHistoryEntry));
       }
-      if (database) {
+      if (autoRoute) {
+        setPending({ ...question, database, autoRoute: true });
+        setProcessingStage("Choosing a source");
+        const { route } = await classifyQuestionRoute(question.query);
+        if (route === "documents") {
+          const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim);
+          setHistory((entries) => [...entries, { ...question, id: result.history_id || question.id, result }]);
+        } else if (route === "sql") {
+          const sqlResult = await askSql(question.query, database.id, targetConversationId);
+          setHistory((entries) => [...entries, {
+            ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
+          }]);
+        } else {
+          const [documents, sql] = await Promise.allSettled([
+            askQuestion(question.query, question.id, targetConversationId, verifyClaim),
+            askSql(question.query, database.id, targetConversationId),
+          ]);
+          setHistory((entries) => [...entries, {
+            ...question,
+            sourceName: `Documents and ${database.name}`,
+            mixedResult: {
+              documents: documents.status === "fulfilled" ? documents.value : { error: documents.reason?.message || "Document search failed." },
+              sql: sql.status === "fulfilled" ? sql.value : { error: sqlErrorMessage(sql.reason || {}) },
+            },
+          }]);
+        }
+      } else if (database) {
         const sqlResult = await askSql(question.query, database.id, targetConversationId);
         setHistory((entries) => [...entries, {
           ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
@@ -361,6 +392,25 @@ export default function Ask() {
                     Rows weren&apos;t saved for this earlier database answer. Ask again to load its results.
                   </p>
                 </>
+              ) : entry.mixedResult ? (
+                <div className="flex flex-col gap-3">
+                  {entry.mixedResult.documents.error ? (
+                    <p role="alert" className="notice notice-error">Documents: {entry.mixedResult.documents.error}</p>
+                  ) : (
+                    <AnswerResult result={entry.mixedResult.documents} onPreview={(documentId, filename, page, versionNumber) => {
+                      setPreview({ documentId, filename, page, versionNumber });
+                    }} onTextPreview={(filename, page, excerpt) => {
+                      setTextPreview({ filename, page, excerpt });
+                    }} onVisualPreview={(citation) => {
+                      setVisualPreview(citation);
+                    }} />
+                  )}
+                  {entry.mixedResult.sql.error ? (
+                    <p role="alert" className="notice notice-error">Database: {entry.mixedResult.sql.error}</p>
+                  ) : (
+                    <SqlAnswerResult result={entry.mixedResult.sql} />
+                  )}
+                </div>
               ) : entry.result.error ? (
                 <p role="alert" className="notice notice-error">{entry.result.error}</p>
               ) : (
@@ -432,6 +482,9 @@ export default function Ask() {
                   <option value="" disabled>
                     {loadingSources ? "Loading databases…" : dataSources.length || sourceError ? "Select a database" : "No databases available"}
                   </option>
+                )}
+                {canSearchDocuments && canQueryData && dataSources.length > 0 && (
+                  <option value="auto">Choose source automatically</option>
                 )}
                 {canQueryData && dataSources.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
               </select>

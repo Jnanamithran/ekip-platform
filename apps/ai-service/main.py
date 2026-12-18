@@ -24,7 +24,7 @@ import httpx
 import psycopg
 from itertools import islice
 from pathlib import Path
-from typing import Annotated, List, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -37,7 +37,7 @@ from retrieval.service import hybrid_retrieve
 from reranking.reranker import rerank
 from generation.generator import (
     DEFAULT_MODEL, NO_DOCUMENT_ANSWER, generate_answer, generate_comparison, rewrite_query,
-    rewrite_followup_query,
+    classify_query_route, rewrite_followup_query,
 )
 from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
 from generation.sql_validation import SqlValidationError
@@ -155,6 +155,15 @@ class AskRequest(BaseModel):
     verify_claim: bool = False
 
 
+class RouteRequest(BaseModel):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    available_routes: List[Literal['documents', 'sql']] = Field(min_length=1, max_length=2)
+
+
+class RouteResponse(BaseModel):
+    route: Literal['documents', 'sql', 'both']
+
+
 class PlaygroundRequest(BaseModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     token: str = Field(min_length=1)
@@ -179,6 +188,7 @@ class CitationOut(BaseModel):
     page: int
     source_num: int | None
     sheet_name: str | None = None
+    cell_range: str | None = None
     coordinates: list[float] | None = None
     excerpt: str
     type: str = "text"  # "text" | "visual" — visual = ColPali + Qwen2-VL page
@@ -603,6 +613,7 @@ async def run_text_pipeline(
             'page': c.page_num,
             'source_num': c.source_num,
             'sheet_name': c.sheet_name,
+            'cell_range': getattr(c, 'cell_range', None),
             'coordinates': getattr(c, 'coordinates', None),
             'excerpt': c.chunk_text,
             'type': 'text',
@@ -745,6 +756,12 @@ def ask_sql(
         row_count=len(rows),
         truncated=truncated,
     )
+
+
+@app.post('/route/classify', response_model=RouteResponse)
+async def classify_route(req: RouteRequest, _service_key: None = Depends(require_backend_service_key)):
+    route = await asyncio.to_thread(classify_query_route, req.query, req.available_routes)
+    return RouteResponse(route=route)
 
 
 @app.post('/ask', response_model=AskResponse)

@@ -267,6 +267,35 @@ async function askSql(req, res) {
   }
 }
 
+async function classifyAskRoute(req, res) {
+  const query = req.body?.query;
+  if (typeof query !== 'string' || !query.trim() || query.trim().length > 2000) {
+    return res.status(400).json({ error: 'A query of 1 to 2000 characters is required' });
+  }
+  const permissions = new Set(req.user.permissions || []);
+  const availableRoutes = [];
+  if (req.user.is_owner || permissions.has('documents:search')) availableRoutes.push('documents');
+  if (req.user.is_owner || permissions.has('data:query')) availableRoutes.push('sql');
+  if (!availableRoutes.length) return res.status(403).json({ error: 'No query source is available' });
+
+  try {
+    const response = await axios.post(`${AI_SERVICE_URL}/route/classify`, {
+      query: query.trim(),
+      available_routes: availableRoutes,
+    }, { headers: AI_SERVICE_HEADERS, timeout: 30_000 });
+    const route = response.data?.route;
+    if (!['documents', 'sql', 'both'].includes(route) ||
+        (route === 'both' && availableRoutes.length !== 2) ||
+        (route !== 'both' && !availableRoutes.includes(route))) {
+      return res.status(502).json({ error: 'AI service returned an unauthorized query route' });
+    }
+    return res.json({ route });
+  } catch (err) {
+    logInternalError('[ai] query route classification failed', err, 502);
+    return res.status(502).json({ error: 'Could not classify query route' });
+  }
+}
+
 // --- Ask a question (full RAG pipeline) ---
 
 async function currentAskDocumentAccess(user, documentIds) {
@@ -433,6 +462,7 @@ async function ask(req, res) {
       page: s.page,
       source_num: s.source_num ?? null,
       ...(s.sheet_name && { sheet_name: s.sheet_name }),
+      ...(s.cell_range && { cell_range: s.cell_range }),
       ...(Array.isArray(s.coordinates) && s.coordinates.length === 4 && { coordinates: s.coordinates }),
       excerpt: s.excerpt,
       type: s.type || 'text',
@@ -2192,6 +2222,7 @@ module.exports = {
   authorizeDocumentContext,
   documentIndexScope,
   askSql,
+  classifyAskRoute,
   updateAskProgress,
   getAskProgress,
   listAnswerHistory,

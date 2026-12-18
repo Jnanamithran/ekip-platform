@@ -32,6 +32,7 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+router.post('/route/classify', requireAnyPermission('documents:search', 'data:query'), queryLimiter, aiController.classifyAskRoute);
 router.get('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.list);
 router.post('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.create);
 router.patch('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.update);

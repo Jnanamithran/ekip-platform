@@ -64,6 +64,7 @@ class Citation:
     chunk_id:    str
     document_id: str
     sheet_name: str | None = None
+    cell_range: str | None = None
     coordinates: list[float] | None = None
     word_coordinates: list[list[float]] | None = None
 
@@ -236,6 +237,7 @@ def extract_citations(result: GenerationResult, query: str) -> CitedAnswer:
                 chunk_id    = chunk.chunk_id,
                 document_id = chunk.document_id,
                 sheet_name  = getattr(chunk, "sheet_name", None),
+                cell_range  = getattr(chunk, "cell_range", None),
                 coordinates = _quote_coordinates(
                     quoted_evidence.get(num), chunk.text,
                     getattr(chunk, "word_coordinates", None),

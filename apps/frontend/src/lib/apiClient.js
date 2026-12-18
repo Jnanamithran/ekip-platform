@@ -201,6 +201,13 @@ export async function askQuestion(query, requestId, conversationId, verifyClaim 
     });
 }
 
+export function classifyQuestionRoute(query) {
+    return apiFetch('/ai/route/classify', {
+        method: 'POST',
+        body: JSON.stringify({ query }),
+    });
+}
+
 export async function getSavedPrompts() {
     return apiFetch('/ai/prompts');
 }
