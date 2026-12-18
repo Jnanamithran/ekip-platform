@@ -1,7 +1,7 @@
 export default function CitationTab({ source, index, onPreview, onTextPreview, onVisualPreview }) {
   const isPdf = source.filename?.toLowerCase().endsWith(".pdf");
   const isVisual = source.type === "visual";
-  const isWorksheet = source.filename?.toLowerCase().endsWith(".xlsx");
+  const isWorksheet = /\.(xlsx|csv)$/i.test(source.filename || "");
   const location = source.page == null
     ? source.sheet_name
     : isWorksheet

@@ -43,7 +43,7 @@ def embed_and_upsert(
 
     ensure_collection()
 
-    texts = [c.text for c in chunks]
+    texts = [f"{getattr(c, 'context', '').strip()}\n{c.text}".strip() for c in chunks]
     vectors = embed_texts(texts)
 
     points = []
@@ -61,6 +61,7 @@ def embed_and_upsert(
             "parent_text": getattr(chunk, "parent_text", ""),
             "section_title": getattr(chunk, "section_title", None),
             "structure_type": getattr(chunk, "structure_type", "text"),
+            "context": getattr(chunk, "context", ""),
             # RBAC fields (Step 5 filters on these BEFORE any search runs)
             **rbac.as_payload(),
         }

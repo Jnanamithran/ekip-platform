@@ -23,6 +23,7 @@ class Chunk(BaseModel):
     parent_text: str = ""
     section_title: str | None = None
     structure_type: str = "text"
+    context: str = ""
     word_count: int = 0
     char_count: int = 0
     sheet_name: Optional[str] = None

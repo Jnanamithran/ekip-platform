@@ -17,6 +17,7 @@ SUPPORTED_EXTENSIONS = {
     ".pdf": FileType.PDF,
     ".docx": FileType.DOCX,
     ".xlsx": FileType.XLSX,
+    ".csv": FileType.CSV,
     ".txt": FileType.TXT,
 }
 

@@ -72,6 +72,21 @@ def test_bm25_returns_child_with_parent_metadata():
     assert results[0].parent_text == chunks[0]["parent_text"]
 
 
+def test_bm25_indexes_context_and_returns_original_chunk_text():
+    chunks = make_chunks([
+        "Access is granted to authorized staff.",
+        "Quarterly revenue is reviewed monthly.",
+        "Office hours are Monday through Friday.",
+    ])
+    chunks[0]["context"] = "The handbook section covers least privilege and role permissions."
+
+    results = bm25_search("least privilege role permissions", chunks, top_k=3)
+
+    assert results[0].chunk_id == "c0"
+    assert results[0].text == "Access is granted to authorized staff."
+    assert results[0].context == chunks[0]["context"]
+
+
 def test_hybrid_fusion_preserves_parent_metadata():
     chunk = RetrievedChunk(
         chunk_id="c1", document_id="doc1", filename="policy.pdf", page_num=1,
@@ -84,6 +99,19 @@ def test_hybrid_fusion_preserves_parent_metadata():
 
     assert fused[0].parent_id == chunk.parent_id
     assert fused[0].parent_text == chunk.parent_text
+
+
+def test_hybrid_fusion_preserves_chunk_context():
+    chunk = RetrievedChunk(
+        chunk_id="c1", document_id="doc1", filename="policy.pdf", page_num=1,
+        text="They expire after 45 days.", context="This policy section covers travel vouchers.",
+        score=0.7, source="dense",
+    )
+
+    fused = reciprocal_rank_fusion([chunk], [], top_k=1)
+
+    assert fused[0].context == chunk.context
+    assert fused[0].text == chunk.text
 
 
 def test_rbac_filter_uses_organization_and_custom_role_ids():

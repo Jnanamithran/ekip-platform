@@ -77,6 +77,27 @@ def test_parent_payload_stays_with_its_authorized_child(qdrant):
     assert payload["allowed_role_ids"] == ["role-1"]
 
 
+def test_context_is_embedded_but_payload_keeps_raw_chunk(qdrant):
+    chunk = Chunk(
+        document_id="doc-1", filename="example.pdf", file_type="pdf", page_num=1,
+        chunk_index=0, text="Access is granted to authorized staff.",
+        context="The handbook section covers role permissions.",
+    )
+    rbac = RBACMetadata(
+        org_id="org-1", workspace_id="workspace-1", department_id="dept-1",
+        allowed_role_ids=["role-1"], uploaded_by="user-1",
+    )
+
+    embeddings_service.embed_and_upsert([chunk], rbac)
+
+    embeddings_service.embed_texts.assert_called_once_with([
+        "The handbook section covers role permissions.\nAccess is granted to authorized staff."
+    ])
+    payload = qdrant.upsert.call_args.kwargs["points"][0].payload
+    assert payload["text"] == chunk.text
+    assert payload["context"] == chunk.context
+
+
 @pytest.mark.parametrize("recovers", [True, False])
 def test_search_retries_with_the_same_filter(qdrant, recovers):
     error = ResponseHandlingException(ConnectError("connection dropped"))

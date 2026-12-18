@@ -40,7 +40,10 @@ def bm25_search(
     if not authorized_chunks:
         return []
 
-    corpus_tokens = [_tokenize(chunk["text"]) for chunk in authorized_chunks]
+    corpus_tokens = [
+        _tokenize(chunk.get("retrieval_text") or f"{chunk.get('context', '')}\n{chunk['text']}")
+        for chunk in authorized_chunks
+    ]
     bm25 = BM25Okapi(corpus_tokens)
 
     query_tokens = _tokenize(query)
@@ -66,6 +69,7 @@ def bm25_search(
                 parent_text=chunk.get("parent_text", ""),
                 section_title=chunk.get("section_title"),
                 structure_type=chunk.get("structure_type", "text"),
+                context=chunk.get("context", ""),
                 score=float(score),
                 sheet_name=chunk.get("sheet_name"),
                 source="sparse",
