@@ -64,9 +64,29 @@ or sheet content; PDF pages with little native text can use EasyOCR. Image-only
 PDFs remain eligible for visual indexing even when OCR successfully extracts
 text, so those documents can be searched by both text and visual content.
 
+PDF tables are extracted into cell rows and Markdown. Each table records its
+page and PDF point-space bounding box; table text is removed from the prose
+before the Markdown representation is added. PDF parsing runs inside the
+persistent ingestion job and on a worker thread. The optional PyMuPDF/Docling
+fidelity, speed, and memory harness is in
+`apps/ai-service/benchmarks/table_extraction/`.
+
 Content is split into word-based chunks without crossing page boundaries.
-Chunks are embedded and stored in the `ekip_documents` Qdrant collection with
-citation metadata and access-control payload fields.
+The `llama3.2:3b` model generates a short context line for each chunk using
+nearby text from the same page. Dense embeddings, BM25 and reranking use the
+context line with the chunk. Qdrant keeps the original chunk separately for
+citations and answer verification. Context is retrieval metadata, not answer
+evidence. Context generation failures leave that chunk indexed without added
+context. Reranker passage input is capped at 512 tokens with the model tokenizer;
+context is trimmed first, then source text only when it exceeds the limit.
+Ingestion logs report context generation time, model token counts, and failures.
+Contextual retrieval is experimental and disabled by default. Enable it with
+`CONTEXTUAL_RETRIEVAL_ENABLED=true`. Set `CONTEXTUALIZATION_MODEL` to select
+another local Ollama model. The initial live comparison did not show a reliable
+quality gain; see the [benchmark notes](../apps/ai-service/benchmarks/contextual_retrieval/README.md).
+
+Chunks are stored in the `ekip_documents` Qdrant collection with citation
+metadata and access-control payload fields.
 
 PDF extraction omits nonpainting and fully transparent text. DOCX extraction respects hidden runs and their styles. XLSX extraction skips hidden sheets, rows, columns, and values with the hide-all number format. Ingestion reports these omissions and removes recognizable model-directed instructions while retaining normal document procedures. Re-index previously uploaded files to apply parser-level filtering to their stored chunks.
 
@@ -252,6 +272,8 @@ page-image previews.
 | --- | --- | --- |
 | `QDRANT_URL` | `http://localhost:6333` | Qdrant service URL |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama service URL |
+| `CONTEXTUALIZATION_MODEL` | `llama3.2:3b` | Local model used to generate one retrieval context line per chunk |
+| `CONTEXTUAL_RETRIEVAL_ENABLED` | `false` | Generate and index contextual retrieval text during ingestion |
 | `BACKEND_URL` | `http://localhost:5000` | Progress callback target |
 | `VISUAL_SERVICE_URL` | `http://localhost:8001` | Optional visual-service URL |
 | `AI_SERVICE_API_KEY` | private shared value | Authenticates backend-to-AI and text-to-visual requests |
