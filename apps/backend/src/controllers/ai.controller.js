@@ -36,6 +36,7 @@ const DOCUMENT_MIME_TYPES = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  csv: 'text/csv',
   txt: 'text/plain',
 };
 const UPLOAD_STORAGE_DIR = path.resolve(
@@ -239,6 +240,90 @@ async function currentAskDocumentAccess(user, documentIds) {
     }
     return getAuthorizedDocumentAccess(db, current, documentIds, { includeEdition: true });
   }, { isolationLevel: 'RepeatableRead' });
+}
+
+async function compareFiles(req, res) {
+  const documentIds = req.body?.document_ids;
+  const query = req.body?.query;
+  if (!Array.isArray(documentIds) || documentIds.length !== 2 ||
+      documentIds.some((id) => typeof id !== 'string' || !id || id.length > 100) || new Set(documentIds).size !== 2 ||
+      typeof query !== 'string' || !query.trim() || query.length > 2000) {
+    return res.status(400).json({ error: 'Choose two documents and provide a comparison question' });
+  }
+  try {
+    const authorized = await currentAskDocumentAccess(req.user, documentIds);
+    if (authorized.length !== 2) return res.status(404).json({ error: 'One or both documents are unavailable' });
+    let response;
+    try {
+      response = await axios.post(`${AI_SERVICE_URL}/compare`, {
+        query: query.trim(),
+        document_ids: documentIds,
+        rbac: rbacFromReq(req),
+        token: req.headers['x-ai-token'] || '',
+        versioned_search: true,
+      }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
+    } catch (err) {
+      const status = err.response?.status;
+      if (status >= 400 && status < 500 && status !== 401) {
+        return res.status(status).json({ error: 'The documents could not be compared' });
+      }
+      return res.status(err.code === 'ECONNABORTED' ? 504 : 502).json({ error: 'Comparison service unavailable' });
+    }
+
+    const result = response.data;
+    const categories = ['shared_points', 'differences', 'conflicting_claims'];
+    if (!result || categories.some((key) => !Array.isArray(result[key])) ||
+        !Array.isArray(result.sources) || !isJsonObject(result.context_document_versions)) {
+      return res.status(502).json({ error: 'Comparison service returned an invalid result' });
+    }
+    const contextVersions = result.context_document_versions;
+    if (Object.keys(contextVersions).length !== 2 || documentIds.some((id) =>
+      !Number.isInteger(contextVersions[id]) || contextVersions[id] < 1)) {
+      return res.status(502).json({ error: 'Comparison service returned invalid authorization metadata' });
+    }
+    const sourceNumbers = new Set();
+    const sources = result.sources.map((source) => {
+      if (!source || typeof source !== 'object' || !documentIds.includes(source.document_id) || !Number.isInteger(source.source_num) ||
+          typeof source.filename !== 'string' || typeof source.excerpt !== 'string' ||
+          !contextVersions[source.document_id]) return null;
+      sourceNumbers.add(source.source_num);
+      return {
+        id: source.id,
+        document_id: source.document_id,
+        filename: source.filename,
+        page: source.page,
+        source_num: source.source_num,
+        excerpt: source.excerpt,
+        type: source.type || 'text',
+        ...(source.sheet_name && { sheet_name: source.sheet_name }),
+      };
+    });
+    if (sources.some((source) => source === null)) return res.status(502).json({ error: 'Comparison service cited an unauthorized document' });
+    const sourceDocuments = new Map(sources.map(({ source_num, document_id }) => [source_num, document_id]));
+    for (const key of categories) {
+      if (result[key].some((pair) => !pair || !sourceNumbers.has(pair.left_source) || !sourceNumbers.has(pair.right_source) ||
+          sourceDocuments.get(pair.left_source) === sourceDocuments.get(pair.right_source))) {
+        return res.status(502).json({ error: 'Comparison service returned an unresolved citation' });
+      }
+    }
+    const current = new Map(authorized.map(({ id, access_version, version_number }) => [id, { access_version, version_number }]));
+    const finalAccess = await currentAskDocumentAccess(req.user, documentIds);
+    if (finalAccess.length !== 2 || documentIds.some((id) =>
+      finalAccess.find((document) => document.id === id)?.access_version !== contextVersions[id])) {
+      return res.status(409).json({ error: 'Document access changed during comparison. Run it again.' });
+    }
+    for (const source of sources) {
+      const edition = current.get(source.document_id)?.version_number;
+      if (edition) source.version_number = edition;
+    }
+    await audit.log(req, 'search', { type: 'document_comparison', id: documentIds.join(',') }, {
+      question: query.trim(), cited_document_ids: documentIds, has_answer: sources.length > 0,
+    });
+    return res.json({ ...result, sources });
+  } catch (err) {
+    logInternalError('[ai] document comparison failed', err);
+    return res.status(500).json({ error: 'Could not compare documents' });
+  }
 }
 
 async function ask(req, res) {
@@ -689,8 +774,8 @@ async function ingestDocument({
   const filename = path.basename(String(rawFilename).replace(/\\/g, '/'));
   const extension = path.extname(filename).toLowerCase();
   const fileType = extension.slice(1);
-  if (!['.pdf', '.docx', '.xlsx', '.txt'].includes(extension)) {
-    return { status: 400, body: { error: 'Supported file types are PDF, DOCX, XLSX, and TXT' } };
+  if (!['.pdf', '.docx', '.xlsx', '.csv', '.txt'].includes(extension)) {
+    return { status: 400, body: { error: 'Supported file types are PDF, DOCX, XLSX, CSV, and TXT' } };
   }
   const hash = sourceHash(buffer);
   const id = randomUUID();
@@ -2028,6 +2113,7 @@ async function updateIngestionProgress(req, res) {
 
 module.exports = {
   health,
+  compareFiles,
   ask,
   authorizeDocumentContext,
   documentIndexScope,

@@ -62,6 +62,25 @@ def _get_reranker() -> CrossEncoder:
     return _reranker
 
 
+def _passage_text(chunk: RetrievedChunk, tokenizer) -> str:
+    """Keep context plus source text within the model's 512-token passage limit."""
+    context = tokenizer.encode(chunk.context, add_special_tokens=False)
+    source = tokenizer.encode(chunk.text, add_special_tokens=False)
+    separator = "\n" if context else ""
+    while context and len(tokenizer.encode(
+        tokenizer.decode(context) + separator + tokenizer.decode(source), add_special_tokens=False,
+    )) > 512:
+        context.pop()
+        separator = "\n" if context else ""
+    passage = (tokenizer.decode(context) + separator + tokenizer.decode(source)).strip()
+    if len(tokenizer.encode(passage, add_special_tokens=False)) <= 512:
+        return passage
+    source = source[:512]
+    while source and len(tokenizer.encode(tokenizer.decode(source), add_special_tokens=False)) > 512:
+        source.pop()
+    return tokenizer.decode(source)
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def rerank(
@@ -96,7 +115,7 @@ def rerank(
     model = _get_reranker()
 
     # Build (query, chunk_text) pairs — the cross-encoder scores each jointly
-    pairs = [(query, chunk.text) for chunk in chunks]
+    pairs = [(query, _passage_text(chunk, model.tokenizer)) for chunk in chunks]
 
     # scores is a numpy array of raw logits, one per pair
     scores = model.predict(pairs)
@@ -117,6 +136,7 @@ def rerank(
                 filename    = chunk.filename,
                 page_num    = chunk.page_num,
                 text        = chunk.text,
+                context     = chunk.context,
                 score       = float(score),   # cross-encoder logit replaces RRF score
                 sheet_name  = chunk.sheet_name,
                 coordinates = chunk.coordinates,

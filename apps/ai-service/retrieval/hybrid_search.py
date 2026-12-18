@@ -86,6 +86,7 @@ def reciprocal_rank_fusion(
                 filename    = original.filename,
                 page_num    = original.page_num,
                 text        = original.text,
+                context     = original.context,
                 score       = round(rrf_scores[chunk_id], 6),  # RRF score replaces raw score
                 sheet_name  = original.sheet_name,
                 coordinates = original.coordinates,

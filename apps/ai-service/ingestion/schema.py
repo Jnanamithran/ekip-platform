@@ -13,6 +13,7 @@ class FileType(str, Enum):
     PDF = "pdf"
     DOCX = "docx"
     XLSX = "xlsx"
+    CSV = "csv"
     TXT = "txt"
 
 

@@ -51,6 +51,7 @@ class RetrievedChunk(BaseModel):
     filename: str
     page_num: int
     text: str
+    context: str = ""
     score: float                 # BM25 relevance score for this query
     sheet_name: str | None = None
     coordinates: list[float] | None = None

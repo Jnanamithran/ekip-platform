@@ -4,7 +4,7 @@ export default function CitationTab({ source, index, onPreview, onTextPreview, o
   const hasCoordinates = Array.isArray(source.coordinates) && source.coordinates.length === 4
     && source.coordinates.every((value) => Number.isFinite(value) && value >= 0 && value <= 1)
     && source.coordinates[2] > source.coordinates[0] && source.coordinates[3] > source.coordinates[1];
-  const isWorksheet = source.filename?.toLowerCase().endsWith(".xlsx");
+  const isWorksheet = /\.(xlsx|csv)$/i.test(source.filename || "");
   const location = source.page == null
     ? source.sheet_name
     : isWorksheet

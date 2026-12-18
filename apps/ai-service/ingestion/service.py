@@ -31,6 +31,10 @@ def ingest_document(file_path: str, filename: str) -> IngestResult:
         from .parsers.xlsx_parser import parse_xlsx
 
         parser_fn = parse_xlsx
+    elif file_type == FileType.CSV:
+        from .parsers.csv_parser import parse_csv
+
+        parser_fn = parse_csv
     else:
         from .parsers.txt_parser import parse_txt
 
