@@ -72,6 +72,8 @@ def bm25_search(
                 context=chunk.get("context", ""),
                 score=float(score),
                 sheet_name=chunk.get("sheet_name"),
+                coordinates=chunk.get("coordinates"),
+                word_coordinates=chunk.get("word_coordinates"),
                 source="sparse",
             )
         )

@@ -143,6 +143,8 @@ def rerank(
                 context     = chunk.context,
                 score       = float(score),   # cross-encoder logit replaces RRF score
                 sheet_name  = chunk.sheet_name,
+                coordinates = chunk.coordinates,
+                word_coordinates = chunk.word_coordinates,
                 source      = "reranked",
             )
         )

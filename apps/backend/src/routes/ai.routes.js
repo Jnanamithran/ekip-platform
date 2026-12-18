@@ -116,7 +116,7 @@ router.patch(
   aiController.updateDocumentFolderAccess
 );
 
-// Rendered page image for a visual citation preview (scanned PDFs, page is 1-based)
+// Rendered page image for citations, including text-PDF highlights (page is 1-based)
 router.get(
   '/documents/:id/page-image/:page_num',
   requirePermission('documents:search'),

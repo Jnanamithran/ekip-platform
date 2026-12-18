@@ -621,6 +621,7 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
         'page': 5,
         'source_num': 2,
         'sheet_name': 'Inventory',
+        'coordinates': None,
         'excerpt': 'Follow the approved process.',
         'type': 'text',
     }]
@@ -707,6 +708,7 @@ def test_ask_uses_visual_answer_status_independently_of_citations(
         'page': 1,
         'source_num': None,
         'sheet_name': None,
+        'coordinates': None,
         'excerpt': 'July revenue was the highest.',
         'type': 'visual',
     }] if expected_has_answer and has_citation else [])
@@ -734,6 +736,7 @@ def test_hybrid_ask_returns_only_the_selected_answers_citations(
                     'page': page,
                     'source_num': page + 2 if pipeline == 'text' else None,
                     'sheet_name': None,
+                    'coordinates': None,
                     'excerpt': f'{pipeline} evidence on page {page}',
                     'type': pipeline,
                 }
@@ -741,6 +744,7 @@ def test_hybrid_ask_returns_only_the_selected_answers_citations(
             ],
             'model': f'{pipeline}-model',
             'has_answer': True,
+            'conflict': False,
             'claim_status': None,
             'unsupported_sentences': [],
             'pipeline': pipeline,
@@ -835,6 +839,7 @@ def test_text_answer_is_returned_when_visual_pipeline_fails(monkeypatch):
                 'page': 1,
                 'source_num': 2,
                 'sheet_name': None,
+                'coordinates': None,
                 'excerpt': 'July revenue was the highest.',
                 'type': 'text',
             }],

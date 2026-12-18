@@ -67,6 +67,11 @@ def embed_and_upsert(
         }
         if chunk.sheet_name is not None:
             payload["sheet_name"] = chunk.sheet_name
+        if chunk.coordinates is not None:
+            payload["coordinates"] = chunk.coordinates
+        word_coordinates = getattr(chunk, "word_coordinates", None)
+        if word_coordinates is not None:
+            payload["word_coordinates"] = word_coordinates
         if index_pending:
             payload["index_pending"] = True
         point_id = chunk.chunk_id

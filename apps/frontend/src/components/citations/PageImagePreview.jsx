@@ -3,15 +3,19 @@ import { useEffect, useState } from "react";
 import { getPageImage } from "../../lib/apiClient";
 
 /**
- * Full-screen modal that shows the rendered page image for a visual citation
- * (ColPali pipeline). Fetches the JPEG from the backend and displays it.
+ * Full-screen modal that shows a rendered citation page and optional source highlight.
+ * Fetches the JPEG from the backend and displays it.
  *
  * Props:
- *   citation  - { document_id, filename, page | page_num, type: "visual" }
+ *   citation  - { document_id, filename, page | page_num, coordinates? }
  *   onClose   - callback to dismiss the modal
  */
 export default function PageImagePreview({ citation, onClose }) {
   const pageNum = citation.page ?? citation.page_num ?? 1;
+  const coordinates = Array.isArray(citation.coordinates) && citation.coordinates.length === 4
+    && citation.coordinates.every((value) => Number.isFinite(value) && value >= 0 && value <= 1)
+    && citation.coordinates[2] > citation.coordinates[0] && citation.coordinates[3] > citation.coordinates[1]
+    ? citation.coordinates : null;
   const [imageUrl, setImageUrl] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -57,7 +61,7 @@ export default function PageImagePreview({ citation, onClose }) {
       <section
         role="dialog"
         aria-modal="true"
-        aria-label={`Visual citation preview: ${citation.filename}`}
+        aria-label={`Citation page preview: ${citation.filename}`}
         className="flex max-h-[calc(100dvh-3rem)] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-line bg-surface"
       >
         {/* ---- header ---- */}
@@ -67,7 +71,7 @@ export default function PageImagePreview({ citation, onClose }) {
               {citation.filename}
             </h2>
             <p className="text-xs text-muted">
-              Page {pageNum} · Retrieved visually (ColPali)
+              Page {pageNum}{coordinates ? " · Source region highlighted" : citation.type === "visual" ? " · Retrieved visually (ColPali)" : ""}
             </p>
           </div>
           <button
@@ -89,18 +93,22 @@ export default function PageImagePreview({ citation, onClose }) {
               {error}
             </p>
           ) : (
-            <img
-              src={imageUrl}
-              alt={`Page ${pageNum} of ${citation.filename}`}
-              className="w-full rounded border border-line"
-            />
+            <div className="relative mx-auto w-fit max-w-full">
+              <img src={imageUrl} alt={`Page ${pageNum} of ${citation.filename}`}
+                className="block max-h-[calc(100dvh-14rem)] max-w-full rounded border border-line object-contain" />
+              {coordinates && <span aria-label="Highlighted source region"
+                className="pointer-events-none absolute border-2 border-amber-500 bg-amber-300/30 shadow-[0_0_0_9999px_rgba(15,23,42,0.12)]"
+                style={{ left: `${coordinates[0] * 100}%`, top: `${coordinates[1] * 100}%`,
+                  width: `${(coordinates[2] - coordinates[0]) * 100}%`,
+                  height: `${(coordinates[3] - coordinates[1]) * 100}%` }} />}
+            </div>
           )}
         </div>
 
         {/* ---- footer ---- */}
         <footer className="border-t border-line px-4 py-2 text-center">
           <p className="text-xs text-muted">
-            This page was retrieved by analyzing its visual content
+            {coordinates ? "Citation region from extracted PDF text" : citation.type === "visual" ? "This page was retrieved by analyzing its visual content" : `PDF page ${pageNum}`}
           </p>
         </footer>
       </section>

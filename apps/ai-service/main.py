@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Annotated, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field
 
 from retrieval.schema import IndexScope, RBACContext
@@ -178,6 +179,7 @@ class CitationOut(BaseModel):
     page: int
     source_num: int | None
     sheet_name: str | None = None
+    coordinates: list[float] | None = None
     excerpt: str
     type: str = "text"  # "text" | "visual" — visual = ColPali + Qwen2-VL page
 
@@ -601,6 +603,7 @@ async def run_text_pipeline(
             'page': c.page_num,
             'source_num': c.source_num,
             'sheet_name': c.sheet_name,
+            'coordinates': getattr(c, 'coordinates', None),
             'excerpt': c.chunk_text,
             'type': 'text',
             **({'version_number': rbac.index_scope.editions.get(c.document_id)} if rbac.index_scope else {}),
@@ -1266,3 +1269,29 @@ async def preview(
     except Exception as exc:
         logger.warning('Document preview failed (%s)', type(exc).__name__)
         raise HTTPException(status_code=422, detail='File could not be previewed') from exc
+
+
+@app.post('/preview/pdf-page-image')
+async def preview_pdf_page_image(
+    file: UploadFile = File(...),
+    page_num: int = Form(..., ge=1),
+    _service_key: None = Depends(require_backend_service_key),
+):
+    if Path(file.filename or '').suffix.lower() != '.pdf':
+        raise HTTPException(status_code=415, detail='Page images require a PDF')
+    content = await file.read(50 * 1024 * 1024 + 1)
+    if len(content) > 50 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail='File exceeds the 50 MB preview limit')
+    try:
+        import pymupdf
+
+        with pymupdf.open(stream=content, filetype='pdf') as document:
+            if page_num > len(document):
+                raise HTTPException(status_code=404, detail='PDF page not found')
+            image = document[page_num - 1].get_pixmap(dpi=144, alpha=False).tobytes('jpeg')
+        return Response(image, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning('PDF page rendering failed (%s)', type(exc).__name__)
+        raise HTTPException(status_code=422, detail='PDF page could not be rendered') from exc

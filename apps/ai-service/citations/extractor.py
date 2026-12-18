@@ -64,6 +64,8 @@ class Citation:
     chunk_id:    str
     document_id: str
     sheet_name: str | None = None
+    coordinates: list[float] | None = None
+    word_coordinates: list[list[float]] | None = None
 
 
 @dataclass
@@ -153,6 +155,28 @@ def _parse_source_numbers(match_text: str) -> List[int]:
     return numbers
 
 
+def _quote_coordinates(quote: str | None, chunk_text: str, word_boxes: list[list[float]] | None):
+    if not quote or not word_boxes:
+        return None
+    chunk_words = chunk_text.split()
+    quote_words = quote.split()
+    if len(chunk_words) != len(word_boxes) or not quote_words:
+        return None
+
+    def normalize(word: str) -> str:
+        return re.sub(r"^[\W_]+|[\W_]+$", "", word.casefold())
+    target = [normalize(word) for word in quote_words]
+    source = [normalize(word) for word in chunk_words]
+    width = len(target)
+    for start in range(len(source) - width + 1):
+        if source[start : start + width] != target:
+            continue
+        boxes = word_boxes[start : start + width]
+        return [min(box[0] for box in boxes), min(box[1] for box in boxes),
+                max(box[2] for box in boxes), max(box[3] for box in boxes)]
+    return None
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def extract_citations(result: GenerationResult, query: str) -> CitedAnswer:
@@ -184,6 +208,10 @@ def extract_citations(result: GenerationResult, query: str) -> CitedAnswer:
 
     # Find all [SOURCE N] references in the answer
     matches = _SOURCE_PATTERN.finditer(answer)
+    quoted_evidence = {
+        int(match.group(2)): match.group(1)
+        for match in re.finditer(r'[“"]([^”"]{1,1000})[”"]\s*\[SOURCE\s+(\d+)\]', answer)
+    }
 
     seen_source_nums = set()
     citations: List[Citation] = []
@@ -208,6 +236,10 @@ def extract_citations(result: GenerationResult, query: str) -> CitedAnswer:
                 chunk_id    = chunk.chunk_id,
                 document_id = chunk.document_id,
                 sheet_name  = getattr(chunk, "sheet_name", None),
+                coordinates = _quote_coordinates(
+                    quoted_evidence.get(num), chunk.text,
+                    getattr(chunk, "word_coordinates", None),
+                ) or getattr(chunk, "coordinates", None),
             ))
 
     # Sort citations by source number for consistent ordering

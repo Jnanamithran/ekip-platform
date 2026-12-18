@@ -25,6 +25,22 @@ def _with_title(title: str | None, text: str) -> str:
     return f"{title}\n{text}".strip() if title else text
 
 
+def _word_box_metadata(page: "PageContent", text: str) -> tuple[list[float] | None, list[list[float]] | None]:
+    words = page.text.split()
+    boxes = page.word_boxes
+    target = text.split()
+    if not boxes or len(boxes) != len(words) or not target:
+        return None, None
+    for start in range(len(words) - len(target) + 1):
+        if words[start : start + len(target)] == target:
+            matched = boxes[start : start + len(target)]
+            return [
+                min(box[0] for box in matched), min(box[1] for box in matched),
+                max(box[2] for box in matched), max(box[3] for box in matched),
+            ], matched
+    return None, None
+
+
 def _make_chunk(
     ingest_result: "IngestResult",
     document_id: str,
@@ -36,6 +52,8 @@ def _make_chunk(
     section_title: str | None,
     structure_type: str,
     sheet_name: str | None = None,
+    coordinates: list[float] | None = None,
+    word_coordinates: list[list[float]] | None = None,
 ) -> Chunk:
     return Chunk(
         document_id=document_id,
@@ -49,6 +67,8 @@ def _make_chunk(
         section_title=section_title,
         structure_type=structure_type,
         sheet_name=sheet_name,
+        coordinates=coordinates,
+        word_coordinates=word_coordinates,
     )
 
 
@@ -71,9 +91,11 @@ def _chunk_text_segment(
         parent_text = _with_title(title, parent_body)
         parent_id = _parent_id(document_id, page.page_num, parent_key)
         for child in sliding_window_chunks(parent_body, child_size, child_overlap):
+            coordinates, word_coordinates = _word_box_metadata(page, child)
             result.append(_make_chunk(
                 ingest_result, document_id, page.page_num, first_chunk_index + len(result),
                 _with_title(title, child), parent_id, parent_text, title, "text", page.sheet_name,
+                coordinates, word_coordinates,
             ))
     return result
 
@@ -96,9 +118,11 @@ def _chunk_table_segment(
         parent_text = _with_title(title, parent_body)
         parent_id = _parent_id(document_id, page.page_num, f"{segment_index}/table/{group_index}")
         for _, _, child in table_children(tuple(parent_rows), child_size, child_overlap):
+            coordinates, word_coordinates = _word_box_metadata(page, child)
             result.append(_make_chunk(
                 ingest_result, document_id, page.page_num, first_chunk_index + len(result),
                 _with_title(title, child), parent_id, parent_text, title, "table", page.sheet_name,
+                coordinates, word_coordinates,
             ))
     return result
 
@@ -181,10 +205,11 @@ def _chunk_sliding(
     chunks = []
     for page in ingest_result.pages:
         for index, text in enumerate(sliding_window_chunks(page.text, chunk_size, overlap)):
+            coordinates, word_coordinates = _word_box_metadata(page, text)
             chunks.append(_make_chunk(
                 ingest_result, document_id, page.page_num, index, text,
                 _parent_id(document_id, page.page_num, f"baseline/{index}"), "", None, "text",
-                page.sheet_name,
+                page.sheet_name, coordinates, word_coordinates,
             ))
     return chunks
 
