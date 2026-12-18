@@ -1,6 +1,9 @@
 export default function CitationTab({ source, index, onPreview, onTextPreview, onVisualPreview }) {
   const isPdf = source.filename?.toLowerCase().endsWith(".pdf");
   const isVisual = source.type === "visual";
+  const hasCoordinates = Array.isArray(source.coordinates) && source.coordinates.length === 4
+    && source.coordinates.every((value) => Number.isFinite(value) && value >= 0 && value <= 1)
+    && source.coordinates[2] > source.coordinates[0] && source.coordinates[3] > source.coordinates[1];
   const isWorksheet = source.filename?.toLowerCase().endsWith(".xlsx");
   const location = source.page == null
     ? source.sheet_name
@@ -17,6 +20,10 @@ export default function CitationTab({ source, index, onPreview, onTextPreview, o
       return;
     }
     if (isPdf) {
+      if (hasCoordinates && onVisualPreview) {
+        onVisualPreview(source);
+        return;
+      }
       if (source.document_id && onPreview)
         onPreview(source.document_id, source.filename, source.page, source.version_number);
       return;
@@ -55,13 +62,13 @@ export default function CitationTab({ source, index, onPreview, onTextPreview, o
           >
             View page image (p. {source.page || 1})
           </button>
-      ) : isPdf && source.document_id && onPreview ? (
+      ) : isPdf && source.document_id && (onPreview || (hasCoordinates && onVisualPreview)) ? (
           <button
             type="button"
             onClick={handleCitationClick}
             className="mt-2 text-left text-xs font-medium text-accent underline underline-offset-2"
           >
-            Preview PDF at page {source.page || 1}
+            {hasCoordinates ? `Highlight source on page ${source.page || 1}` : `Preview PDF at page ${source.page || 1}`}
           </button>
       ) : isPdf ? (
         <p className="mt-2 text-xs text-muted">

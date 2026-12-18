@@ -88,6 +88,8 @@ def reciprocal_rank_fusion(
                 text        = original.text,
                 score       = round(rrf_scores[chunk_id], 6),  # RRF score replaces raw score
                 sheet_name  = original.sheet_name,
+                coordinates = original.coordinates,
+                word_coordinates = original.word_coordinates,
                 source      = "hybrid",   # marks this as a fused result
             )
         )

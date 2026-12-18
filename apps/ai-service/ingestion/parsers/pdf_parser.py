@@ -145,7 +145,22 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
                 if len(ocr_text) > SCANNED_DOC_CHAR_THRESHOLD:
                     text = ocr_text  # OCR succeeded — use OCR text instead
 
-            pages.append(PageContent(page_num=page_num, text=text))
+            word_boxes = None
+            if page.rotation == 0 and not hidden_on_page and len(text) >= SCANNED_DOC_CHAR_THRESHOLD:
+                words = page.get_text("words")
+                rect = page.rect
+                word_boxes = [
+                    [
+                        max(0.0, (word[0] - rect.x0) / rect.width),
+                        max(0.0, (word[1] - rect.y0) / rect.height),
+                        min(1.0, (word[2] - rect.x0) / rect.width),
+                        min(1.0, (word[3] - rect.y0) / rect.height),
+                    ]
+                    for word in words
+                ] or None
+                if word_boxes and len(word_boxes) != len(text.split()):
+                    word_boxes = None
+            pages.append(PageContent(page_num=page_num, text=text, word_boxes=word_boxes))
     finally:
         doc.close()
 
