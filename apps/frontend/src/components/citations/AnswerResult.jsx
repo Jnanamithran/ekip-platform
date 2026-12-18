@@ -20,6 +20,17 @@ export default function AnswerResult({ result, onPreview, onTextPreview, onVisua
         )}
       </p>
 
+      {result.unsupported_sentences?.length > 0 && (
+        <div className="mt-3 rounded border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-content" role="status">
+          <p className="font-semibold">Some statements lack full citation support.</p>
+          <ul className="mt-1 list-disc pl-5">
+            {result.unsupported_sentences.map((sentence, index) => (
+              <li key={`${index}-${sentence}`}>{sentence}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {result.sql && (
         <details className="mt-3 min-w-0 rounded border border-line text-sm text-content">
           <summary className="cursor-pointer px-3 py-2 font-medium">Advanced: View executed SQL</summary>

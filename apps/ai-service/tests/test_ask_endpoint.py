@@ -742,6 +742,7 @@ def test_hybrid_ask_returns_only_the_selected_answers_citations(
             'model': f'{pipeline}-model',
             'has_answer': True,
             'claim_status': None,
+            'unsupported_sentences': [],
             'pipeline': pipeline,
             'context_document_versions': {'doc-1': 1},
         }

@@ -183,32 +183,56 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
     doc = pymupdf.open(file_path)
     try:
         for page_num, page in enumerate(doc, start=1):
-            visible_text, hidden_on_page = _visible_page_text(page)
-            tables = _extract_tables(page, page_num, visible_text)
-            text = (
-                _visible_page_text(page, [table.bbox for table in tables])[0]
-                if tables else visible_text
-            )
-            hidden_text |= hidden_on_page
-            if tables:
-                table_text = "\n\n".join(
-                    f"Table {table.table_index} (page {page_num}, bbox: {', '.join(map(str, table.bbox))})\n{table.markdown}"
-                    for table in tables
+            routing_method = "text"
+            routing_warning = None
+            tables = []
+            try:
+                visible_text, hidden_on_page = _visible_page_text(page)
+                tables = _extract_tables(page, page_num, visible_text)
+                text = (
+                    _visible_page_text(page, [table.bbox for table in tables])[0]
+                    if tables else visible_text
                 )
-                text = "\n\n".join(part for part in (text, table_text) if part)
-            # Blank pages have no drawing operations and do not count as scans.
-            if len(text) < SCANNED_DOC_CHAR_THRESHOLD and page.get_bboxlog():
-                scanned_page_count += 1
-                # Try OCR before giving up on this page. OCR must never break
-                # ingestion, so any failure falls back to the original (empty) text.
-                try:
-                    ocr_text = try_ocr_page(file_path, page_num, doc=doc)
-                except Exception:
-                    ocr_text = ""
-                if len(ocr_text) > SCANNED_DOC_CHAR_THRESHOLD:
-                    text = ocr_text  # OCR succeeded — use OCR text instead
+                hidden_text |= hidden_on_page
+                has_page_content = bool(page.get_bboxlog())
+                if tables:
+                    table_text = "\n\n".join(
+                        f"Table {table.table_index} (page {page_num}, bbox: {', '.join(map(str, table.bbox))})\n{table.markdown}"
+                        for table in tables
+                    )
+                    text = "\n\n".join(part for part in (text, table_text) if part)
+            except Exception:
+                text = ""
+                tables = []
+                has_page_content = True
+                routing_method = "visual"
+                routing_warning = "Page text extraction failed; visual indexing selected."
 
-            pages.append(PageContent(page_num=page_num, text=text, tables=tables))
+            if len(text) < SCANNED_DOC_CHAR_THRESHOLD:
+                if has_page_content:
+                    scanned_page_count += 1
+                    # OCR sparse pages before routing unresolved content to ColPali.
+                    try:
+                        ocr_text = try_ocr_page(file_path, page_num, doc=doc)
+                    except Exception:
+                        ocr_text = ""
+                    if len(ocr_text) > SCANNED_DOC_CHAR_THRESHOLD:
+                        text = ocr_text
+                        routing_method = "ocr"
+                        routing_warning = None
+                    else:
+                        routing_method = "visual"
+                        routing_warning = "OCR found no usable text; visual indexing selected."
+                else:
+                    routing_warning = "No text or page drawing found; page has no searchable content."
+
+            pages.append(PageContent(
+                page_num=page_num,
+                text=text,
+                routing_method=routing_method,
+                routing_warning=routing_warning,
+                tables=tables,
+            ))
     finally:
         doc.close()
 

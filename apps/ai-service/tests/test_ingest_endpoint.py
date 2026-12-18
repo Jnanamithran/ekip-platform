@@ -127,8 +127,26 @@ def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypat
 
     def send(_client, request):
         requests.append((request.method, request.url.path, request.extensions["timeout"]["read"]))
-        if request.method == "GET":
+        if request.method == "GET" and request.url.path == "/collections":
             result = {"collections": []}
+        elif request.method == "GET":
+            result = {
+                "status": "green",
+                "optimizer_status": "ok",
+                "segments_count": 1,
+                "config": {
+                    "params": {},
+                    "hnsw_config": {"m": 16, "ef_construct": 100, "full_scan_threshold": 10000},
+                    "optimizer_config": {
+                        "deleted_threshold": 0.2,
+                        "vacuum_min_vector_number": 1000,
+                        "default_segment_number": 1,
+                        "flush_interval_sec": 5,
+                    },
+                    "wal_config": {"wal_capacity_mb": 32, "wal_segments_ahead": 0},
+                },
+                "payload_schema": {},
+            }
         elif request.url.path.endswith("/index"):
             result = {"operation_id": 1, "status": "completed"}
         else:
@@ -143,7 +161,10 @@ def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypat
         ("GET", "/collections", 3),
         ("PUT", collection_path, 75),
     ]
-    assert requests[2:] == [("PUT", f"{collection_path}/index", 75)] * 5
+    assert requests[2:] == [
+        ("GET", collection_path, 3),
+        *(("PUT", f"{collection_path}/index", 75),) * 5,
+    ]
 
 
 def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
@@ -376,15 +397,14 @@ def test_ingest_keeps_text_pdf_with_logo_and_figure_text_only(monkeypatch):
 @pytest.mark.parametrize(
     ('page_types', 'visual_result', 'ocr_text', 'expected_status', 'visual_warning'),
     [
-        ('scan', 1, 'OCR extracted searchable text', 200, None),
-        ('scan', 'error', 'OCR extracted searchable text', 200, 'Visual ingest failed.'),
-        ('scan', 'error', '', 422, 'Visual ingest failed.'),
-        ('scan', 0, 'OCR extracted searchable text', 200, 'Visual ingest failed to index any pages.'),
+        ('scan', None, 'OCR extracted searchable text', 200, None),
+        ('scan', 'error', '', 422, 'Visual ingest failed for page(s): 1.'),
+        ('scan', 1, '', 200, None),
         ('text-and-blank', None, '', 200, None),
         ('blank', None, '', 422, None),
     ],
 )
-def test_ingest_routes_pdf_by_scanned_page_ratio(
+def test_ingest_routes_pdf_by_per_page_decision(
     monkeypatch, page_types, visual_result, ocr_text, expected_status, visual_warning,
 ):
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', 'test-service-key-12345678901234567890')
@@ -456,10 +476,91 @@ def test_ingest_routes_pdf_by_scanned_page_ratio(
         assert url.endswith('/visual/ingest')
         assert request['files']['file'][1] == upload_bytes
     if expected_status == 200:
-        assert response.json()['chunk_count'] == 1
+        expected_chunks = 1 if ocr_text or page_types == 'text-and-blank' else 0
+        assert response.json()['chunk_count'] == expected_chunks
     if visual_warning:
         field = 'warning' if expected_status == 200 else 'detail'
         assert response.json()[field].startswith(visual_warning)
+
+
+def test_mixed_pdf_indexes_only_visual_pages_and_records_each_route(monkeypatch):
+    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', 'test-service-key-12345678901234567890')
+    with pymupdf.open() as doc:
+        scanned = doc.new_page()
+        scanned.insert_image(
+            pymupdf.Rect(10, 10, 90, 90),
+            pixmap=pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 100, 100)),
+        )
+        text_page = doc.new_page()
+        text_page.insert_text((72, 100), 'This page has a full searchable text layer.')
+        sparse = doc.new_page()
+        sparse.insert_text((72, 100), 'Tiny')
+        sparse.insert_image(
+            pymupdf.Rect(10, 10, 90, 90),
+            pixmap=pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 100, 100)),
+        )
+        upload_bytes = doc.tobytes()
+
+    visual_requests = []
+
+    class FakeVisualResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {'pages_upserted': 1, 'indexed_pages': [3], 'failed_pages': []}
+
+    class FakeVisualClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, **kwargs):
+            visual_requests.append((url, kwargs))
+            return FakeVisualResponse()
+
+    monkeypatch.setattr(
+        pdf_parser,
+        'try_ocr_page',
+        lambda _path, page_num, doc=None: 'OCR recovered text on the scanned page.' if page_num == 1 else '',
+    )
+    monkeypatch.setattr(main.httpx, 'AsyncClient', lambda **kwargs: FakeVisualClient())
+    async def no_progress(*args, **kwargs):
+        return None
+    monkeypatch.setattr(main, 'report_progress', no_progress)
+    monkeypatch.setattr(main, 'report_progress_sync', lambda *args, **kwargs: None)
+    monkeypatch.setattr('embeddings.service.embed_and_upsert', lambda *args, **kwargs: 1)
+
+    response = TestClient(main.app).post(
+        '/ingest',
+        data={
+            'rbac': (
+                '{"org_id":"org-1","workspace_id":"workspace-1",'
+                '"department_id":"department-1","role_id":"role-admin",'
+                '"allowed_role_ids":["role-admin"]}'
+            ),
+            'document_id': '8c91ea18-102d-4d4a-ad80-f2c71af8d84c',
+            'token': 'test-token',
+        },
+        files={'file': ('mixed.pdf', upload_bytes, 'application/pdf')},
+        headers={'x-ekip-service-key': 'test-service-key-12345678901234567890'},
+    )
+
+    assert response.status_code == 200, response.text
+    assert visual_requests[0][1]['data']['page_nums'] == '3'
+    assert response.json()['page_routing'] == [
+        {'page_num': 1, 'route': 'ocr', 'status': 'searchable'},
+        {'page_num': 2, 'route': 'text', 'status': 'searchable'},
+        {
+            'page_num': 3,
+            'route': 'visual',
+            'status': 'indexed',
+            'warning': 'OCR found no usable text; visual indexing selected.',
+        },
+    ]
+    assert 'Page routing: 1=ocr/searchable; 2=text/searchable; 3=visual/indexed' in response.json()['warning']
 
 
 @pytest.mark.parametrize(
