@@ -194,10 +194,10 @@ export async function registerOrganization(payload) {
  * Backend route: POST /ai/ask
  * Response: { answer, sources: [{ id, filename, page, excerpt }], model, has_answer }
  */
-export async function askQuestion(query, requestId, verifyClaim = false) {
+export async function askQuestion(query, requestId, conversationId, verifyClaim = false) {
     return apiFetch('/ai/ask', {
         method: 'POST',
-        body: JSON.stringify({ query, request_id: requestId, verify_claim: verifyClaim }),
+        body: JSON.stringify({ query, request_id: requestId, conversation_id: conversationId, verify_claim: verifyClaim }),
     });
 }
 
@@ -228,8 +228,47 @@ export async function getAskProgress(requestId) {
     return apiFetch('/ai/ask/progress/' + encodeURIComponent(requestId));
 }
 
-export async function getAnswerHistory() {
-    return apiFetch('/ai/history');
+export async function getAnswerHistory(conversationId) {
+    const query = conversationId ? '?conversation_id=' + encodeURIComponent(conversationId) : '';
+    return apiFetch('/ai/history' + query);
+}
+
+export async function getConversations() {
+    return apiFetch('/ai/conversations');
+}
+
+export async function createConversation() {
+    return apiFetch('/ai/conversations', { method: 'POST', body: JSON.stringify({}) });
+}
+
+export async function renameConversation(conversationId, title) {
+    return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId), {
+        method: 'PATCH', body: JSON.stringify({ title }),
+    });
+}
+
+export async function deleteConversation(conversationId) {
+    return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId), { method: 'DELETE' });
+}
+
+export async function branchConversation(conversationId, turnId) {
+    return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId) + '/branches', {
+        method: 'POST', body: JSON.stringify({ turn_id: turnId }),
+    });
+}
+
+export async function shareConversation(conversationId, viewerEmail) {
+    return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId) + '/shares', {
+        method: 'POST', body: JSON.stringify({ viewer_email: viewerEmail }),
+    });
+}
+
+export async function getSharedConversations() {
+    return apiFetch('/ai/shared-conversations');
+}
+
+export async function getSharedConversation(conversationId) {
+    return apiFetch('/ai/shared-conversations/' + encodeURIComponent(conversationId));
 }
 
 export async function clearAnswerHistory() {
@@ -612,9 +651,9 @@ export function getQueryableDataSources() {
     return apiFetch('/ai/sql/sources');
 }
 
-export function askSql(question, dataSourceId) {
+export function askSql(question, dataSourceId, conversationId) {
     return apiFetch('/ai/sql/ask', {
         method: 'POST',
-        body: JSON.stringify({ question, data_source_id: dataSourceId }),
+        body: JSON.stringify({ question, data_source_id: dataSourceId, conversation_id: conversationId }),
     });
 }

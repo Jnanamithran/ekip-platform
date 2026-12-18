@@ -7,7 +7,13 @@ const bcrypt = require('bcryptjs');
 const { encryptToken } = require('../src/utils/integrationSecurity');
 
 const mockPrisma = {
+  aiConversation: {
+    create: jest.fn().mockResolvedValue({ id: 'conversation-1' }),
+    findFirst: jest.fn().mockResolvedValue({ id: 'conversation-1' }),
+    updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+  },
   aiAnswerHistory: { create: jest.fn(), findMany: jest.fn() },
+  aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   dataSource: { findFirst: jest.fn(), findMany: jest.fn() },
   document: { findMany: jest.fn() },
   user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
@@ -71,6 +77,11 @@ function makeUser({ role = ROLE_MANAGER, isOwner = false } = {}) {
 const sign = (data, options) => jwt.sign(data, process.env.JWT_SECRET, options);
 
 beforeEach(() => {
+  mockPrisma.aiConversation.create.mockReset().mockResolvedValue({ id: 'conversation-1' });
+  mockPrisma.aiConversation.findFirst.mockReset().mockResolvedValue({ id: 'conversation-1' });
+  mockPrisma.aiConversation.updateMany.mockReset().mockResolvedValue({ count: 1 });
+  mockPrisma.aiRequestProgress.deleteMany.mockReset().mockResolvedValue({ count: 0 });
+  mockPrisma.aiRequestProgress.create.mockReset().mockResolvedValue({});
   mockPrisma.aiAnswerHistory.create.mockReset();
   mockPrisma.aiAnswerHistory.findMany.mockReset();
   mockPrisma.dataSource.findMany.mockReset();
@@ -193,7 +204,8 @@ describe('POST /ai/sql/ask', () => {
         .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200);
       const { data } = mockPrisma.aiAnswerHistory.create.mock.calls[0][0];
       expect(data).toEqual({
-        request_id: expect.any(String), user_id: 'user-1', question: body.question,
+        request_id: expect.any(String), conversation_id: 'conversation-1',
+        user_id: 'user-1', question: body.question,
         answer: result.summary, sql: result.sql, org_id: 'org-1', workspace_id: 'ws-1',
         sql_result: {
           columns: result.columns,
@@ -265,7 +277,9 @@ describe('POST /ai/sql/ask', () => {
       await request(app).post('/ai/sql/ask')
         .set('Authorization', `Bearer ${sign(payload)}`)
         .send({ ...body, tenant: { org_id: 'other-org', workspace_id: 'other-workspace' } })
-        .expect(200, { ...result, history_id: 'history-1', created_at });
+        .expect(200, {
+          ...result, history_id: 'history-1', conversation_id: 'conversation-1', created_at,
+        });
       expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/sql\/ask$/), {
         ...body,
         tenant: {
