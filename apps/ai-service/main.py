@@ -50,6 +50,9 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 
 app = FastAPI(title='EKIP AI Service', version='0.1.0')
 logger = logging.getLogger(__name__)
+CONTEXTUAL_RETRIEVAL_ENABLED = (
+    os.getenv("CONTEXTUAL_RETRIEVAL_ENABLED", "false").lower() in {"1", "true", "yes"}
+)
 
 
 @app.get('/health')
@@ -1001,6 +1004,15 @@ async def ingest(
                     status_code=422,
                     detail=warning or 'No searchable content was extracted from this document.',
                 )
+            if chunks and CONTEXTUAL_RETRIEVAL_ENABLED:
+                from contextualization import contextualize_chunks
+
+                await update_document(
+                    f'Generating retrieval context for {len(chunks)} chunk(s)',
+                    65,
+                    chunk_count=len(chunks),
+                )
+                await asyncio.to_thread(contextualize_chunks, chunks)
             await update_document(
                 f'Generating embeddings for {len(chunks)} chunk(s)',
                 70,
@@ -1044,8 +1056,8 @@ async def preview(
 ):
     filename = os.path.basename((file.filename or 'upload').replace('\\', '/'))
     file_type = Path(filename).suffix.lower()
-    if file_type not in {'.docx', '.xlsx', '.txt'}:
-        raise HTTPException(status_code=415, detail='Preview supports DOCX, XLSX, and TXT files')
+    if file_type not in {'.docx', '.xlsx', '.csv', '.txt'}:
+        raise HTTPException(status_code=415, detail='Preview supports DOCX, XLSX, CSV, and TXT files')
 
     content = await file.read(50 * 1024 * 1024 + 1)
     if len(content) > 50 * 1024 * 1024:

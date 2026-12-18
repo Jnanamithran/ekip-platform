@@ -111,6 +111,16 @@ def fixture_embed(texts):
 
 
 class FixtureReranker:
+    class Tokenizer:
+        def encode(self, text, add_special_tokens=False):
+            return re.findall(r"[a-z0-9]+", text.lower())
+
+        def decode(self, tokens):
+            return " ".join(tokens)
+
+    def __init__(self):
+        self.tokenizer = self.Tokenizer()
+
     def predict(self, pairs):
         return [
             len(set(re.findall(r"[a-z0-9]+", query.lower())) & set(re.findall(r"[a-z0-9]+", text.lower())))
@@ -357,6 +367,29 @@ def evaluate(args, fixture, digest):
 
     fixture_mode = args.mode == "fixture"
     passages = fixture["passages"]
+    context_cost = None
+    if args.contextual:
+        from chunking.schema import Chunk
+        from contextualization import ContextCost, contextualize_chunks
+
+        if args.mode == "live":
+            context_chunks = [Chunk(
+                chunk_id=passage["id"],
+                document_id=passage.get("document_id", passage["id"]),
+                filename=passage.get("filename", passage["id"]),
+                file_type=passage.get("file_type", "benchmark"),
+                page_num=passage.get("page_num", 1),
+                chunk_index=passage.get("chunk_index", index),
+                text=passage["text"],
+            ) for index, passage in enumerate(passages)]
+            cost = contextualize_chunks(context_chunks)
+            contexts = {chunk.chunk_id: chunk.context for chunk in context_chunks}
+            context_cost = cost.__dict__
+        else:
+            contexts = {passage["id"]: passage.get("context", "") for passage in passages}
+            context_cost = ContextCost("fixture-context", len(passages), 0, 0, 0.0).__dict__
+        for passage in passages:
+            passage["context"] = contexts[passage["id"]]
     ids = {p["id"]: str(uuid5(NAMESPACE_URL, f"ekip-rag-fixture/{p['id']}")) for p in passages}
     allowed = {ids[p["id"]] for p in passages if p.get("scope", "allowed") == "allowed"}
     forbidden = set(ids.values()) - allowed
@@ -419,13 +452,14 @@ def evaluate(args, fixture, digest):
             model_info["judge_prompt_sha256"] = hashlib.sha256(JUDGE_PROMPT.encode()).hexdigest()
             model_info["generation_prompt_sha256"] = hashlib.sha256(generator.SYSTEM_PROMPT.encode()).hexdigest()
 
-        vectors = embed([p["text"] for p in passages])
+        vectors = embed([f"{p.get('context', '').strip()}\n{p['text']}".strip() for p in passages])
         points = []
         for passage, vector in zip(passages, vectors, strict=True):
             pid = passage["id"]
             payload = {
                 **passage.get("rbac", RBAC), "document_id": ids[pid], "filename": pid,
                 "page_num": passage.get("page_num", 1), "text": passage["text"],
+                "context": passage.get("context", ""),
             }
             if passage.get("sheet_name") is not None:
                 payload["sheet_name"] = passage["sheet_name"]
@@ -447,6 +481,8 @@ def evaluate(args, fixture, digest):
 
     metadata = {"schema": 1, "mode": args.mode, "fixture_sha256": digest,
                 "fixture_version": fixture["version"], "k": args.k, "repeats": args.repeats, "models": model_info}
+    if context_cost is not None:
+        metadata["context_generation"] = context_cost
     if not fixture_mode:
         metadata["hardware"] = args.hardware or platform.platform()
     report = {"config": metadata, "variants": {variant: summarize(rows) for variant, rows in details.items()}}
@@ -467,6 +503,8 @@ def main():
     parser.add_argument("--ollama-url")
     parser.add_argument("--reranker-path", help="Local copy of the production cross-encoder weights")
     parser.add_argument("--hardware")
+    parser.add_argument("--contextual", action="store_true",
+                        help="Generate context with the 3B model in live mode before indexing")
     args = parser.parse_args()
     args.repeats = args.repeats if args.repeats is not None else (3 if args.mode == "live" else 1)
     if not 1 <= args.k <= 12 or args.repeats < (2 if args.mode == "live" else 1):

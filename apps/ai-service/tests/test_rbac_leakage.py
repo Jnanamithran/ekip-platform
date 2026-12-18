@@ -195,7 +195,10 @@ def test_demo_roles_keep_restricted_documents_out_of_text_pipeline(
     monkeypatch.setattr(main, "AI_SERVICE_API_KEY", service_key)
     monkeypatch.setattr(main, "report_progress", AsyncMock())
     monkeypatch.setattr(retrieval_service, "embed_texts", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
-    fixture_ranker = SimpleNamespace(predict=lambda pairs: [0.0] * len(pairs))
+    fixture_ranker = SimpleNamespace(
+        predict=lambda pairs: [0.0] * len(pairs),
+        tokenizer=SimpleNamespace(encode=lambda text, **_: text.split(), decode=lambda tokens: " ".join(tokens)),
+    )
     monkeypatch.setattr(reranker, "_get_reranker", lambda: fixture_ranker)
 
     access = RBACContext(
@@ -291,7 +294,10 @@ def test_admin_retrieval_preserves_caller_and_subject_grants_after_role_reorder(
     service_key = "role-reorder-leakage-test-service-key"
     monkeypatch.setattr(main, "AI_SERVICE_API_KEY", service_key)
     monkeypatch.setattr(retrieval_service, "embed_texts", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
-    monkeypatch.setattr(reranker, "_get_reranker", lambda: SimpleNamespace(predict=lambda pairs: [0.0] * len(pairs)))
+    monkeypatch.setattr(reranker, "_get_reranker", lambda: SimpleNamespace(
+        predict=lambda pairs: [0.0] * len(pairs),
+        tokenizer=SimpleNamespace(encode=lambda text, **_: text.split(), decode=lambda tokens: " ".join(tokens)),
+    ))
 
     grants = {
         "shared": [ROLE_MANAGER, ROLE_EMPLOYEE, ROLE_INTERN],

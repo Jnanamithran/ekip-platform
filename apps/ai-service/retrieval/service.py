@@ -68,6 +68,7 @@ def _dense_search(
                 filename    = p.get("filename", ""),
                 page_num    = p.get("page_num", 0),
                 text        = p.get("text", ""),
+                context     = p.get("context", ""),
                 score       = hit.score,
                 sheet_name  = p.get("sheet_name"),
                 source      = "dense",
