@@ -109,6 +109,7 @@ export async function apiFetch(path, options = {}) {
     if (!res.ok) {
         throw Object.assign(new Error(data?.error ?? 'Request failed (' + res.status + ')'), {
             status: res.status,
+            code: data?.code,
         });
     }
     return data;
@@ -194,17 +195,23 @@ export async function registerOrganization(payload) {
  * Backend route: POST /ai/ask
  * Response: { answer, sources: [{ id, filename, page, excerpt }], model, has_answer }
  */
-export async function askQuestion(query, requestId, conversationId, verifyClaim = false) {
+export async function askQuestion(query, requestId, conversationId, verifyClaim = false, options = {}) {
     return apiFetch('/ai/ask', {
+        ...options,
         method: 'POST',
         body: JSON.stringify({ query, request_id: requestId, conversation_id: conversationId, verify_claim: verifyClaim }),
     });
 }
 
-export function classifyQuestionRoute(query) {
+export function classifyQuestionRoute(query, options = {}) {
+    const { conversationHistory, ...fetchOptions } = options;
     return apiFetch('/ai/route/classify', {
+        ...fetchOptions,
         method: 'POST',
-        body: JSON.stringify({ query }),
+        body: JSON.stringify({
+            query,
+            ...(conversationHistory?.length ? { conversation_history: conversationHistory } : {}),
+        }),
     });
 }
 
@@ -224,8 +231,8 @@ export async function deleteSavedPrompt(id) {
     return apiFetch('/ai/prompts/' + encodeURIComponent(id), { method: 'DELETE' });
 }
 
-export async function getAskProgress(requestId) {
-    return apiFetch('/ai/ask/progress/' + encodeURIComponent(requestId));
+export async function getAskProgress(requestId, options = {}) {
+    return apiFetch('/ai/ask/progress/' + encodeURIComponent(requestId), options);
 }
 
 export async function getAnswerHistory(conversationId) {
@@ -251,8 +258,9 @@ export async function deleteConversation(conversationId) {
     return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId), { method: 'DELETE' });
 }
 
-export async function branchConversation(conversationId, turnId) {
+export async function branchConversation(conversationId, turnId, options = {}) {
     return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId) + '/branches', {
+        ...options,
         method: 'POST', body: JSON.stringify({ turn_id: turnId }),
     });
 }
@@ -651,9 +659,16 @@ export function getQueryableDataSources() {
     return apiFetch('/ai/sql/sources');
 }
 
-export function askSql(question, dataSourceId, conversationId) {
+export function askSql(question, dataSourceId, conversationId, options = {}) {
+    const { conversationHistory, ...fetchOptions } = options;
     return apiFetch('/ai/sql/ask', {
+        ...fetchOptions,
         method: 'POST',
-        body: JSON.stringify({ question, data_source_id: dataSourceId, conversation_id: conversationId }),
+        body: JSON.stringify({
+            question,
+            data_source_id: dataSourceId,
+            conversation_id: conversationId,
+            ...(conversationHistory?.length ? { conversation_history: conversationHistory } : {}),
+        }),
     });
 }

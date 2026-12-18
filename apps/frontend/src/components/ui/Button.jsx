@@ -1,25 +1,30 @@
 const VARIANTS = {
-  primary: "bg-accent text-on-accent enabled:hover:bg-accent-hover",
-  secondary: "border border-control bg-surface text-content enabled:hover:bg-subtle",
-  ghost: "bg-transparent text-muted enabled:hover:bg-subtle enabled:hover:text-content",
-  danger: "bg-danger text-on-danger enabled:hover:opacity-90",
+  primary:
+    "bg-[var(--cta-bg)] text-[var(--cta-text)] font-semibold enabled:hover:bg-[var(--cta-hover)]",
+  secondary:
+    "border border-line bg-surface text-content font-medium enabled:hover:border-control enabled:hover:bg-subtle",
+  ghost:
+    "bg-transparent text-secondary font-medium enabled:hover:bg-subtle enabled:hover:text-content",
+  danger:
+    "border border-red-500/25 bg-red-500/10 text-danger font-medium enabled:hover:bg-red-500/20",
 };
 
-/**
- * Base button. Keep call sites honest: the label should say
- * exactly what happens ("Upload document", not "Submit").
- */
+const SIZES = {
+  sm: "min-h-8 px-2.5 py-1 text-xs rounded-md",
+  md: "min-h-9 px-3.5 py-1.5 text-sm rounded-lg",
+  icon: "size-8 p-0 rounded-lg",
+};
+
 export default function Button({
   variant = "primary",
+  size = "md",
   className = "",
   children,
   ...props
 }) {
   return (
     <button
-      className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2
-        text-center text-sm font-medium transition-colors duration-150 disabled:opacity-50
-        disabled:cursor-not-allowed ${VARIANTS[variant]} ${className}`}
+      className={`inline-flex items-center justify-center gap-1.5 transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45 ${VARIANTS[variant] || VARIANTS.primary} ${SIZES[size] || SIZES.md} ${className}`}
       {...props}
     >
       {children}

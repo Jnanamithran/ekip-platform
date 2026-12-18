@@ -442,6 +442,60 @@ describe('POST /ai/sql/ask', () => {
       post.mockRestore();
     }
   });
+
+  test('returns structured NO_AUTHORIZED_TABLE error on 422 from ai-service', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const post = jest.spyOn(require('axios'), 'post').mockRejectedValue({
+      response: { status: 422, data: { detail: { code: 'NO_AUTHORIZED_TABLE', message: 'No table' } } },
+    });
+    try {
+      const response = await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`)
+        .send({ ...body, question: 'What u got?' })
+        .expect(422);
+      expect(response.body.code).toBe('NO_AUTHORIZED_TABLE');
+      expect(response.body.error).toContain('What tables do I have access to?');
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('saves intent-gate schema response without sql.query audit log and forwards conversation_history', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    const result = {
+      ...emptyResult,
+      sql: null,
+      row_count: 0,
+      intent: 'schema_question',
+      summary: 'You have access to 1 table: public.orders',
+    };
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
+    const created_at = '2026-12-09T00:00:00.000Z';
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history-schema', created_at });
+    try {
+      const historyTurn = { question: 'What u got?', error: 'No matching table found' };
+      const response = await request(app).post('/ai/sql/ask')
+        .set('Authorization', `Bearer ${sign(payload)}`)
+        .send({
+          ...body,
+          question: 'What tables do I have access to?',
+          conversation_history: [historyTurn],
+        })
+        .expect(200);
+      expect(response.body).toMatchObject({
+        ...result,
+        history_id: 'history-schema',
+        conversation_id: 'conversation-1',
+        created_at,
+      });
+      expect(post.mock.calls[0][1].conversation_history).toEqual([historyTurn]);
+      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      expect(mockPrisma.aiAnswerHistory.create).toHaveBeenCalledTimes(1);
+    } finally {
+      post.mockRestore();
+    }
+  });
 });
 
 describe('POST /ai/authorize-context', () => {

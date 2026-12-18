@@ -29,12 +29,15 @@ def build_sql_prompt(
     """
     sections = [
         "Write one PostgreSQL SELECT for the current question using only the supplied schema. "
+        "Every SELECT must reference at least one table from the supplied schema in a FROM clause; "
+        "never write table-less queries like SELECT 200 or SELECT 'text'. "
         "For list, show, or display requests, return the matching rows and requested columns; "
         "do not count, aggregate, group, or deduplicate unless explicitly requested. "
         "For each/per requests, include the identifying column and requested value. "
         "Use aggregates only for explicitly requested calculations, and do not substitute a different metric. "
         "Use explicit columns, not SELECT *. Every table and column must exist in the supplied schema. "
-        "Return only the SQL query.",
+        "If the supplied schema cannot answer the question, set sql to null and explain why in cannot_answer_reason. "
+        'Return strict JSON only: {"sql": "SELECT ... FROM ...", "cannot_answer_reason": null}.',
         build_schema_prompt(schema),
     ]
 

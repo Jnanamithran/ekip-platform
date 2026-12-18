@@ -32,6 +32,10 @@ _BLOCKED_FUNCTION_PREFIXES = (
 class SqlValidationError(ValueError):
     """Raised when generated SQL fails statement validation."""
 
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
 
 def validate_sql(sql: str) -> exp.Select:
     """Parse one PostgreSQL SELECT and reject writes and system references."""
@@ -195,6 +199,11 @@ def _check_query_shape(select: exp.Select) -> None:
 def _bind_tables(select: exp.Select, allowed: dict, default_schema: str) -> None:
     checked_tables = set()
     for scope in traverse_scope(select):
+        if isinstance(scope.expression, exp.Select) and not scope.selected_sources:
+            raise SqlValidationError(
+                'Generated SQL must reference at least one authorized table in a FROM clause.',
+                code='NO_AUTHORIZED_TABLE',
+            )
         for node, source in scope.selected_sources.values():
             if isinstance(node, exp.Table):
                 checked_tables.add(id(node))
@@ -214,6 +223,12 @@ def _bind_tables(select: exp.Select, allowed: dict, default_schema: str) -> None
                 # A positional alias can rename a column absent from the allowlist.
                 raise SqlValidationError('Generated SQL cannot rename table columns by position.')
             source.set('db', exp.to_identifier(namespace, quoted=True))
+
+    if not checked_tables:
+        raise SqlValidationError(
+            'Generated SQL must reference at least one authorized table in a FROM clause.',
+            code='NO_AUTHORIZED_TABLE',
+        )
 
     if any(id(table) not in checked_tables for table in select.find_all(exp.Table)):
         raise SqlValidationError('Generated SQL uses an unresolved table reference.')

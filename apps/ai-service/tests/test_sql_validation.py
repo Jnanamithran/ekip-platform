@@ -171,7 +171,6 @@ def allowed_schema():
 
 
 @pytest.mark.parametrize('sql', [
-    'SELECT 1',
     'SELECT ID FROM ORDERS',
     'SELECT sales.orders.id FROM sales.orders',
     'SELECT COUNT(*) FROM totals',
@@ -262,3 +261,21 @@ def test_requires_a_schema_for_tables_outside_the_configured_default(allowed_sch
 def test_empty_allowlist_rejects_table_access():
     with pytest.raises(SqlValidationError):
         validate_generated_sql('SELECT COUNT(*) FROM orders', {'tables': []})
+
+
+@pytest.mark.parametrize(
+    'sql',
+    [
+        'SELECT 200',
+        "SELECT 'This' AS answer",
+        'SELECT 1 + 1',
+        'WITH x AS (SELECT 1 AS val) SELECT val FROM x',
+        'SELECT q.a FROM (SELECT 1 AS a) q',
+        'SELECT id FROM orders WHERE EXISTS (SELECT 1)',
+    ],
+)
+def test_rejects_tableless_select_queries_with_error_code(sql, allowed_schema):
+    with pytest.raises(SqlValidationError) as exc_info:
+        validate_generated_sql(sql, allowed_schema, default_schema='sales')
+
+    assert exc_info.value.code == 'NO_AUTHORIZED_TABLE'

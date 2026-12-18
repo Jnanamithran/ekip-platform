@@ -110,8 +110,20 @@ test.each([{}, { ...input, password: '' }, { ...input, port: 65536 }])(
   }
 );
 
-test.each([userWithRole([]), userWithRole(['workspace:manage'], 'department')])(
-  'requires workspace management access for data source administration',
+test('allows data_sources:manage for organization-scoped roles without workspace:manage', async () => {
+  mockPrisma.user.findUnique.mockResolvedValue(userWithRole(['data_sources:manage']));
+  mockPrisma.dataSource.findMany.mockResolvedValue([publicRecord]);
+
+  const response = await request(app).get(url).set('Authorization', authorization).expect(200);
+  expect(response.body).toEqual({ data_sources: [publicRecord] });
+});
+
+test.each([
+  userWithRole([]),
+  userWithRole(['workspace:manage'], 'department'),
+  userWithRole(['data_sources:manage'], 'department'),
+])(
+  'requires organization-scoped data source or workspace management access',
   async (user) => {
     mockPrisma.user.findUnique.mockResolvedValue(user);
     await request(app).get(url).set('Authorization', authorization).expect(403);

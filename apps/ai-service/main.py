@@ -28,7 +28,7 @@ from typing import Annotated, List, Literal, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field
+from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field, model_serializer
 
 from retrieval.schema import IndexScope, RBACContext
 from retrieval.playground import PlaygroundSettings, run_playground
@@ -39,7 +39,14 @@ from generation.generator import (
     DEFAULT_MODEL, NO_DOCUMENT_ANSWER, generate_answer, generate_comparison, rewrite_query,
     classify_query_route, rewrite_followup_query,
 )
-from generation.sql_query import SqlDataSource, SqlExecutionError, query_with_retry
+from generation.schema_prompt import filter_schema_by_grants
+from generation.sql_intent import (
+    ConversationTurn,
+    answer_meta_or_chat,
+    classify_sql_intent,
+    format_authorized_schema_response,
+)
+from generation.sql_query import CannotAnswerSqlError, SqlDataSource, SqlExecutionError, query_with_retry
 from generation.sql_validation import SqlValidationError
 from generation.tenant_sql import SqlTableRowPolicy, SqlTenantScope
 from citations.extractor import extract_citations
@@ -158,6 +165,7 @@ class AskRequest(BaseModel):
 class RouteRequest(BaseModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     available_routes: List[Literal['documents', 'sql']] = Field(min_length=1, max_length=2)
+    conversation_history: list[ConversationTurn] = Field(default_factory=list, max_length=6)
 
 
 class RouteResponse(BaseModel):
@@ -248,6 +256,8 @@ class SqlAskRequest(BaseModel):
     data_source_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     tenant: SqlTenantScope | None = None
     source: SqlSourceConfiguration | None = None
+    conversation_history: list[ConversationTurn] = Field(default_factory=list, max_length=6)
+    data_source_name: str | None = None
 
 
 class SqlAskResponse(BaseModel):
@@ -257,10 +267,15 @@ class SqlAskResponse(BaseModel):
     row_count: int
     truncated: bool = False
     chart_hint: None = None
+    intent: Literal['data_query', 'schema_question', 'meta_or_chat'] | None = None
+    cannot_answer_reason: str | None = None
+    answer_override: str | None = Field(default=None, exclude=True)
 
     @computed_field
     @property
     def summary(self) -> str:
+        if self.answer_override is not None:
+            return self.answer_override
         if not self.rows:
             if self.sql is None:
                 return 'No rows were returned. SQL question answering is still under development.'
@@ -285,6 +300,15 @@ class SqlAskResponse(BaseModel):
 
         row_label = 'That row' if row_count == 1 else 'The first row'
         return f"{result} {row_label} shows {' and '.join(fields)}."
+
+    @model_serializer(mode='wrap')
+    def _serialize(self, handler):
+        data = handler(self)
+        if data.get('intent') is None:
+            data.pop('intent', None)
+        if data.get('cannot_answer_reason') is None:
+            data.pop('cannot_answer_reason', None)
+        return data
 
 
 def progress_headers(token: str, details: dict) -> dict:
@@ -740,9 +764,59 @@ def ask_sql(
     if request.tenant is None:
         raise HTTPException(status_code=403, detail='SQL queries require an organization and workspace')
 
+    source_schema = json.loads(source.schema) if isinstance(source.schema, str) else source.schema
+    authorized_schema = (
+        filter_schema_by_grants(source_schema, source.grants, default_schema=source.default_schema)
+        if source.grants is not None
+        else source_schema
+    )
+
+    intent = classify_sql_intent(request.question, request.conversation_history)
+    if intent == 'schema_question':
+        return SqlAskResponse(
+            sql=None,
+            columns=[],
+            rows=[],
+            row_count=0,
+            intent='schema_question',
+            answer_override=format_authorized_schema_response(
+                authorized_schema,
+                request.data_source_name,
+                default_schema=source.default_schema,
+            ),
+        )
+    if intent == 'meta_or_chat':
+        return SqlAskResponse(
+            sql=None,
+            columns=[],
+            rows=[],
+            row_count=0,
+            intent='meta_or_chat',
+            answer_override=answer_meta_or_chat(
+                request.question,
+                authorized_schema,
+                request.conversation_history,
+            ),
+        )
+
     try:
         sql, result = query_with_retry(request.question, request.data_source_id, source, request.tenant)
+    except CannotAnswerSqlError as exc:
+        return SqlAskResponse(
+            sql=None,
+            columns=[],
+            rows=[],
+            row_count=0,
+            intent='data_query',
+            cannot_answer_reason=exc.reason,
+            answer_override=exc.reason,
+        )
     except SqlValidationError as error:
+        if error.code == 'NO_AUTHORIZED_TABLE':
+            raise HTTPException(
+                status_code=422,
+                detail={'code': 'NO_AUTHORIZED_TABLE', 'message': str(error)},
+            ) from error
         raise HTTPException(status_code=502, detail='Generated SQL failed validation') from error
     except SqlExecutionError as error:
         raise HTTPException(status_code=502, detail='SQL query failed after one retry') from error
@@ -760,7 +834,12 @@ def ask_sql(
 
 @app.post('/route/classify', response_model=RouteResponse)
 async def classify_route(req: RouteRequest, _service_key: None = Depends(require_backend_service_key)):
-    route = await asyncio.to_thread(classify_query_route, req.query, req.available_routes)
+    route = await asyncio.to_thread(
+        classify_query_route,
+        req.query,
+        req.available_routes,
+        conversation_history=req.conversation_history,
+    )
     return RouteResponse(route=route)
 
 

@@ -1,24 +1,61 @@
-import { Outlet, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { Menu } from "lucide-react";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/AuthContext";
-import Avatar from "../components/ui/Avatar";
-import { RoleBadge } from "../components/ui/Badge";
+import { ADMIN_TABS } from "../lib/nav";
 import ThemeToggle from "../components/ui/ThemeToggle";
 import DashboardSidebar from "./DashboardSidebar";
 import CommandPalette from "../components/ui/CommandPalette";
 
+const ROUTE_TITLES = {
+  "/app/ask": "Ask",
+  "/app/prompts": "Prompt Library",
+  "/app/upload": "Documents",
+  "/app/compare": "Compare",
+  "/app/data-sources": "Data Sources",
+  "/app/integrations": "Google Drive",
+  "/app/playground": "RAG Playground",
+  "/app/permission-simulator": "Permission Simulator",
+  "/app/settings": "Settings",
+  "/app/account": "Account",
+};
+
+function getBreadcrumb(pathname, search) {
+  if (pathname.startsWith("/app/admin")) {
+    const params = new URLSearchParams(search);
+    const tabId = params.get("tab");
+    const tab = ADMIN_TABS.find((t) => t.id === tabId);
+    return tab ? ["Admin Console", tab.label] : ["Admin Console"];
+  }
+  const adminTab = ADMIN_TABS.find((t) => pathname.startsWith(t.path));
+  if (adminTab) return ["Admin Console", adminTab.label];
+
+  const exact = ROUTE_TITLES[pathname];
+  if (exact) return [exact];
+
+  const slug = pathname.split("/").filter(Boolean).at(-1)?.replaceAll("-", " ") || "Workspace";
+  return [slug.replace(/\b\w/g, (c) => c.toUpperCase())];
+}
+
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // RequireAuth (in App) already guarantees `user` exists before
-  // this layout renders — this is just a defensive fallback, not the
-  // primary guard, so it never calls navigate() during render.
+  // this layout renders.
   if (!user) return null;
 
+  const isAskView = location.pathname.includes("/ask");
+  const crumbs = getBreadcrumb(location.pathname, location.search);
+
   return (
-    <div className="flex h-dvh min-w-0 flex-col overflow-hidden bg-background md:flex-row">
+    <div className="flex h-dvh min-w-0 overflow-hidden bg-background">
       <DashboardSidebar
         user={user}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
         onSignOut={() => {
           logout();
           navigate("/login");
@@ -26,22 +63,49 @@ export default function DashboardLayout() {
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex min-h-(--header-height) shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <Avatar name={user.email || user.name} />
-            <div className="flex min-w-0 flex-col">
-              <span className="truncate text-sm font-medium">{user.email || user.name}</span>
-              <span className="truncate text-xs text-muted">{user.department || "Department"}</span>
-            </div>
-            <RoleBadge role={user.role} />
+        <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-line bg-background px-4 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2.5 text-[13px]">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation"
+              className="inline-flex size-8 items-center justify-center rounded-lg border border-line bg-surface text-secondary hover:bg-subtle hover:text-content md:hidden"
+            >
+              <Menu className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5">
+              <span className="hidden text-muted sm:inline">EKIP</span>
+              <span className="hidden text-muted sm:inline" aria-hidden="true">/</span>
+              {crumbs.map((part, index) => (
+                <span key={part} className="flex min-w-0 items-center gap-1.5">
+                  {index > 0 && <span className="text-muted" aria-hidden="true">/</span>}
+                  <span
+                    className={`truncate ${
+                      index === crumbs.length - 1
+                        ? "font-medium text-content"
+                        : "text-secondary"
+                    }`}
+                  >
+                    {part}
+                  </span>
+                </span>
+              ))}
+            </nav>
           </div>
+
           <div className="flex items-center gap-2">
             <CommandPalette user={user} />
             <ThemeToggle />
           </div>
         </header>
 
-        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+        <main
+          className={
+            isAskView
+              ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+              : "min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8"
+          }
+        >
           <Outlet />
         </main>
       </div>

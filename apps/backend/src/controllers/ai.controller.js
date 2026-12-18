@@ -49,7 +49,7 @@ async function resolveConversation(req, conversationId, question) {
       ...owner,
       org_id: req.user.org_id ?? null,
       workspace_id: req.user.workspace_id ?? null,
-      title: question.trim().slice(0, 80) || 'New conversation',
+      title: question.trim().slice(0, 80) || 'New Chat',
     },
     select: { id: true },
   });
@@ -63,7 +63,7 @@ async function touchConversation(req, conversationId, question) {
   });
   if (title) {
     await prisma.aiConversation.updateMany({
-      where: { id: conversationId, user_id: req.user.user_id, title: 'New conversation' },
+      where: { id: conversationId, user_id: req.user.user_id, title: { in: ['New conversation', 'New Chat'] } },
       data: { title },
     });
   }
@@ -165,8 +165,36 @@ function storedSqlResult(value) {
   };
 }
 
+function sanitizeConversationHistory(turns) {
+  if (!Array.isArray(turns)) return [];
+  return turns
+    .slice(-3)
+    .map((turn) => {
+      if (!isJsonObject(turn) || typeof turn.question !== 'string') return null;
+      const question = turn.question.trim().slice(0, 500);
+      if (!question) return null;
+      const entry = { question };
+      if (typeof turn.answer === 'string' && turn.answer.trim()) {
+        entry.answer = turn.answer.trim().slice(0, 1000);
+      }
+      if (typeof turn.sql === 'string' && turn.sql.trim()) {
+        entry.sql = turn.sql.trim().slice(0, 500);
+      }
+      if (typeof turn.error === 'string' && turn.error.trim()) {
+        entry.error = turn.error.trim().slice(0, 500);
+      }
+      return entry;
+    })
+    .filter(Boolean);
+}
+
 async function askSql(req, res) {
-  const { question, data_source_id: dataSourceId, conversation_id: conversationId } = req.body || {};
+  const {
+    question,
+    data_source_id: dataSourceId,
+    conversation_id: conversationId,
+    conversation_history: rawConversationHistory,
+  } = req.body || {};
   if (typeof question !== 'string' || !question.trim() ||
       typeof dataSourceId !== 'string' || !dataSourceId.trim()) {
     return res.status(400).json({ error: 'question and data_source_id are required' });
@@ -202,6 +230,23 @@ async function askSql(req, res) {
   }
   if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
 
+  let conversationHistory = sanitizeConversationHistory(rawConversationHistory);
+  if (!conversationHistory.length) {
+    try {
+      const recentTurns = await prisma.aiAnswerHistory.findMany({
+        where: { conversation_id: conversation.id, user_id: req.user.user_id },
+        orderBy: { created_at: 'desc' },
+        take: 3,
+        select: { question: true, answer: true, sql: true },
+      });
+      if (Array.isArray(recentTurns) && recentTurns.length) {
+        conversationHistory = sanitizeConversationHistory(recentTurns.slice().reverse());
+      }
+    } catch {
+      // History enrichment is best-effort for SQL follow-ups.
+    }
+  }
+
   let result;
   try {
     const response = await axios.post(`${AI_SERVICE_URL}/sql/ask`, {
@@ -214,12 +259,29 @@ async function askSql(req, res) {
         role_id: req.user.role_id,
       },
       source,
+      ...(conversationHistory.length > 0 && { conversation_history: conversationHistory }),
     }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
     result = response.data;
   } catch (err) {
     const status = err.response?.status;
-    if (status === 502 && err.response.data?.detail === 'Generated SQL failed validation') {
-      return res.status(422).json({ error: 'SQL query rejected' });
+    const detail = err.response?.data?.detail;
+    if (status === 422 && detail?.code === 'NO_AUTHORIZED_TABLE') {
+      return res.status(422).json({
+        code: 'NO_AUTHORIZED_TABLE',
+        error: 'Your question could not be matched to any table or column you have access to. Try asking "What tables do I have access to?" or rephrasing with specific table or entity names.',
+      });
+    }
+    if (status === 502 && detail === 'Generated SQL failed validation') {
+      return res.status(422).json({
+        code: 'SQL_VALIDATION_FAILED',
+        error: 'The generated query did not pass security validation. Try rephrasing your question around your authorized tables.',
+      });
+    }
+    if (status === 502 && detail === 'SQL query failed after one retry') {
+      return res.status(502).json({
+        code: 'SQL_EXECUTION_FAILED',
+        error: 'The database query failed to execute. Try rephrasing your question or narrowing the filters.',
+      });
     }
     if (status >= 400 && status < 500 && status !== 401) {
       return res.status(status).json({ error: 'SQL query rejected' });
@@ -234,10 +296,12 @@ async function askSql(req, res) {
     return res.status(502).json({ error: 'SQL query service returned an invalid result' });
   }
   const { sql, row_count } = result;
-  if (typeof sql !== 'string' || !sql.trim()) {
+  const hasSql = typeof sql === 'string' && Boolean(sql.trim());
+  const isNonSqlReply = Boolean(result.intent || result.cannot_answer_reason);
+  if (!hasSql && !isNonSqlReply) {
     return res.json(result);
   }
-  if (Number.isInteger(row_count) && row_count >= 0) {
+  if (hasSql && Number.isInteger(row_count) && row_count >= 0) {
     await audit.log(req, 'sql.query', { type: 'data_source', id: sourceId }, { sql, row_count });
   }
 
@@ -248,20 +312,20 @@ async function askSql(req, res) {
         conversation_id: conversation.id,
         user_id: req.user.user_id,
         question: question.trim(),
-        answer: result.summary,
-        sql,
-        sql_result: {
+        answer: typeof result.summary === 'string' ? result.summary : '',
+        sql: hasSql ? sql : null,
+        sql_result: hasSql ? {
           columns: result.columns,
           rows: result.rows,
           row_count: result.row_count,
           truncated: result.truncated,
           chart_hint: result.chart_hint,
-        },
+        } : null,
         org_id,
         workspace_id,
         sources: [],
         model: '',
-        has_answer: true,
+        has_answer: !result.cannot_answer_reason,
       },
       select: { id: true, created_at: true },
     });
@@ -275,6 +339,7 @@ async function askSql(req, res) {
 
 async function classifyAskRoute(req, res) {
   const query = req.body?.query;
+  const conversationHistory = sanitizeConversationHistory(req.body?.conversation_history);
   if (typeof query !== 'string' || !query.trim() || query.trim().length > 2000) {
     return res.status(400).json({ error: 'A query of 1 to 2000 characters is required' });
   }
@@ -288,6 +353,7 @@ async function classifyAskRoute(req, res) {
     const response = await axios.post(`${AI_SERVICE_URL}/route/classify`, {
       query: query.trim(),
       available_routes: availableRoutes,
+      ...(conversationHistory.length > 0 && { conversation_history: conversationHistory }),
     }, { headers: AI_SERVICE_HEADERS, timeout: 30_000 });
     const route = response.data?.route;
     if (!['documents', 'sql', 'both'].includes(route) ||

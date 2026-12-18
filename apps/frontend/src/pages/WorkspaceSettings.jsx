@@ -1,12 +1,17 @@
+import { useCallback, useEffect, useState } from "react";
+import { Check, Moon, Sun } from "lucide-react";
 import PageTransition from "../components/motion/PageTransition";
 import StaggerList, { StaggerItem } from "../components/motion/StaggerList";
-import { useEffect, useState } from "react";
 import { apiFetch } from "../lib/apiClient";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+import Select from "../components/ui/Select";
+import StatusBanner from "../components/ui/StatusBanner";
 import { RoleBadge } from "../components/ui/Badge";
+import { useTheme } from "../hooks/useTheme";
 
 export default function WorkspaceSettings() {
+  const { theme, setTheme } = useTheme();
   const [workspaces, setWorkspaces] = useState([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const [dashboard, setDashboard] = useState(null);
@@ -18,7 +23,9 @@ export default function WorkspaceSettings() {
   const [saveError, setSaveError] = useState("");
   const [saved, setSaved] = useState(false);
 
-  useEffect(() => {
+  const loadWorkspaces = useCallback(() => {
+    setLoading(true);
+    setError("");
     let active = true;
     apiFetch("/admin/workspaces")
       .then(({ workspaces: result }) => {
@@ -39,11 +46,10 @@ export default function WorkspaceSettings() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!workspaceId) {
-      return undefined;
-    }
+  useEffect(() => loadWorkspaces(), [loadWorkspaces]);
 
+  useEffect(() => {
+    if (!workspaceId) return undefined;
     let active = true;
     apiFetch(`/admin/workspaces/${encodeURIComponent(workspaceId)}`)
       .then(({ workspace }) => {
@@ -86,8 +92,8 @@ export default function WorkspaceSettings() {
         )
       );
       setSaved(true);
-    } catch (saveError) {
-      setSaveError(saveError.message);
+    } catch (err) {
+      setSaveError(err.message);
     } finally {
       setSaving(false);
     }
@@ -97,59 +103,161 @@ export default function WorkspaceSettings() {
     <PageTransition className="page-stack max-w-5xl">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="page-heading">
-          <h1 className="text-2xl font-semibold tracking-tight text-content">Workspace dashboard</h1>
-          <p className="text-sm text-muted">
-            Overview and settings for your organization’s workspaces.
+          <h1 className="text-2xl font-semibold tracking-tight text-content">Settings</h1>
+          <p className="text-sm text-secondary">
+            Appearance preferences and configuration for your organization’s workspaces.
           </p>
         </div>
         {!loading && workspaces.length > 1 && (
-          <label className="flex flex-col gap-1 text-xs font-medium text-muted">
-            Select workspace
-            <select
-              value={workspaceId}
-              onChange={(event) => {
-                setDashboardLoading(true);
-                setSaveError("");
-                setSaved(false);
-                setWorkspaceId(event.target.value);
-              }}
-              className="form-control w-full sm:min-w-52"
-            >
-              {workspaces.map((workspace) => (
-                <option key={workspace.id} value={workspace.id}>
-                  {workspace.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <Select
+            label="Select workspace"
+            value={workspaceId}
+            onChange={(event) => {
+              setDashboardLoading(true);
+              setSaveError("");
+              setSaved(false);
+              setWorkspaceId(event.target.value);
+            }}
+            wrapperClassName="w-full sm:min-w-52"
+          >
+            {workspaces.map((workspace) => (
+              <option key={workspace.id} value={workspace.id}>
+                {workspace.name}
+              </option>
+            ))}
+          </Select>
         )}
       </div>
+
+      {/* Appearance Theme Selector */}
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-content">Appearance</h2>
+            <p className="mt-1 text-xs text-secondary">
+              Choose the interface theme for this device. Synced with the header toggle.
+            </p>
+          </div>
+          <span className="font-mono text-[11px] uppercase text-muted">
+            Active: {theme}
+          </span>
+        </div>
+
+        <div className="mt-4 grid max-w-lg grid-cols-1 gap-3 sm:grid-cols-2">
+          {[
+            {
+              id: "dark",
+              label: "Vermilion Dark",
+              subtitle: "#0F0F10 canvas · #FF7A55 hero",
+              icon: Moon,
+            },
+            {
+              id: "light",
+              label: "Warm Light",
+              subtitle: "#FAFAF8 canvas · #E4572E hero",
+              icon: Sun,
+            },
+          ].map(({ id, label, subtitle, icon: Icon }) => {
+            const selected = theme === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setTheme(id)}
+                className={`group flex flex-col rounded-xl border p-2.5 text-left transition-colors ${
+                  selected
+                    ? "border-hero/40 bg-hero-tint/40 ring-1 ring-hero/40"
+                    : "border-line bg-surface hover:border-control"
+                }`}
+              >
+                <div
+                  className={`mb-2.5 flex h-20 w-full flex-col gap-1.5 rounded-lg border p-2 ${
+                    id === "dark"
+                      ? "border-[#27272B] bg-[#0F0F10]"
+                      : "border-[#E4E2DA] bg-[#FAFAF8]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span
+                      className={`h-2 w-12 rounded-sm ${
+                        id === "dark" ? "bg-[#27272B]" : "bg-[#E4E2DA]"
+                      }`}
+                    />
+                    <span
+                      className={`size-2.5 rounded-full ${
+                        id === "dark" ? "bg-[#FF7A55]" : "bg-[#E4572E]"
+                      }`}
+                    />
+                  </div>
+                  <div className="flex flex-1 gap-1.5">
+                    <span
+                      className={`w-6 rounded-sm border ${
+                        id === "dark"
+                          ? "border-[#27272B] bg-[#141416]"
+                          : "border-[#E4E2DA] bg-[#F4F3EF]"
+                      }`}
+                    />
+                    <span
+                      className={`flex-1 rounded-sm border ${
+                        id === "dark"
+                          ? "border-[#27272B] bg-[#18181B]"
+                          : "border-[#E4E2DA] bg-[#FFFFFF]"
+                      }`}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <Icon className="size-3.5 text-secondary" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="text-xs font-medium text-content">{label}</span>
+                  </div>
+                  {selected && (
+                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-text)]">
+                      <Check className="size-2.5" strokeWidth={2.5} aria-hidden="true" />
+                    </span>
+                  )}
+                </div>
+                <span className="mt-0.5 px-0.5 text-[11px] text-muted">{subtitle}</span>
+              </button>
+            );
+          })}
+        </div>
+      </Card>
 
       {loading ? (
         <p role="status" className="text-sm text-muted">Loading workspace data…</p>
       ) : error ? (
-        <p role="alert" className="text-sm text-danger">Failed to load workspaces: {error}</p>
+        <StatusBanner
+          tone="error"
+          title="Could not load workspaces"
+          message={error}
+          onRetry={loadWorkspaces}
+        />
       ) : !workspaces.length ? (
         <Card className="p-5 text-sm text-muted">No workspaces found for this organization.</Card>
       ) : dashboardLoading ? (
         <p role="status" className="text-sm text-muted">Loading dashboard…</p>
       ) : dashboard ? (
         <>
-          <Card className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-6">
+          <Card className="flex flex-wrap items-center justify-between gap-4 p-5">
             <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-muted">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
                 Organization
               </p>
               <p className="mt-1 text-sm font-medium text-content">
                 {dashboard.organization_name}
               </p>
-              <p className="mt-4 text-xs font-medium uppercase tracking-wide text-muted">
+              <p className="mt-4 text-[11px] font-medium uppercase tracking-wider text-muted">
                 Workspace
               </p>
-              <p className="mt-1 text-xl font-semibold wrap-anywhere text-content">{dashboard.name}</p>
+              <p className="mt-1 font-display text-lg font-semibold wrap-anywhere text-content">
+                {dashboard.name}
+              </p>
             </div>
+
             <form onSubmit={saveWorkspaceName} className="flex min-w-0 flex-wrap items-end gap-2">
-              <label className="flex max-w-full flex-col gap-2 text-sm font-medium text-content">
+              <label className="flex max-w-full flex-col gap-1.5 text-xs font-medium text-secondary">
                 Edit workspace name
                 <input
                   required
@@ -166,11 +274,20 @@ export default function WorkspaceSettings() {
                 {saving ? "Saving…" : "Save name"}
               </Button>
             </form>
+
             {saveError && (
-              <p role="alert" className="w-full text-sm text-danger">{saveError}</p>
+              <div className="w-full">
+                <StatusBanner tone="error" message={saveError} onDismiss={() => setSaveError("")} />
+              </div>
             )}
             {saved && (
-              <p role="status" className="w-full text-sm text-success">Workspace name updated.</p>
+              <div className="w-full">
+                <StatusBanner
+                  tone="success"
+                  message="Workspace name updated."
+                  onDismiss={() => setSaved(false)}
+                />
+              </div>
             )}
           </Card>
 
@@ -182,51 +299,51 @@ export default function WorkspaceSettings() {
             ].map((metric) => (
               <StaggerItem key={metric.label}>
                 <Card className="p-5">
-                  <p className="text-sm font-medium text-muted">{metric.label}</p>
-                  <p className="mt-2 text-2xl font-semibold tabular-nums text-content">{metric.value}</p>
+                  <p className="text-xs font-medium text-muted">{metric.label}</p>
+                  <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-content">
+                    {metric.value}
+                  </p>
                 </Card>
               </StaggerItem>
             ))}
           </StaggerList>
 
-          <div className="grid gap-6">
-            <Card className="overflow-hidden">
-              <div className="border-b border-line bg-subtle px-4 py-3">
-                <h2 className="text-base font-semibold text-content">Departments and members</h2>
+          <Card className="overflow-hidden">
+            <div className="border-b border-line bg-rail px-5 py-3">
+              <h2 className="text-sm font-semibold text-content">Departments and members</h2>
+            </div>
+            {dashboard.departments.length ? (
+              <div className="divide-y divide-line">
+                {dashboard.departments.map((department) => (
+                  <section key={department.id} className="p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-medium text-content">{department.name}</h3>
+                      <span className="font-mono text-xs text-muted">
+                        {department.member_count} members · {department.document_count} documents
+                      </span>
+                    </div>
+                    {department.members.length ? (
+                      <ul className="mt-3 divide-y divide-line rounded-lg border border-line">
+                        {department.members.map((member) => (
+                          <li
+                            key={member.id}
+                            className="flex min-h-11 items-center justify-between gap-3 px-3.5 py-2"
+                          >
+                            <span className="truncate text-[13px] text-content">{member.email}</span>
+                            <RoleBadge role={member.role} />
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-3 text-xs text-muted">No members in this department.</p>
+                    )}
+                  </section>
+                ))}
               </div>
-              {dashboard.departments.length ? (
-                <div className="divide-y divide-line">
-                  {dashboard.departments.map((department) => (
-                    <section key={department.id} className="p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-sm font-medium text-content">{department.name}</h3>
-                        <span className="text-xs text-muted">
-                          {department.member_count} members · {department.document_count} documents
-                        </span>
-                      </div>
-                      {department.members.length ? (
-                        <ul className="mt-3 divide-y divide-line">
-                          {department.members.map((member) => (
-                            <li
-                              key={member.id}
-                              className="flex min-h-12 items-center justify-between gap-3 py-2"
-                            >
-                              <span className="truncate text-sm text-content">{member.email}</span>
-                              <RoleBadge role={member.role} />
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="mt-3 text-xs text-muted">No members in this department.</p>
-                      )}
-                    </section>
-                  ))}
-                </div>
-              ) : (
-                <p className="p-4 text-sm text-muted">No departments in this workspace yet.</p>
-              )}
-            </Card>
-          </div>
+            ) : (
+              <p className="p-5 text-sm text-muted">No departments in this workspace yet.</p>
+            )}
+          </Card>
         </>
       ) : null}
     </PageTransition>

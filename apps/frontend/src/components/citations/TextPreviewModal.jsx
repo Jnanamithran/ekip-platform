@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import ModalBackdrop from "../motion/ModalBackdrop";
 import { useEffect } from "react";
 
@@ -45,9 +46,9 @@ export default function TextPreviewModal({ filename, page, excerpt, onClose }) {
             type="button"
             onClick={onClose}
             aria-label="Close text preview"
-            className="size-10 shrink-0 rounded-md border border-line text-lg text-muted hover:bg-subtle hover:text-content"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-line text-muted transition-colors hover:bg-subtle hover:text-content"
           >
-            &#x2715;
+            <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
         </header>
 

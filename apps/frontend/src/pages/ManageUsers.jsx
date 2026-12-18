@@ -1,6 +1,7 @@
+import { useCallback, useEffect, useState } from "react";
+import { Check, Copy } from "lucide-react";
 import ModalBackdrop from "../components/motion/ModalBackdrop";
 import PageTransition from "../components/motion/PageTransition";
-import { useCallback, useEffect, useState } from "react";
 import {
   createAdminUser,
   getOrganizationRoles,
@@ -11,16 +12,15 @@ import {
   setUserActive,
 } from "../lib/apiClient";
 import Card from "../components/ui/Card";
+import Button from "../components/ui/Button";
+import Checkbox from "../components/ui/Checkbox";
+import Select from "../components/ui/Select";
+import StatusBanner from "../components/ui/StatusBanner";
 import Badge, { RoleBadge } from "../components/ui/Badge";
 import Avatar from "../components/ui/Avatar";
 import { useAuth } from "../lib/AuthContext";
 
-const linkBtn =
-  "text-xs font-medium text-accent hover:underline disabled:opacity-50";
-const fieldCls =
-  "form-control";
-
-export default function ManageUsers() {
+export default function ManageUsers({ embedded = false }) {
   const { user: currentUser } = useAuth();
   const [users, setUsers] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -30,7 +30,12 @@ export default function ManageUsers() {
   const [notice, setNotice] = useState("");
   const [busyId, setBusyId] = useState(null);
   const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState({ email: "", role_id: "", department_id: "", additional_department_ids: [] });
+  const [form, setForm] = useState({
+    email: "",
+    role_id: "",
+    department_id: "",
+    additional_department_ids: [],
+  });
   const [newUser, setNewUser] = useState({
     email: "",
     password: "",
@@ -38,27 +43,31 @@ export default function ManageUsers() {
     department_id: "",
     additional_department_ids: [],
   });
-  const [tempPw, setTempPw] = useState(null); // { email, password }
+  const [tempPw, setTempPw] = useState(null);
   const [copied, setCopied] = useState(false);
 
   const deptName = useCallback(
     (id) => departments.find((d) => d.id === id)?.name ?? id,
     [departments]
   );
-  const manageableDepartments = departments.filter((department) => (
-    currentUser?.is_owner ||
-    currentUser?.role_scope !== "department" ||
-    department.id === currentUser?.role_department_id ||
-    currentUser?.department_ids?.includes(department.id)
-  ));
+
+  const manageableDepartments = departments.filter(
+    (department) =>
+      currentUser?.is_owner ||
+      currentUser?.role_scope !== "department" ||
+      department.id === currentUser?.role_department_id ||
+      currentUser?.department_ids?.includes(department.id)
+  );
+
   function assignableRolesForDepartment(departmentId) {
     return roles.filter((role) => {
       if (!role.can_assign) return false;
       if (role.scope !== "department") return true;
-      return role.department_id === departmentId && (
-        currentUser?.is_owner ||
-        (currentUser?.permissions?.includes("departments:manage") &&
-          currentUser?.department_ids?.includes(role.department_id))
+      return (
+        role.department_id === departmentId &&
+        (currentUser?.is_owner ||
+          (currentUser?.permissions?.includes("departments:manage") &&
+            currentUser?.department_ids?.includes(role.department_id)))
       );
     });
   }
@@ -75,8 +84,10 @@ export default function ManageUsers() {
       setRoles(rolesData.roles ?? []);
       setNewUser((current) => ({
         ...current,
-        role_id: rolesData.roles.find((role) => role.id === current.role_id && role.can_assign)?.id ||
-          rolesData.roles.find((role) => role.can_assign && role.scope !== "department")?.id || "",
+        role_id:
+          rolesData.roles.find((role) => role.id === current.role_id && role.can_assign)?.id ||
+          rolesData.roles.find((role) => role.can_assign && role.scope !== "department")?.id ||
+          "",
       }));
     } catch (err) {
       setError(err.message);
@@ -92,7 +103,6 @@ export default function ManageUsers() {
       .catch((err) => setError(err.message));
   }, [load]);
 
-  // Runs an action for one user, with shared busy/error handling
   async function run(user, fn) {
     setBusyId(user.id);
     setNotice("");
@@ -117,16 +127,20 @@ export default function ManageUsers() {
   }
 
   function saveEdit(user) {
-    // Only send fields that actually changed
     const body = {};
     if (form.email.trim().toLowerCase() !== user.email) body.email = form.email.trim();
     if (form.role_id !== user.role_id) body.role_id = form.role_id;
     if (form.department_id && form.department_id !== user.department_id) {
       body.department_id = form.department_id;
     }
-    const nextAdditional = (form.additional_department_ids || []).filter((id) => id && id !== (form.department_id || user.department_id));
+    const nextAdditional = (form.additional_department_ids || []).filter(
+      (id) => id && id !== (form.department_id || user.department_id)
+    );
     const prevAdditional = user.additional_department_ids || [];
-    if (JSON.stringify([...new Set(nextAdditional)].sort()) !== JSON.stringify([...new Set(prevAdditional)].sort())) {
+    if (
+      JSON.stringify([...new Set(nextAdditional)].sort()) !==
+      JSON.stringify([...new Set(prevAdditional)].sort())
+    ) {
       body.additional_department_ids = [...new Set(nextAdditional)];
     }
 
@@ -167,10 +181,7 @@ export default function ManageUsers() {
 
   function toggleActive(user) {
     const makeActive = user.active === false;
-    if (
-      !makeActive &&
-      !window.confirm(`Deactivate ${user.email}? They will be signed out.`)
-    ) {
+    if (!makeActive && !window.confirm(`Deactivate ${user.email}? They will be signed out.`)) {
       return;
     }
     run(user, async () => {
@@ -213,32 +224,34 @@ export default function ManageUsers() {
       groups[departmentId].push(managedUser);
       return groups;
     }, {})
-  ).sort(([firstId], [secondId]) =>
-    deptName(firstId).localeCompare(deptName(secondId))
-  );
+  ).sort(([firstId], [secondId]) => deptName(firstId).localeCompare(deptName(secondId)));
 
-  return (
-    <PageTransition className="page-stack max-w-3xl">
-      <div className="page-heading">
-        <h1 className="text-2xl font-semibold tracking-tight text-content">Manage users</h1>
-        <p className="text-sm text-muted">
-          Create organization-specific roles, assign them to users, and manage their accounts.
-        </p>
-      </div>
-
-      {notice && <p className="notice notice-success">{notice}</p>}
-      {error && !loading && (
-        <p className="notice notice-error">{error}</p>
+  const content = (
+    <div className="page-stack max-w-4xl">
+      {!embedded && (
+        <div className="page-heading">
+          <h1 className="text-2xl font-semibold tracking-tight text-content">Manage users</h1>
+          <p className="text-sm text-secondary">
+            Create organization-specific roles, assign them to users, and manage their accounts.
+          </p>
+        </div>
       )}
 
-      <Card className="p-4 sm:p-6">
+      {notice && (
+        <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />
+      )}
+      {error && !loading && (
+        <StatusBanner tone="error" message={error} onRetry={load} onDismiss={() => setError("")} />
+      )}
+
+      <Card className="p-5">
         <form onSubmit={createUser} className="grid gap-3 sm:grid-cols-2">
-          <h2 className="mb-1 text-base font-semibold text-content sm:col-span-2">Add a user</h2>
+          <h2 className="text-sm font-semibold text-content sm:col-span-2">Add a user</h2>
           <input
             required
             type="email"
             placeholder="Email address"
-            className={fieldCls}
+            className="form-control"
             value={newUser.email}
             onChange={(event) => setNewUser({ ...newUser, email: event.target.value })}
           />
@@ -246,26 +259,27 @@ export default function ManageUsers() {
             required
             type="password"
             placeholder="Temporary password"
-            className={fieldCls}
+            className="form-control"
             value={newUser.password}
             onChange={(event) => setNewUser({ ...newUser, password: event.target.value })}
           />
-          <select
+          <Select
             required
-            className={fieldCls}
+            aria-label="Role"
             value={newUser.role_id}
             onChange={(event) => setNewUser({ ...newUser, role_id: event.target.value })}
           >
             <option value="">Select a role</option>
             {assignableRoles.map((role) => (
               <option key={role.id} value={role.id}>
-                {role.name}{role.scope === "department" ? ` — ${deptName(role.department_id)}` : ""}
+                {role.name}
+                {role.scope === "department" ? ` — ${deptName(role.department_id)}` : ""}
               </option>
             ))}
-          </select>
-          <select
+          </Select>
+          <Select
             required
-            className={fieldCls}
+            aria-label="Department"
             value={newUser.department_id}
             onChange={(event) => {
               const department_id = event.target.value;
@@ -281,60 +295,64 @@ export default function ManageUsers() {
           >
             <option value="">Select a department</option>
             {manageableDepartments.map((department) => (
-              <option key={department.id} value={department.id}>{department.name}</option>
+              <option key={department.id} value={department.id}>
+                {department.name}
+              </option>
             ))}
-          </select>
+          </Select>
+
           <div className="sm:col-span-2">
-            <p className="mb-1 text-xs text-muted">Additional departments (optional)</p>
+            <p className="mb-2 text-xs font-medium text-muted">Additional departments (optional)</p>
             <div className="flex flex-wrap gap-3">
               {manageableDepartments
                 .filter((department) => department.id !== newUser.department_id)
                 .map((department) => (
-                  <label key={department.id} className="flex items-center gap-1.5 text-xs text-content">
-                    <input
-                      type="checkbox"
-                      checked={newUser.additional_department_ids.includes(department.id)}
-                      onChange={(event) => {
-                        const checked = event.target.checked;
-                        setNewUser((current) => ({
-                          ...current,
-                          additional_department_ids: checked
-                            ? [...current.additional_department_ids, department.id]
-                            : current.additional_department_ids.filter((id) => id !== department.id),
-                        }));
-                      }}
-                    />
-                    {department.name}
-                  </label>
+                  <Checkbox
+                    key={department.id}
+                    checked={newUser.additional_department_ids.includes(department.id)}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setNewUser((current) => ({
+                        ...current,
+                        additional_department_ids: checked
+                          ? [...current.additional_department_ids, department.id]
+                          : current.additional_department_ids.filter((id) => id !== department.id),
+                      }));
+                    }}
+                    label={department.name}
+                  />
                 ))}
             </div>
           </div>
-          <button
-            className={`${linkBtn} justify-self-start`}
-            type="submit"
-            disabled={busyId === "new-user" || !assignableRoles.length || !departments.length}
-          >
-            {busyId === "new-user" ? "Creating…" : "Create user"}
-          </button>
+
+          <div className="sm:col-span-2">
+            <Button
+              type="submit"
+              size="sm"
+              disabled={busyId === "new-user" || !assignableRoles.length || !departments.length}
+            >
+              {busyId === "new-user" ? "Creating…" : "Create user"}
+            </Button>
+          </div>
           {!assignableRoles.length && (
             <p className="text-xs text-muted sm:col-span-2">
-              Create a role with Manage Roles before adding users.
+              Create a role in the Roles tab before adding users.
             </p>
           )}
         </form>
       </Card>
 
-      <Card className="divide-y divide-line">
+      <Card className="divide-y divide-line overflow-hidden">
         {loading ? (
-          <p className="px-4 py-6 text-sm text-muted">Loading users...</p>
+          <p className="px-5 py-6 text-sm text-muted">Loading users…</p>
         ) : users.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted">No users found.</p>
+          <p className="px-5 py-6 text-sm text-muted">No users found.</p>
         ) : (
           usersByDepartment.map(([departmentId, departmentUsers]) => (
             <section key={departmentId || "unassigned"}>
-              <h2 className="sticky top-0 z-10 border-b border-line bg-subtle px-4 py-3 text-sm font-semibold text-content sm:px-6">
+              <h2 className="sticky top-0 z-10 border-b border-line bg-rail px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-secondary">
                 {departmentId ? deptName(departmentId) : "Unassigned"}
-                <span className="ml-2 text-xs font-normal text-muted">
+                <span className="ml-2 font-mono text-[11px] font-normal text-muted">
                   {departmentUsers.length} {departmentUsers.length === 1 ? "user" : "users"}
                 </span>
               </h2>
@@ -343,52 +361,69 @@ export default function ManageUsers() {
                 const busy = busyId === user.id;
                 const editing = editingId === user.id;
                 return (
-                  <div key={user.id} className="flex min-h-16 flex-col gap-3 border-b border-line px-4 py-4 last:border-b-0 sm:px-6">
+                  <div
+                    key={user.id}
+                    className="flex min-h-16 flex-col gap-3 border-b border-line px-5 py-4 last:border-b-0"
+                  >
                     <div className="flex items-center gap-3">
                       <Avatar name={user.email} size="sm" />
                       <div className="flex min-w-0 flex-1 flex-col">
                         <span
-                          className={`text-sm font-medium wrap-anywhere ${inactive ? "text-muted" : "text-content"}`}
+                          className={`text-sm font-medium wrap-anywhere ${
+                            inactive ? "text-muted" : "text-content"
+                          }`}
                         >
                           {user.email}
                         </span>
                         <span className="text-xs text-muted">
                           {deptName(user.department_id)}
-                          {user.additional_departments?.length ? ` + ${user.additional_departments.map((d) => d.name || deptName(d.id)).join(", ")}` : ""}
-                          {user.role_scope === "department" ? ` · ${deptName(user.role_department_id)} role` : " · Organization-wide role"}
+                          {user.additional_departments?.length
+                            ? ` + ${user.additional_departments
+                                .map((d) => d.name || deptName(d.id))
+                                .join(", ")}`
+                            : ""}
+                          {user.role_scope === "department"
+                            ? ` · ${deptName(user.role_department_id)} role`
+                            : " · Organization-wide role"}
                         </span>
                       </div>
-                      {inactive && <Badge>Inactive</Badge>}
+                      {inactive && <Badge tone="warning">Inactive</Badge>}
                       <RoleBadge role={user.role} />
                     </div>
 
                     {editing ? (
-                      <div className="flex flex-col gap-2 sm:pl-10">
+                      <div className="flex flex-col gap-2.5 sm:pl-10">
                         <input
-                          className={fieldCls}
+                          className="form-control"
                           type="email"
                           value={form.email}
                           onChange={(e) => setForm({ ...form, email: e.target.value })}
                         />
                         <div className="grid gap-2 min-[420px]:grid-cols-2">
-                          <select
-                            className={fieldCls}
+                          <Select
                             value={form.role_id}
                             disabled={user.id === currentUser?.user_id}
                             onChange={(e) => setForm({ ...form, role_id: e.target.value })}
                           >
-                            {!assignableRolesForDepartment(form.department_id || user.department_id)
-                              .some((role) => role.id === user.role_id) && (
-                                <option value={user.role_id} disabled>{user.role}</option>
+                            {!assignableRolesForDepartment(
+                              form.department_id || user.department_id
+                            ).some((role) => role.id === user.role_id) && (
+                              <option value={user.role_id} disabled>
+                                {user.role}
+                              </option>
                             )}
-                            {assignableRolesForDepartment(form.department_id || user.department_id).map((role) => (
+                            {assignableRolesForDepartment(
+                              form.department_id || user.department_id
+                            ).map((role) => (
                               <option key={role.id} value={role.id}>
-                                {role.name}{role.scope === "department" ? ` — ${deptName(role.department_id)}` : ""}
+                                {role.name}
+                                {role.scope === "department"
+                                  ? ` — ${deptName(role.department_id)}`
+                                  : ""}
                               </option>
                             ))}
-                          </select>
-                          <select
-                            className={`${fieldCls} flex-1`}
+                          </Select>
+                          <Select
                             value={form.department_id}
                             onChange={(e) =>
                               setForm((current) => {
@@ -405,54 +440,82 @@ export default function ManageUsers() {
                             }
                           >
                             {manageableDepartments.map((d) => (
-                              <option key={d.id} value={d.id}>{d.name}</option>
+                              <option key={d.id} value={d.id}>
+                                {d.name}
+                              </option>
                             ))}
-                          </select>
+                          </Select>
                         </div>
-                        <div className="flex flex-wrap gap-3 pl-1">
+                        <div className="flex flex-wrap gap-3 pl-0.5">
                           {manageableDepartments
-                            .filter((department) => department.id !== (form.department_id || user.department_id))
+                            .filter(
+                              (department) =>
+                                department.id !== (form.department_id || user.department_id)
+                            )
                             .map((department) => (
-                              <label key={department.id} className="flex items-center gap-1.5 text-xs text-content">
-                                <input
-                                  type="checkbox"
-                                  checked={form.additional_department_ids.includes(department.id)}
-                                  onChange={(event) => {
-                                    const checked = event.target.checked;
-                                    setForm((current) => ({
-                                      ...current,
-                                      additional_department_ids: checked
-                                        ? [...current.additional_department_ids, department.id]
-                                        : current.additional_department_ids.filter((id) => id !== department.id),
-                                    }));
-                                  }}
-                                />
-                                {department.name}
-                              </label>
+                              <Checkbox
+                                key={department.id}
+                                checked={form.additional_department_ids.includes(department.id)}
+                                onChange={(event) => {
+                                  const checked = event.target.checked;
+                                  setForm((current) => ({
+                                    ...current,
+                                    additional_department_ids: checked
+                                      ? [...current.additional_department_ids, department.id]
+                                      : current.additional_department_ids.filter(
+                                          (id) => id !== department.id
+                                        ),
+                                  }));
+                                }}
+                                label={department.name}
+                              />
                             ))}
                         </div>
-                        <div className="flex gap-3">
-                          <button className={linkBtn} disabled={busy} onClick={() => saveEdit(user)}>
+                        <div className="flex gap-2">
+                          <Button type="button" size="sm" disabled={busy} onClick={() => saveEdit(user)}>
                             Save
-                          </button>
-                          <button className={linkBtn} onClick={() => setEditingId(null)}>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setEditingId(null)}
+                          >
                             Cancel
-                          </button>
+                          </Button>
                         </div>
                       </div>
                     ) : user.can_manage && user.id !== currentUser?.user_id ? (
-                        <div className="flex flex-wrap gap-x-4 gap-y-2 sm:pl-10">
-                          <button className={linkBtn} disabled={busy} onClick={() => startEdit(user)}>
-                            Edit
-                          </button>
-                          <button className={linkBtn} disabled={busy} onClick={() => resetPw(user)}>
-                            Reset password
-                          </button>
-                          <button className={linkBtn} disabled={busy} onClick={() => toggleActive(user)}>
-                            {inactive ? "Reactivate" : "Deactivate"}
-                          </button>
-                        </div>
-                      ) : null}
+                      <div className="flex flex-wrap gap-2 sm:pl-10">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => startEdit(user)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => resetPw(user)}
+                        >
+                          Reset password
+                        </Button>
+                        <Button
+                          type="button"
+                          variant={inactive ? "secondary" : "danger"}
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => toggleActive(user)}
+                        >
+                          {inactive ? "Reactivate" : "Deactivate"}
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}
@@ -463,25 +526,37 @@ export default function ManageUsers() {
 
       {tempPw && (
         <ModalBackdrop>
-          <Card className="flex w-full max-w-sm flex-col max-h-[calc(100dvh-3rem)] gap-3 overflow-y-auto p-4 sm:p-6">
-            <h2 className="text-lg text-content">Temporary password</h2>
-            <p className="text-sm text-muted">
-              For {tempPw.email}. Share it securely. It will not be shown again.
+          <Card className="flex max-h-[calc(100dvh-3rem)] w-full max-w-sm flex-col gap-3 overflow-y-auto p-5">
+            <h2 className="text-base font-semibold text-content">Temporary password</h2>
+            <p className="text-sm text-secondary">
+              For <span className="font-medium text-content">{tempPw.email}</span>. Share it securely—it will not be shown again.
             </p>
-            <code className="select-all break-all rounded-md border border-line px-3 py-2 text-sm text-content">
+            <code className="select-all break-all rounded-lg border border-line bg-rail px-3 py-2.5 font-mono text-xs text-content">
               {tempPw.password}
             </code>
-            <div className="flex gap-3">
-              <button className={linkBtn} onClick={copyPw}>
-                {copied ? "Copied" : "Copy"}
-              </button>
-              <button className={linkBtn} onClick={() => setTempPw(null)}>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="secondary" size="sm" onClick={copyPw}>
+                {copied ? (
+                  <>
+                    <Check className="size-3.5 text-success" strokeWidth={2} />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="size-3.5" strokeWidth={1.75} />
+                    Copy
+                  </>
+                )}
+              </Button>
+              <Button type="button" size="sm" onClick={() => setTempPw(null)}>
                 Done
-              </button>
+              </Button>
             </div>
           </Card>
         </ModalBackdrop>
       )}
-    </PageTransition>
+    </div>
   );
+
+  return embedded ? content : <PageTransition>{content}</PageTransition>;
 }

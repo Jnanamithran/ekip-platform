@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { X } from "lucide-react";
 import PageTransition from "../components/motion/PageTransition";
+import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+import Select from "../components/ui/Select";
+import StatusBanner from "../components/ui/StatusBanner";
 import { apiFetch } from "../lib/apiClient";
 import {
   auditActions,
@@ -22,12 +26,13 @@ const filterFields = [
 ];
 
 function AuditDetails({ row, onClose }) {
-  const dialog = useRef(null);
   useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
+    function onKeyDown(event) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   const summary = [
     ["Performed by", auditActorLabel(row)],
@@ -50,72 +55,118 @@ function AuditDetails({ row, onClose }) {
   ];
 
   return (
-    <dialog
-      ref={dialog}
-      onCancel={onClose}
-      aria-labelledby="audit-event-title"
-      className="fixed inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-lg overflow-y-auto border-l border-line bg-surface p-5 text-content backdrop:bg-black/50"
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-overlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
     >
-      <div className="flex items-center justify-between gap-3">
-        <h2 id="audit-event-title" className="text-lg font-semibold">{auditActionLabel(row.action)}</h2>
-        <Button type="button" variant="secondary" autoFocus onClick={onClose}>Close</Button>
-      </div>
-      <dl className="mt-4 space-y-3 text-sm">
-        {summary.map(([name, value]) => (
-          <div key={name}>
-            <dt className="font-medium text-muted">{name}</dt>
-            <dd className="mt-1 wrap-anywhere">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <details className="mt-5 border-t border-line pt-4 text-sm">
-        <summary className="cursor-pointer font-medium text-content">Technical details</summary>
-        <dl className="mt-3 space-y-3">
-          {technicalDetails.filter(([, value]) => value).map(([name, value]) => (
-            <div key={name}>
-              <dt className="font-medium text-muted">{name}</dt>
-              <dd className="mt-1 wrap-anywhere">{value}</dd>
-            </div>
-          ))}
-          {row.metadata != null && (
-            <div>
-              <dt className="font-medium text-muted">Event data</dt>
-              <dd><pre className="mt-1 overflow-x-auto rounded bg-subtle p-3 text-xs">{JSON.stringify(row.metadata, null, 2)}</pre></dd>
-            </div>
-          )}
-        </dl>
-      </details>
-    </dialog>
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="audit-event-title"
+        className="flex h-dvh w-full max-w-lg flex-col border-l border-line bg-surface text-content shadow-2xl"
+      >
+        <div className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-line px-5">
+          <h2 id="audit-event-title" className="font-display text-sm font-semibold">
+            {auditActionLabel(row.action)}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close details"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-content"
+          >
+            <X className="size-4" strokeWidth={1.75} />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+          <dl className="space-y-3 text-sm">
+            {summary.map(([name, value]) => (
+              <div key={name}>
+                <dt className="text-xs font-medium text-muted">{name}</dt>
+                <dd className="mt-0.5 wrap-anywhere text-content">{value}</dd>
+              </div>
+            ))}
+          </dl>
+
+          <details className="mt-5 border-t border-line pt-4 text-sm">
+            <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wider text-secondary hover:text-content">
+              Technical details
+            </summary>
+            <dl className="mt-3 space-y-3">
+              {technicalDetails
+                .filter(([, value]) => value)
+                .map(([name, value]) => (
+                  <div key={name}>
+                    <dt className="text-xs font-medium text-muted">{name}</dt>
+                    <dd className="mt-0.5 font-mono text-xs wrap-anywhere text-content">{value}</dd>
+                  </div>
+                ))}
+              {row.metadata != null && (
+                <div>
+                  <dt className="text-xs font-medium text-muted">Event data</dt>
+                  <dd>
+                    <pre className="mt-1 overflow-x-auto rounded-lg border border-line bg-rail p-3 font-mono text-xs">
+                      {JSON.stringify(row.metadata, null, 2)}
+                    </pre>
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </details>
+        </div>
+      </section>
+    </div>
   );
 }
 
 function AuditTable({ rows, onSelect }) {
   return (
     <div className="min-w-0 overflow-x-auto">
-      <table className="w-full text-left text-sm">
+      <table className="w-full text-left text-[13px]">
         <caption className="sr-only">Organization audit events</caption>
-        <thead className="border-b border-line bg-subtle text-muted">
+        <thead className="border-b border-line bg-rail text-[11px] uppercase tracking-wider text-muted">
           <tr>
-            {["Time", "User", "Action", "Resource", "Status", "Details"].map((label) => (
-              <th key={label} scope="col" className="px-4 py-3 font-medium">{label}</th>
+            {["Time", "User", "Action", "Resource", "Status", ""].map((label, idx) => (
+              <th key={idx} scope="col" className="px-4 py-2.5 font-medium">
+                {label}
+              </th>
             ))}
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
           {rows.map((row) => (
-            <tr key={row.id}>
-              <td className="whitespace-nowrap px-4 py-3">
+            <tr key={row.id} className="transition-colors hover:bg-subtle/60">
+              <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs text-muted">
                 <time dateTime={row.created_at}>{new Date(row.created_at).toLocaleString()}</time>
               </td>
-              <td className="px-4 py-3 wrap-anywhere">{auditActorLabel(row)}</td>
-              <td className="px-4 py-3">{auditActionLabel(row.action)}</td>
-              <td className="max-w-xs px-4 py-3 wrap-anywhere">
-                {row.resource_label && <p className="line-clamp-2 font-medium">{row.resource_label}</p>}
-                <p className="text-muted">{auditResourceTypeLabel(row.resource_type)}</p>
+              <td className="px-4 py-2.5 wrap-anywhere text-content">{auditActorLabel(row)}</td>
+              <td className="px-4 py-2.5 font-medium text-content">{auditActionLabel(row.action)}</td>
+              <td className="max-w-xs px-4 py-2.5 wrap-anywhere">
+                {row.resource_label && (
+                  <p className="line-clamp-2 font-medium text-content">{row.resource_label}</p>
+                )}
+                <p className="text-xs text-muted">{auditResourceTypeLabel(row.resource_type)}</p>
               </td>
-              <td className="px-4 py-3">{auditStatusLabel(row.status)}</td>
-              <td className="px-4 py-3">
-                <Button type="button" variant="secondary" onClick={() => onSelect(row)}>Details</Button>
+              <td className="px-4 py-2.5">
+                <Badge
+                  tone={
+                    row.status === "success"
+                      ? "success"
+                      : row.status === "failure"
+                        ? "danger"
+                        : "warning"
+                  }
+                >
+                  {auditStatusLabel(row.status)}
+                </Badge>
+              </td>
+              <td className="px-4 py-2.5 text-right">
+                <Button type="button" variant="secondary" size="sm" onClick={() => onSelect(row)}>
+                  Details
+                </Button>
               </td>
             </tr>
           ))}
@@ -127,25 +178,36 @@ function AuditTable({ rows, onSelect }) {
 
 function AuditTimeline({ rows, onSelect }) {
   return (
-    <ol aria-label="User activity, oldest first" className="space-y-4 p-4">
-      {rows.slice().reverse().map((row) => (
-        <li key={row.id} className="border-l-2 border-line pl-4">
-          <time dateTime={row.created_at} className="block text-xs text-muted">
-            {new Date(row.created_at).toLocaleString()}
-          </time>
-          <button type="button" onClick={() => onSelect(row)} className="mt-1 text-sm font-medium text-accent underline">
-            {auditActionLabel(row.action)}
-          </button>
-          <p className="text-sm text-muted wrap-anywhere">
-            {[auditActorLabel(row), row.resource_label || auditResourceTypeLabel(row.resource_type), auditStatusLabel(row.status)].join(" · ")}
-          </p>
-        </li>
-      ))}
+    <ol aria-label="User activity, oldest first" className="space-y-4 p-5">
+      {rows
+        .slice()
+        .reverse()
+        .map((row) => (
+          <li key={row.id} className="border-l-2 border-line pl-4">
+            <time dateTime={row.created_at} className="block font-mono text-[11px] text-muted">
+              {new Date(row.created_at).toLocaleString()}
+            </time>
+            <button
+              type="button"
+              onClick={() => onSelect(row)}
+              className="mt-1 text-sm font-medium text-accent hover:underline"
+            >
+              {auditActionLabel(row.action)}
+            </button>
+            <p className="text-xs text-secondary wrap-anywhere">
+              {[
+                auditActorLabel(row),
+                row.resource_label || auditResourceTypeLabel(row.resource_type),
+                auditStatusLabel(row.status),
+              ].join(" · ")}
+            </p>
+          </li>
+        ))}
     </ol>
   );
 }
 
-export default function AuditLog() {
+export default function AuditLog({ embedded = false }) {
   const [rows, setRows] = useState([]);
   const [selected, setSelected] = useState(null);
   const [cursor, setCursor] = useState(null);
@@ -158,7 +220,7 @@ export default function AuditLog() {
   const [appliedFilters, setAppliedFilters] = useState(filters);
 
   useEffect(() => {
-    if (filters === appliedFilters) return;
+    if (filters === appliedFilters) return undefined;
     const timer = window.setTimeout(() => {
       setRows([]);
       setNextCursor(null);
@@ -180,7 +242,7 @@ export default function AuditLog() {
     apiFetch("/admin/audit?" + params)
       .then((page) => {
         if (!active) return;
-        setRows((previous) => cursor ? [...previous, ...page.rows] : page.rows);
+        setRows((previous) => (cursor ? [...previous, ...page.rows] : page.rows));
         setNextCursor(page.nextCursor);
       })
       .catch((loadError) => {
@@ -189,74 +251,112 @@ export default function AuditLog() {
       .finally(() => {
         if (active) setLoading(false);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [appliedFilters, cursor, retry]);
 
   const hasUserFilter = Boolean(appliedFilters.actor?.trim());
 
-  return (
-    <PageTransition className="page-stack max-w-5xl">
-      <h1 className="text-2xl font-semibold tracking-tight text-content">Audit log</h1>
-      <fieldset className="grid gap-3 sm:grid-cols-3">
-        <legend className="mb-2 text-sm font-medium text-content">Filters</legend>
-        {filterFields.map(({ name, label, type, options, empty, placeholder, maxLength }) => {
-          const props = {
-            className: "form-control min-w-0",
-            value: filters[name] || "",
-            onChange: (event) => setFilters({ ...filters, [name]: event.target.value }),
-          };
-          return (
-            <label key={name} className="flex min-w-0 flex-col gap-1 text-sm text-muted">
-              {label}
-              {options ? (
-                <select {...props}>
-                  <option value="">{empty}</option>
-                  {options.map(([code, text]) => <option key={code} value={code}>{text}</option>)}
-                </select>
-              ) : (
-                <input {...props} type={type} placeholder={placeholder} maxLength={maxLength} />
-              )}
-            </label>
-          );
-        })}
-      </fieldset>
+  const content = (
+    <div className="page-stack max-w-5xl">
+      {!embedded && <h1 className="text-2xl font-semibold tracking-tight text-content">Audit log</h1>}
+
+      <Card className="p-4">
+        <fieldset className="grid gap-3 sm:grid-cols-3">
+          <legend className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted">
+            Filters
+          </legend>
+          {filterFields.map(({ name, label, type, options, empty, placeholder, maxLength }) =>
+            options ? (
+              <Select
+                key={name}
+                label={label}
+                value={filters[name] || ""}
+                onChange={(event) => setFilters({ ...filters, [name]: event.target.value })}
+              >
+                <option value="">{empty}</option>
+                {options.map(([code, text]) => (
+                  <option key={code} value={code}>
+                    {text}
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              <label key={name} className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-secondary">
+                {label}
+                <input
+                  className="form-control min-w-0"
+                  type={type}
+                  placeholder={placeholder}
+                  maxLength={maxLength}
+                  value={filters[name] || ""}
+                  onChange={(event) => setFilters({ ...filters, [name]: event.target.value })}
+                />
+              </label>
+            )
+          )}
+        </fieldset>
+      </Card>
+
       {hasUserFilter && (
         <div>
-          <Button type="button" variant="secondary" aria-pressed={timeline} onClick={() => setTimeline(!timeline)}>
-            User activity timeline
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            aria-pressed={timeline}
+            onClick={() => setTimeline(!timeline)}
+          >
+            {timeline ? "Show table view" : "User activity timeline"}
           </Button>
         </div>
       )}
+
       <Card className="min-w-0 overflow-hidden">
-        {rows.length > 0 && (
-          timeline && hasUserFilter
-            ? <AuditTimeline rows={rows} onSelect={setSelected} />
-            : <AuditTable rows={rows} onSelect={setSelected} />
-        )}
+        {rows.length > 0 &&
+          (timeline && hasUserFilter ? (
+            <AuditTimeline rows={rows} onSelect={setSelected} />
+          ) : (
+            <AuditTable rows={rows} onSelect={setSelected} />
+          ))}
         {!rows.length && !loading && !error && (
-          <p className="p-4 text-sm text-muted">No audit events.</p>
+          <p className="p-5 text-sm text-muted">No audit events.</p>
         )}
-        {loading && <p role="status" className="p-4 text-sm text-muted">Loading audit events…</p>}
+        {loading && <p role="status" className="p-5 text-sm text-muted">Loading audit events…</p>}
         {error && (
-          <div className="flex flex-wrap items-center gap-3 p-4">
-            <p role="alert" className="text-sm text-danger">{error}</p>
-            <Button type="button" variant="secondary" onClick={() => {
-              setError("");
-              setLoading(true);
-              setRetry((value) => value + 1);
-            }}>Retry</Button>
+          <div className="p-4">
+            <StatusBanner
+              tone="error"
+              message={error}
+              onRetry={() => {
+                setError("");
+                setLoading(true);
+                setRetry((value) => value + 1);
+              }}
+            />
           </div>
         )}
         {nextCursor && !loading && !error && (
-          <div className="p-4">
-            <Button type="button" variant="secondary" onClick={() => {
-              setLoading(true);
-              setCursor(nextCursor);
-            }}>Load older events</Button>
+          <div className="border-t border-line p-4">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setLoading(true);
+                setCursor(nextCursor);
+              }}
+            >
+              Load older events
+            </Button>
           </div>
         )}
       </Card>
+
       {selected && <AuditDetails row={selected} onClose={() => setSelected(null)} />}
-    </PageTransition>
+    </div>
   );
+
+  return embedded ? content : <PageTransition>{content}</PageTransition>;
 }

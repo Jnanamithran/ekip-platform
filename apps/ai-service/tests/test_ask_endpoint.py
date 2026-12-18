@@ -101,6 +101,7 @@ def test_data_source_introspection_enforces_host_policy_and_verified_tls(sql_ask
 def test_sql_ask_database_retry(
     sql_ask_client, monkeypatch, model_queries, expected_status
 ):
+    monkeypatch.setattr(main, 'classify_sql_intent', lambda *_args, **_kwargs: 'data_query')
     chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
     monkeypatch.setenv('SQL_MAX_ROWS', '2')
@@ -193,6 +194,7 @@ def test_sql_ask_database_retry(
     ],
 )
 def test_sql_ask_caps_database_query(sql_ask_client, monkeypatch, clause, expected_limit, expected_ids):
+    monkeypatch.setattr(main, 'classify_sql_intent', lambda *_args, **_kwargs: 'data_query')
     query = f'SELECT id FROM orders ORDER BY id{clause} OFFSET 1'
     chat = Mock(return_value={'message': {'content': query}})
     monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
@@ -266,6 +268,7 @@ def test_sql_ask_caps_database_query(sql_ask_client, monkeypatch, clause, expect
 def test_sql_ask_rejects_invalid_sql_requested_by_prompt_injection(
     sql_ask_client, monkeypatch, model_queries, expected_executions,
 ):
+    monkeypatch.setattr(main, 'classify_sql_intent', lambda *_args, **_kwargs: 'data_query')
     monkeypatch.delenv('SQL_MAX_ROWS', raising=False)
     monkeypatch.delenv('SQL_FEW_SHOT_EXAMPLES', raising=False)
     chat = Mock(side_effect=[{'message': {'content': sql}} for sql in model_queries])
@@ -325,6 +328,7 @@ def test_configured_sql_ask_requires_complete_tenant_scope(sql_ask_client, monke
     (frozenset(), 502),
 ])
 def test_sql_ask_filters_schema_by_grants(sql_ask_client, monkeypatch, granted_columns, status):
+    monkeypatch.setattr(main, 'classify_sql_intent', lambda *_args, **_kwargs: 'data_query')
     schema = {'tables': [
         {
             'name': 'orders',
@@ -417,6 +421,7 @@ def test_sql_result_summary_is_bounded():
     ids=['prompt-in-cell', 'sql-in-cell'],
 )
 def test_sql_ask_returns_injection_text_as_cell_data(sql_ask_client, monkeypatch, note):
+    monkeypatch.setattr(main, 'classify_sql_intent', lambda *_args, **_kwargs: 'data_query')
     monkeypatch.delenv('SQL_MAX_ROWS', raising=False)
     monkeypatch.delenv('SQL_FEW_SHOT_EXAMPLES', raising=False)
     rows = [{'note': note}]
@@ -457,11 +462,16 @@ def test_sql_ask_returns_injection_text_as_cell_data(sql_ask_client, monkeypatch
     ids=['at-cap', 'over-cap'],
 )
 def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, result_size, truncated):
-    sql = 'SELECT 1 AS "id"'
+    monkeypatch.setattr(main, 'classify_sql_intent', lambda *_args, **_kwargs: 'data_query')
+    sql = 'SELECT id FROM orders'
     monkeypatch.delenv('SQL_MAX_ROWS', raising=False)
     rows = [{'id': index} for index in range(result_size)]
     source = sql_query.SqlDataSource(
-        schema={'tables': []},
+        schema={'tables': [{
+            'name': 'orders',
+            'columns': [{'name': 'id', 'data_type': 'integer'}],
+        }]},
+        authorization_mode='DEDICATED_SOURCE',
         execute=lambda _sql, _params: SqlQueryResult(['id'], rows),
     )
     monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
@@ -473,7 +483,7 @@ def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, result_size, tr
 
     assert response.status_code == 200
     assert response.json() == {
-        'sql': f'{sql} LIMIT 1000',
+        'sql': 'SELECT "orders"."id" AS "id" FROM "public"."orders" AS "orders" LIMIT 1000',
         'columns': ['id'],
         'rows': rows[:100],
         'row_count': 100,
@@ -481,6 +491,109 @@ def test_sql_ask_caps_returned_rows(sql_ask_client, monkeypatch, result_size, tr
         'chart_hint': None,
         'summary': 'Returned 100 rows. The first row shows 0 for id.',
     }
+
+
+def test_sql_ask_intent_gate_handles_schema_and_chat_without_sql_generation(sql_ask_client, monkeypatch):
+    execute = Mock()
+    source = sql_query.SqlDataSource(
+        schema={
+            'tables': [
+                {'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}]},
+                {'name': 'secrets', 'columns': [{'name': 'token', 'data_type': 'text'}]},
+            ],
+        },
+        grants={('public', 'orders'): {'id'}},
+        authorization_mode='DEDICATED_SOURCE',
+        execute=execute,
+    )
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+
+    chat = Mock(return_value={'message': {'content': json.dumps({'intent': 'schema_question'})}})
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+
+    schema_resp = sql_ask_client.post('/sql/ask', json={
+        'question': 'What tables do I have access to?',
+        'data_source_id': 'orders',
+        'data_source_name': 'Sales DB',
+        'tenant': SQL_TENANT,
+    })
+    assert schema_resp.status_code == 200
+    body = schema_resp.json()
+    assert body['intent'] == 'schema_question'
+    assert body['sql'] is None
+    assert 'public.orders' in body['summary']
+    assert 'secrets' not in body['summary']
+    execute.assert_not_called()
+    assert chat.call_count == 1
+
+    chat_meta = Mock(side_effect=[
+        {'message': {'content': json.dumps({'intent': 'meta_or_chat'})}},
+        {'message': {'content': 'Your previous query had no matching table.'}},
+    ])
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat_meta)
+    meta_resp = sql_ask_client.post('/sql/ask', json={
+        'question': 'What do you mean by query rejected?',
+        'data_source_id': 'orders',
+        'tenant': SQL_TENANT,
+        'conversation_history': [
+            {'question': 'What u got?', 'error': 'NO_AUTHORIZED_TABLE'},
+        ],
+    })
+    assert meta_resp.status_code == 200
+    assert meta_resp.json()['intent'] == 'meta_or_chat'
+    assert meta_resp.json()['summary'] == 'Your previous query had no matching table.'
+    execute.assert_not_called()
+
+
+def test_sql_ask_returns_422_no_authorized_table_for_literal_select(sql_ask_client, monkeypatch):
+    monkeypatch.setattr(main, 'classify_sql_intent', lambda *_args, **_kwargs: 'data_query')
+    chat = Mock(return_value={'message': {'content': json.dumps({'sql': 'SELECT 200', 'cannot_answer_reason': None})}})
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    execute = Mock()
+    source = sql_query.SqlDataSource(
+        schema={'tables': [{'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}]}]},
+        authorization_mode='DEDICATED_SOURCE',
+        execute=execute,
+    )
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+
+    response = sql_ask_client.post('/sql/ask', json={
+        'question': 'Give me 200', 'data_source_id': 'orders', 'tenant': SQL_TENANT,
+    })
+
+    assert response.status_code == 422
+    assert response.json()['detail']['code'] == 'NO_AUTHORIZED_TABLE'
+    execute.assert_not_called()
+
+
+def test_sql_ask_returns_cannot_answer_reason_from_escape_hatch(sql_ask_client, monkeypatch):
+    monkeypatch.setattr(main, 'classify_sql_intent', lambda *_args, **_kwargs: 'data_query')
+    chat = Mock(return_value={
+        'message': {
+            'content': json.dumps({
+                'sql': None,
+                'cannot_answer_reason': 'No salary column exists in the authorized orders table.',
+            }),
+        },
+    })
+    monkeypatch.setattr(sql_query.OLLAMA_CLIENT, 'chat', chat)
+    execute = Mock()
+    source = sql_query.SqlDataSource(
+        schema={'tables': [{'name': 'orders', 'columns': [{'name': 'id', 'data_type': 'integer'}]}]},
+        authorization_mode='DEDICATED_SOURCE',
+        execute=execute,
+    )
+    monkeypatch.setitem(main.app.dependency_overrides, main.get_sql_data_source, lambda: source)
+
+    response = sql_ask_client.post('/sql/ask', json={
+        'question': 'What is the CEO salary?', 'data_source_id': 'orders', 'tenant': SQL_TENANT,
+    })
+
+    assert response.status_code == 200
+    assert response.json()['sql'] is None
+    assert response.json()['cannot_answer_reason'] == 'No salary column exists in the authorized orders table.'
+    assert response.json()['summary'] == 'No salary column exists in the authorized orders table.'
+    execute.assert_not_called()
 
 
 @pytest.mark.parametrize('field', ['question', 'data_source_id'])
