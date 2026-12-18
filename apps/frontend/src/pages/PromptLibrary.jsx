@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
@@ -6,6 +6,7 @@ import PageTransition from "../components/motion/PageTransition";
 import { useAuth } from "../lib/AuthContext";
 import { hasPermission } from "../lib/nav";
 import { createSavedPrompt, deleteSavedPrompt, getSavedPrompts, updateSavedPrompt } from "../lib/apiClient";
+import { promptCommand } from "../lib/promptCommand";
 
 const emptyDraft = { name: "", content: "", is_team: false };
 
@@ -20,6 +21,15 @@ export default function PromptLibrary() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const deleteDialog = useRef(null);
+
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const dialog = deleteDialog.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, [deleteTarget]);
 
   async function load() {
     try {
@@ -60,15 +70,16 @@ export default function PromptLibrary() {
     }
   }
 
-  async function remove(prompt) {
-    if (!window.confirm(`Delete “${prompt.name}”?`)) return;
+  async function remove() {
+    if (!deleteTarget) return;
     setError("");
     try {
-      await deleteSavedPrompt(prompt.id);
-      if (editingId === prompt.id) {
+      await deleteSavedPrompt(deleteTarget.id);
+      if (editingId === deleteTarget.id) {
         setEditingId("");
         setDraft(emptyDraft);
       }
+      setDeleteTarget(null);
       await load();
     } catch (err) {
       setError(err.message || "Could not delete prompt.");
@@ -84,7 +95,7 @@ export default function PromptLibrary() {
     <PageTransition className="page-stack max-w-5xl">
       <div className="page-heading">
         <h1 className="text-2xl font-semibold tracking-tight text-content">Prompt library</h1>
-        <p className="text-sm text-muted">Save reusable questions. Applying a prompt searches with your current permissions.</p>
+        <p className="text-sm text-muted">Save reusable questions. Type <code>/</code> in Ask and choose a command to reuse a prompt. Applying a prompt searches with your current permissions.</p>
       </div>
       {error && <p role="alert" className="notice notice-error">{error}</p>}
       {notice && <p role="status" className="notice">{notice}</p>}
@@ -119,17 +130,33 @@ export default function PromptLibrary() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="font-semibold text-content">{prompt.name}</h2>
+              <p className="mt-1 font-mono text-xs text-accent">{promptCommand(prompt.name)}</p>
               <p className="mt-1 text-xs text-muted">{prompt.is_team ? "Workspace prompt" : "Personal prompt"}</p>
             </div>
             <div className="flex gap-2">
               <Button type="button" variant="secondary" onClick={() => apply(prompt)}>Use prompt</Button>
               {prompt.can_manage && <Button type="button" variant="ghost" onClick={() => edit(prompt)}>Edit</Button>}
-              {prompt.can_manage && <Button type="button" variant="danger" onClick={() => remove(prompt)}>Delete</Button>}
+              {prompt.can_manage && <Button type="button" variant="danger" onClick={() => setDeleteTarget(prompt)}>Delete</Button>}
             </div>
           </div>
           <p className="whitespace-pre-wrap text-sm text-content">{prompt.content}</p>
         </Card>
       ))}
+      <dialog ref={deleteDialog} aria-labelledby="delete-prompt-title"
+        onCancel={(event) => { event.preventDefault(); setDeleteTarget(null); }}
+        className="w-[min(28rem,calc(100%-2rem))] rounded-xl border border-line bg-surface p-0 text-content shadow-xl backdrop:bg-overlay">
+        <form className="flex flex-col gap-4 p-5" onSubmit={(event) => { event.preventDefault(); remove(); }}>
+          <div>
+            <h2 id="delete-prompt-title" className="text-lg font-semibold">Delete saved prompt?</h2>
+            <p className="mt-2 text-sm text-muted">{deleteTarget?.name} will be removed from your prompt library.</p>
+          </div>
+          {error && <p role="alert" className="notice notice-error">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button type="submit" variant="danger">Delete prompt</Button>
+          </div>
+        </form>
+      </dialog>
     </PageTransition>
   );
 }

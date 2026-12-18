@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  askQuestion, askSql, branchConversation, classifyQuestionRoute, clearAnswerHistory, createConversation, deleteConversation,
+  askQuestion, askSql, branchConversation, classifyQuestionRoute, createConversation, deleteConversation,
   getAnswerHistory, getAskProgress,
-  getConversations, getQueryableDataSources, renameConversation,
+  getConversations, getQueryableDataSources, getSavedPrompts, renameConversation,
   getSharedConversation, getSharedConversations, shareConversation,
 } from "../lib/apiClient";
 import { useAuth } from "../lib/AuthContext";
@@ -15,6 +15,9 @@ import FadeIn from "../components/motion/FadeIn";
 import PageTransition from "../components/motion/PageTransition";
 import SqlAnswerResult from "../components/results/SqlAnswerResult";
 import Button from "../components/ui/Button";
+import ChatSidebar from "../components/chat/ChatSidebar";
+import ChatActionDialog from "../components/chat/ChatActionDialog";
+import { promptCommand } from "../lib/promptCommand";
 
 function mapHistoryEntry(entry) {
   const { id, query, result, rating } = entry;
@@ -70,6 +73,12 @@ export default function Ask() {
   const [history, setHistory] = useState([]);
   const [conversations, setConversations] = useState([]);
   const [conversationId, setConversationId] = useState("");
+  const [drafts, setDrafts] = useState({});
+  const [savedPrompts, setSavedPrompts] = useState([]);
+  const [dialogAction, setDialogAction] = useState(null);
+  const [dialogBusy, setDialogBusy] = useState(false);
+  const [dialogError, setDialogError] = useState("");
+  const [notice, setNotice] = useState("");
   const [branchSourceTurnId, setBranchSourceTurnId] = useState("");
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState("");
@@ -81,6 +90,7 @@ export default function Ask() {
   const [textPreview, setTextPreview] = useState(null);
   const [visualPreview, setVisualPreview] = useState(null);
   const latestMessageRef = useRef(null);
+  const activeConversationIdRef = useRef("");
   const autoRoute = sourceId === "auto";
   const database = canQueryData
     ? (autoRoute ? dataSources[0] : dataSources.find(({ id }) => id === sourceId))
@@ -89,6 +99,26 @@ export default function Ask() {
     query.trim() && conversationId && !(branchSourceTurnId && database) &&
       (autoRoute ? canSearchDocuments && canQueryData && database : database || (canSearchDocuments && !sourceId))
   );
+  const slashCommands = useMemo(() => {
+    if (!/^\/[^\s]*$/.test(query)) return [];
+    const typed = query.toLowerCase();
+    return savedPrompts.filter((prompt) => promptCommand(prompt.name).startsWith(typed));
+  }, [query, savedPrompts]);
+
+  function updateQuery(value) {
+    setQuery(value);
+    if (conversationId) setDrafts((current) => ({ ...current, [conversationId]: value }));
+  }
+
+  function applyPrompt(prompt) {
+    updateQuery(prompt.content);
+  }
+
+  function appendHistory(conversation, entry) {
+    if (activeConversationIdRef.current === conversation) {
+      setHistory((entries) => [...entries, entry]);
+    }
+  }
 
   useEffect(() => {
     const prompt = window.sessionStorage.getItem("ekip:ask-prompt");
@@ -104,6 +134,13 @@ export default function Ask() {
       try {
         const result = await getConversations();
         let owned = result.conversations;
+        const empty = owned.filter((item) => item._count?.answers === 0);
+        const staleEmpty = empty.slice(1);
+        if (staleEmpty.length) {
+          await Promise.all(staleEmpty.map(({ id }) => deleteConversation(id)));
+          const keepId = empty[0]?.id;
+          owned = owned.filter((item) => item._count?.answers !== 0 || item.id === keepId);
+        }
         if (!owned.length) {
           const created = await createConversation();
           owned = [created.conversation];
@@ -114,6 +151,7 @@ export default function Ask() {
         const available = [...owned, ...shared];
         if (!active) return;
         setConversations(available);
+        activeConversationIdRef.current = owned[0].id;
         setConversationId(owned[0].id);
         const saved = await getAnswerHistory(owned[0].id);
         if (active) setHistory(saved.entries.map(mapHistoryEntry));
@@ -127,6 +165,12 @@ export default function Ask() {
       active = false;
     };
   }, [canSearchDocuments]);
+
+  useEffect(() => {
+    let active = true;
+    getSavedPrompts().then(({ prompts }) => { if (active) setSavedPrompts(prompts); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!canQueryData) return;
@@ -181,68 +225,95 @@ export default function Ask() {
     if (!canSubmit) return;
     const question = { id: crypto.randomUUID(), query: query.trim() };
     const sourceTurnId = branchSourceTurnId;
-    setPending({ ...question, database, branching: Boolean(sourceTurnId) });
+    const activeConversation = conversations.find(({ id }) => id === conversationId);
+    if (activeConversation?.title === "New conversation") {
+      setConversations((items) => items.map((item) => item.id === conversationId
+        ? { ...item, title: question.query.trim().slice(0, 80) } : item));
+    }
+    setDrafts((current) => ({ ...current, [conversationId]: "" }));
+    setPending({ ...question, database, branching: Boolean(sourceTurnId), conversationId });
     setProcessingStage("Starting your search");
     setProgressError("");
     setQuery("");
 
+    let targetConversationId = conversationId;
+    let answerSaved = false;
     try {
-      let targetConversationId = conversationId;
       if (sourceTurnId) {
         const branched = await branchConversation(conversationId, sourceTurnId);
         targetConversationId = branched.conversation.id;
-        setConversations((items) => [branched.conversation, ...items]);
-        setConversationId(targetConversationId);
+        setConversations((items) => [{ ...branched.conversation, _count: { answers: 0 } }, ...items]);
+        if (activeConversationIdRef.current === conversationId) {
+          activeConversationIdRef.current = targetConversationId;
+          setConversationId(targetConversationId);
+        }
+        setPending((current) => current ? { ...current, conversationId: targetConversationId } : current);
         setBranchSourceTurnId("");
         const saved = await getAnswerHistory(targetConversationId);
-        setHistory(saved.entries.map(mapHistoryEntry));
+        if (activeConversationIdRef.current === targetConversationId) {
+          setHistory(saved.entries.map(mapHistoryEntry));
+        }
+        setConversations((items) => items.map((item) => item.id === targetConversationId
+          ? { ...item, _count: { answers: saved.entries.length } } : item));
       }
       if (autoRoute) {
-        setPending({ ...question, database, autoRoute: true });
+        setPending((current) => ({ ...current, database, autoRoute: true, conversationId: targetConversationId }));
         setProcessingStage("Choosing a source");
         const { route } = await classifyQuestionRoute(question.query);
         if (route === "documents") {
           const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim);
-          setHistory((entries) => [...entries, { ...question, id: result.history_id || question.id, result }]);
+          answerSaved = true;
+          appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result });
         } else if (route === "sql") {
           const sqlResult = await askSql(question.query, database.id, targetConversationId);
-          setHistory((entries) => [...entries, {
+          answerSaved = true;
+          appendHistory(targetConversationId, {
             ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
-          }]);
+          });
         } else {
           const [documents, sql] = await Promise.allSettled([
             askQuestion(question.query, question.id, targetConversationId, verifyClaim),
             askSql(question.query, database.id, targetConversationId),
           ]);
-          setHistory((entries) => [...entries, {
+          answerSaved = documents.status === "fulfilled" || sql.status === "fulfilled";
+          appendHistory(targetConversationId, {
             ...question,
             sourceName: `Documents and ${database.name}`,
             mixedResult: {
               documents: documents.status === "fulfilled" ? documents.value : { error: documents.reason?.message || "Document search failed." },
               sql: sql.status === "fulfilled" ? sql.value : { error: sqlErrorMessage(sql.reason || {}) },
             },
-          }]);
+          });
         }
       } else if (database) {
         const sqlResult = await askSql(question.query, database.id, targetConversationId);
-        setHistory((entries) => [...entries, {
+        answerSaved = true;
+        appendHistory(targetConversationId, {
           ...question, id: sqlResult.history_id || question.id, sourceName: database.name, sqlResult,
-        }]);
+        });
       } else {
         const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim);
-        setHistory((entries) => [...entries, { ...question, id: result.history_id || question.id, result }]);
+        answerSaved = true;
+        appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result });
       }
     } catch (err) {
       const error = database ? sqlErrorMessage(err) : err.message;
-      setHistory((entries) => [...entries, { ...question, sourceName: database?.name, result: { error } }]);
+      appendHistory(targetConversationId, { ...question, sourceName: database?.name, result: { error } });
     } finally {
+      if (answerSaved) {
+        setConversations((items) => items.map((item) => item.id === targetConversationId
+          ? { ...item, _count: { answers: (item._count?.answers || 0) + 1 } } : item));
+      }
       setPending(null);
     }
   }
 
   async function openConversation(id) {
-    if (clearing || pending || id === conversationId) return;
+    if (clearing || id === conversationId) return;
+    if (conversationId) setDrafts((current) => ({ ...current, [conversationId]: query }));
+    activeConversationIdRef.current = id;
     setConversationId(id);
+    setQuery(drafts[id] || "");
     setBranchSourceTurnId("");
     setHistoryLoading(true);
     setHistoryError("");
@@ -269,13 +340,22 @@ export default function Ask() {
   }
 
   async function newConversation() {
-    if (clearing || pending) return;
+    if (clearing) return;
+    const current = conversations.find(({ id }) => id === conversationId);
+    if (!pending && current && history.length === 0 && !query.trim() && current._count?.answers === 0) {
+      setBranchSourceTurnId("");
+      setHistory([]);
+      return;
+    }
     setClearing(true);
     setHistoryError("");
     try {
       const created = await createConversation();
-      setConversations((items) => [created.conversation, ...items]);
+      setConversations((items) => [{ ...created.conversation, _count: { answers: 0 } }, ...items]);
+      if (conversationId) setDrafts((items) => ({ ...items, [conversationId]: query }));
+      activeConversationIdRef.current = created.conversation.id;
       setConversationId(created.conversation.id);
+      setQuery("");
       setBranchSourceTurnId("");
       setHistory([]);
     } catch (err) {
@@ -285,86 +365,83 @@ export default function Ask() {
     }
   }
 
-  async function renameCurrentConversation() {
-    const current = conversations.find(({ id }) => id === conversationId);
-    if (!current || current.shared || clearing || pending) return;
-    const title = window.prompt("Conversation name", current.title);
-    if (title == null || !title.trim()) return;
-    setHistoryError("");
-    try {
-      const updated = await renameConversation(conversationId, title.trim());
-      setConversations((items) => items.map((item) => item.id === conversationId
-        ? { ...item, title: updated.title } : item));
-    } catch (err) {
-      setHistoryError(err.message);
-    }
+  function startChatAction(type, conversation) {
+    if (clearing || pending || !conversation || conversation.shared) return;
+    setDialogError("");
+    setDialogAction({ type, conversation });
   }
 
-  async function deleteCurrentConversation() {
-    if (clearing || pending || !conversationId || conversations.find(({ id }) => id === conversationId)?.shared) return;
-    if (!window.confirm("Delete this conversation and its saved turns? This cannot be undone.")) return;
-    setClearing(true);
-    setHistoryError("");
+  async function submitChatAction(value) {
+    if (!dialogAction || dialogBusy) return;
+    const { type, conversation } = dialogAction;
+    setDialogBusy(true);
+    setDialogError("");
     try {
-      await deleteConversation(conversationId);
-      const remaining = conversations.filter(({ id }) => id !== conversationId);
-      if (remaining.length) {
-        setConversations(remaining);
-        setConversationId(remaining[0].id);
-        setBranchSourceTurnId("");
-        const saved = await getAnswerHistory(remaining[0].id);
-        setHistory(saved.entries.map(mapHistoryEntry));
+      if (type === "rename") {
+        const updated = await renameConversation(conversation.id, value.trim());
+        setConversations((items) => items.map((item) => item.id === conversation.id
+          ? { ...item, title: updated.title } : item));
+      } else if (type === "share") {
+        await shareConversation(conversation.id, value.trim());
+        setNotice("Chat shared. Viewers will only see answers whose sources they can access.");
       } else {
-        const created = await createConversation();
-        setConversations([created.conversation]);
-        setConversationId(created.conversation.id);
-        setBranchSourceTurnId("");
-        setHistory([]);
+        await deleteConversation(conversation.id);
+        let remaining = conversations.filter(({ id }) => id !== conversation.id);
+        setDrafts((current) => { const next = { ...current }; delete next[conversation.id]; return next; });
+        if (conversation.id === conversationId) {
+          if (remaining.length) {
+            const next = remaining[0];
+            activeConversationIdRef.current = next.id;
+            setConversationId(next.id);
+            setQuery(drafts[next.id] || "");
+            const saved = next.shared
+              ? await getSharedConversation(next.id)
+              : await getAnswerHistory(next.id);
+            setHistory(next.shared
+              ? saved.turns.map((turn) => turn.withheld
+                ? { id: turn.id, query: "Restricted turn", result: { error: "This turn is hidden because one or more cited sources are not available to you." } }
+                : { id: turn.id, query: turn.query, result: { answer: turn.answer, sources: turn.sources, model: turn.model, has_answer: turn.has_answer } })
+              : saved.entries.map(mapHistoryEntry));
+          } else {
+            const created = await createConversation();
+            remaining = [{ ...created.conversation, _count: { answers: 0 } }];
+            activeConversationIdRef.current = created.conversation.id;
+            setConversationId(created.conversation.id);
+            setQuery("");
+            setHistory([]);
+          }
+        }
+        setConversations(remaining);
       }
-      setPreview(null);
-      setTextPreview(null);
-      setVisualPreview(null);
+      setDialogAction(null);
     } catch (err) {
-      setHistoryError(err.message);
+      setDialogError(err.message || "Could not complete this action.");
     } finally {
-      setClearing(false);
-    }
-  }
-
-  async function shareCurrentConversation() {
-    if (clearing || pending || !conversationId || conversations.find(({ id }) => id === conversationId)?.shared) return;
-    const email = window.prompt("Workspace member email");
-    if (!email?.trim()) return;
-    setHistoryError("");
-    try {
-      await shareConversation(conversationId, email.trim());
-      window.alert("Conversation shared. Each answer checks source access when opened.");
-    } catch (err) {
-      setHistoryError(err.message);
+      setDialogBusy(false);
     }
   }
 
   return (
-    <PageTransition className="page-stack min-h-full max-w-4xl">
+    <PageTransition className="flex min-h-full min-w-0 gap-4">
+      <ChatSidebar
+        conversations={conversations}
+        conversationId={conversationId}
+        disabled={clearing || historyLoading}
+        canShare={canSearchDocuments}
+        onNew={newConversation}
+        onOpen={openConversation}
+        onAction={startChatAction}
+      />
+      <div className="page-stack min-w-0 max-w-4xl flex-1 pb-36">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight text-content">Ask</h1>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="sr-only" htmlFor="conversation-select">Conversation</label>
-          <select id="conversation-select" className="form-control max-w-xs" value={conversationId}
-            disabled={clearing || historyLoading || !conversations.length}
-            onChange={(event) => openConversation(event.target.value)}>
-            {conversations.map((item) => <option key={item.id} value={item.id}>{item.shared ? `Shared: ${item.title}` : item.title}</option>)}
-          </select>
-          <Button type="button" variant="secondary" disabled={clearing || Boolean(pending)} onClick={newConversation}>New chat</Button>
-          <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading} onClick={renameCurrentConversation}>Rename</Button>
-          {canSearchDocuments && <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading || conversations.find(({ id }) => id === conversationId)?.shared} onClick={shareCurrentConversation}>Share</Button>}
-          <Button type="button" variant="secondary" disabled={clearing || Boolean(pending) || historyLoading} onClick={deleteCurrentConversation}>Delete chat</Button>
-        </div>
+        {conversations.find(({ id }) => id === conversationId)?.shared && <span className="text-sm text-muted">Shared chat</span>}
       </div>
 
       <div className="flex flex-col gap-6">
         {historyLoading && <p role="status" className="text-sm text-muted">Loading question history.</p>}
         {historyError && <p role="alert" className="notice notice-error">{historyError}</p>}
+        {notice && <p role="status" className="notice notice-success">{notice}</p>}
         {history.map((entry) => {
           const isSql = "sqlResult" in entry || "legacySqlAnswer" in entry;
           return (
@@ -427,7 +504,7 @@ export default function Ask() {
           );
         })}
 
-        {pending && (
+        {pending && pending.conversationId === conversationId && (
           <FadeIn className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4" aria-live="polite">
             <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">{pending.query}</p>
             <div className="flex items-center gap-2 text-sm text-muted">
@@ -439,7 +516,7 @@ export default function Ask() {
         )}
         <div ref={latestMessageRef} className="h-[calc(9rem+env(safe-area-inset-bottom))]" aria-hidden="true" />
       </div>
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 md:left-(--sidebar-width) lg:px-8">
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 md:left-[calc(var(--sidebar-width)+16rem)] lg:px-8">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -451,9 +528,15 @@ export default function Ask() {
             aria-label={verifyClaim && !database ? "Claim to verify" : "Question"}
             rows={2}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => updateQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                const exact = slashCommands.find((item) => promptCommand(item.name).toLowerCase() === query.toLowerCase());
+                if (exact) {
+                  e.preventDefault();
+                  applyPrompt(exact);
+                  return;
+                }
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();
               }
@@ -461,6 +544,18 @@ export default function Ask() {
             placeholder="Ask a question…"
             className="form-control w-full resize-none"
           />
+          {slashCommands.length > 0 && (
+            <div role="listbox" aria-label="Saved prompt commands" className="max-h-48 overflow-y-auto rounded-md border border-line bg-surface p-1 shadow-lg">
+              {slashCommands.map((prompt) => (
+                <button key={prompt.id} type="button" role="option" aria-selected="false"
+                  className="flex min-h-10 w-full items-center justify-between gap-3 rounded px-3 text-left text-sm hover:bg-subtle"
+                  onClick={() => applyPrompt(prompt)}>
+                  <span className="truncate font-mono text-accent">{promptCommand(prompt.name)}</span>
+                  <span className="truncate text-muted">{prompt.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {branchSourceTurnId && (
             <div className="flex items-center justify-between gap-3 text-xs text-muted">
               <p role="status">Asking will create a branch. The original conversation stays saved.</p>
@@ -505,6 +600,7 @@ export default function Ask() {
           )}
         </form>
       </div>
+      </div>
       {preview && (
         <PdfPreview
           documentId={preview.documentId}
@@ -528,6 +624,14 @@ export default function Ask() {
           onClose={() => setVisualPreview(null)}
         />
       )}
+      <ChatActionDialog
+        key={dialogAction ? `${dialogAction.type}-${dialogAction.conversation.id}` : "closed"}
+        action={dialogAction}
+        busy={dialogBusy}
+        error={dialogError}
+        onClose={() => setDialogAction(null)}
+        onSubmit={submitChatAction}
+      />
     </PageTransition>
   );
 }
