@@ -630,6 +630,54 @@ async function queryAnalytics(req, res) {
   }
 }
 
+async function retrievalAnalytics(req, res) {
+  try {
+    const DAYS = 7;
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const now = new Date();
+    const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const firstDayStart = todayStart - (DAYS - 1) * DAY_MS;
+    const departmentIds = manageableDepartmentIds(req.user);
+    const rows = await prisma.retrievalTrace.findMany({
+      where: {
+        org_id: req.user.org_id,
+        workspace_id: req.user.workspace_id,
+        created_at: { gte: new Date(firstDayStart), lt: new Date(todayStart + DAY_MS) },
+        ...(departmentIds && { department_id: { in: departmentIds } }),
+      },
+      select: { created_at: true, latency_ms: true, prompt_tokens: true, output_tokens: true },
+    });
+    const byDay = new Map();
+    for (let day = firstDayStart; day < todayStart + DAY_MS; day += DAY_MS) {
+      byDay.set(new Date(day).toISOString().slice(0, 10), {
+        date: new Date(day).toISOString().slice(0, 10), count: 0, latency_ms: 0,
+        prompt_tokens: 0, output_tokens: 0, token_counted: 0,
+      });
+    }
+    for (const row of rows) {
+      const day = byDay.get(row.created_at.toISOString().slice(0, 10));
+      if (!day) continue;
+      day.count += 1;
+      day.latency_ms += row.latency_ms;
+      if (row.prompt_tokens != null && row.output_tokens != null) {
+        day.prompt_tokens += row.prompt_tokens;
+        day.output_tokens += row.output_tokens;
+        day.token_counted += 1;
+      }
+    }
+    const data = [...byDay.values()].map(({ token_counted, ...day }) => ({
+      ...day,
+      avg_latency_ms: day.count ? Math.round(day.latency_ms / day.count) : 0,
+      prompt_tokens: token_counted ? day.prompt_tokens : null,
+      output_tokens: token_counted ? day.output_tokens : null,
+    }));
+    return res.set('Cache-Control', 'no-store').json({ data });
+  } catch (error) {
+    logInternalError('[admin] retrieval analytics failed', error);
+    return res.status(500).json({ error: 'Failed to load retrieval analytics' });
+  }
+}
+
 // GET /admin/departments
 async function listDepartments(req, res) {
   try {
@@ -1075,4 +1123,5 @@ module.exports = {
   updateDepartment,
   deleteDepartment,
   queryAnalytics,
+  retrievalAnalytics,
 };
