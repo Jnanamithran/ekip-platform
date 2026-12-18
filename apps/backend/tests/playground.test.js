@@ -11,6 +11,12 @@ const mockPrisma = {
   department: { findFirst: jest.fn(), findMany: jest.fn() },
   organizationRole: { findFirst: jest.fn(), findMany: jest.fn() },
   document: { findMany: jest.fn() },
+  retrievalTrace: {
+    deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    create: jest.fn().mockResolvedValue({ id: 'trace-1' }),
+    findMany: jest.fn().mockResolvedValue([]),
+    findFirst: jest.fn(),
+  },
 };
 jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockPrisma) }));
 jest.mock('axios');
@@ -51,6 +57,10 @@ beforeEach(() => {
   mockPrisma.organizationRole.findFirst.mockResolvedValue(ROLE);
   mockPrisma.department.findFirst.mockResolvedValue({ id: 'operations' });
   mockPrisma.document.findMany.mockResolvedValue([{ id: 'allowed', access_version: 2 }]);
+  mockPrisma.retrievalTrace.deleteMany.mockResolvedValue({ count: 0 });
+  mockPrisma.retrievalTrace.create.mockResolvedValue({ id: 'trace-1' });
+  mockPrisma.retrievalTrace.deleteMany.mockResolvedValue({ count: 0 });
+  mockPrisma.retrievalTrace.create.mockResolvedValue({ id: 'trace-1' });
 });
 
 test('requires document search and a dedicated playground grant on all endpoints', async () => {
