@@ -141,6 +141,7 @@ class AskRequest(BaseModel):
     token: Optional[str] = None
     request_id: str
     versioned_search: bool = False
+    verify_claim: bool = False
 
 
 class PlaygroundRequest(BaseModel):
@@ -177,6 +178,7 @@ class AskResponse(BaseModel):
     model: str
     has_answer: bool
     conflict: bool = False
+    claim_status: str | None = None
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
 
@@ -434,7 +436,9 @@ def has_visual_docs(rbac_dict: dict) -> bool:
     return False
 
 
-async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_id: str) -> dict:
+async def run_text_pipeline(
+    query: str, rbac: RBACContext, token: str, request_id: str, verify_claim: bool = False,
+) -> dict:
     """Run the text RAG pipeline and return a normalized result dict."""
 
     async def update_search(stage: str):
@@ -470,9 +474,9 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
 
     # --- Step 7: cross-encoder rerank ---
     # CPU-bound model inference — offload so the event loop stays free.
-    reranked = await asyncio.to_thread(rerank, query=query, chunks=chunks, top_n=4)
+    reranked = await asyncio.to_thread(rerank, query=query, chunks=chunks, top_n=8 if verify_claim else 4)
     reranked = [chunk for chunk in reranked if getattr(chunk, 'source', None) != 'reranked' or chunk.score >= 0]
-    await update_search('Drafting an answer from the selected passages')
+    await update_search('Checking the submitted claim' if verify_claim else 'Drafting an answer from the selected passages')
     latest_versions = await authorize_chunks(reranked + list(dependencies.values()))
     if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in dependencies):
         raise HTTPException(409, 'Document supersession changed. Run the query again.')
@@ -494,10 +498,11 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         generate_answer,
         query=query,
         chunks=reranked,
+        verify_claim=verify_claim,
     )
 
     # --- Step 9: citation extraction ---
-    await update_search('Checking the answer and its source citations')
+    await update_search('Checking the claim and its source citations' if verify_claim else 'Checking the answer and its source citations')
     cited = extract_citations(generation_result, query)
 
     # Map citations to the frontend shape (AnswerResult.jsx / CitationTab.jsx)
@@ -522,6 +527,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         'model': cited.model,
         'has_answer': cited.has_answer,
         'conflict': getattr(cited, 'conflict', False),
+        **({'claim_status': generation_result.claim_status or 'not_found'} if verify_claim else {}),
         'pipeline': 'text',
         'context_document_versions': context_versions,
     }
@@ -692,6 +698,10 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
         'allowed_role_ids': allowed_role_ids,
         **({'index_scope': index_scope} if index_scope else {}),
     }
+
+    if req.verify_claim:
+        result = await run_text_pipeline(req.query, rbac, req.token, req.request_id, verify_claim=True)
+        return AskResponse(**result)
 
     visual_available = await asyncio.to_thread(has_visual_docs, rbac_dict)
     if visual_available:
