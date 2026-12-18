@@ -44,7 +44,9 @@ def _scope_conditions(rbac: RBACContext, *, check_grants: bool = True) -> list[F
     return conditions
 
 
-def build_access_filter(rbac: RBACContext, within: RBACContext | None = None) -> Filter:
+def build_access_filter(
+    rbac: RBACContext, within: RBACContext | None = None, document_ids: list[str] | None = None,
+) -> Filter:
     scope = rbac.index_scope
     have_grants = scope is not None and (within is None or scope.grants is not None)
     conditions = _scope_conditions(rbac, check_grants=not have_grants)
@@ -59,6 +61,8 @@ def build_access_filter(rbac: RBACContext, within: RBACContext | None = None) ->
                    and scope.grants[doc_id].department_id in departments
                    and roles.intersection(scope.grants[doc_id].role_ids)]
         conditions.append(FieldCondition(key="document_id", match=MatchAny(any=ids)))
+    if document_ids is not None:
+        conditions.append(FieldCondition(key="document_id", match=MatchAny(any=document_ids)))
     return Filter(
         must=conditions,
         must_not=[
@@ -69,11 +73,11 @@ def build_access_filter(rbac: RBACContext, within: RBACContext | None = None) ->
 
 
 def fetch_authorized_chunks(
-    rbac: RBACContext, *, within: RBACContext | None = None,
+    rbac: RBACContext, *, within: RBACContext | None = None, document_ids: list[str] | None = None,
 ) -> List[Dict[str, Any]]:
     """Return chunk payloads inside every supplied access scope."""
     client = get_client()
-    query_filter = build_access_filter(rbac, within)
+    query_filter = build_access_filter(rbac, within, document_ids)
 
     authorized = []
     next_page_offset = None
