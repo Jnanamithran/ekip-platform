@@ -234,6 +234,20 @@ export async function branchConversation(conversationId, turnId) {
     });
 }
 
+export async function shareConversation(conversationId, viewerEmail) {
+    return apiFetch('/ai/conversations/' + encodeURIComponent(conversationId) + '/shares', {
+        method: 'POST', body: JSON.stringify({ viewer_email: viewerEmail }),
+    });
+}
+
+export async function getSharedConversations() {
+    return apiFetch('/ai/shared-conversations');
+}
+
+export async function getSharedConversation(conversationId) {
+    return apiFetch('/ai/shared-conversations/' + encodeURIComponent(conversationId));
+}
+
 export async function clearAnswerHistory() {
     return apiFetch('/ai/history', { method: 'DELETE' });
 }
