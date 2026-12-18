@@ -118,6 +118,64 @@ def test_text_pdf_keeps_extracted_text_without_calling_ocr(text_pdf, monkeypatch
     assert result.warning is None
 
 
+def test_pdf_extracts_markdown_table_with_page_and_bbox_source_location(tmp_path, monkeypatch):
+    path = tmp_path / "table.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((50, 35), "Quarterly inventory")
+        x_edges = [50, 200, 330]
+        y_edges = [60, 95, 130, 165]
+        for x in x_edges:
+            page.draw_line((x, y_edges[0]), (x, y_edges[-1]))
+        for y in y_edges:
+            page.draw_line((x_edges[0], y), (x_edges[-1], y))
+        values = [
+            ["Item", "Count"],
+            ["Bolts", "12"],
+            ["Nuts", "18"],
+        ]
+        for row_index, row in enumerate(values):
+            for column_index, value in enumerate(row):
+                page.insert_text((x_edges[column_index] + 8, y_edges[row_index] + 23), value)
+        page.insert_text((50, 195), "Stock count verified.")
+        doc.save(path)
+
+    monkeypatch.setattr(pdf_parser, "try_ocr_page", lambda *_args, **_kwargs: "")
+    result = parse_pdf(str(path), "table.pdf")
+
+    assert len(result.pages[0].tables) == 1
+    table = result.pages[0].tables[0]
+    assert table.rows == [["Item", "Count"], ["Bolts", "12"], ["Nuts", "18"]]
+    assert table.bbox[0] <= 50 and table.bbox[1] <= 60
+    assert "Table 1 (page 1, bbox:" in result.pages[0].text
+    assert "| Item | Count |" in result.pages[0].text
+    assert "Quarterly inventory" in result.pages[0].text
+    assert "Stock count verified." in result.pages[0].text
+
+
+def test_pdf_table_extraction_keeps_nonpainting_cell_text_out(tmp_path, monkeypatch):
+    path = tmp_path / "hidden-table-text.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        x_edges = [50, 200, 330]
+        y_edges = [60, 100, 140]
+        for x in x_edges:
+            page.draw_line((x, y_edges[0]), (x, y_edges[-1]))
+        for y in y_edges:
+            page.draw_line((x_edges[0], y), (x_edges[-1], y))
+        page.insert_text((60, 85), "Item")
+        page.insert_text((210, 85), "Value")
+        page.insert_text((60, 125), "Visible item")
+        page.insert_text((210, 125), "SECRET-CANARY", render_mode=3)
+        doc.save(path)
+
+    monkeypatch.setattr(pdf_parser, "try_ocr_page", lambda *_args, **_kwargs: "")
+    result = parse_pdf(str(path), "hidden-table-text.pdf")
+
+    assert result.pages[0].tables
+    assert "SECRET-CANARY" not in result.pages[0].text
+
+
 @pytest.mark.parametrize("fail_extraction", [False, True], ids=["success", "error"])
 def test_parse_pdf_closes_document(text_pdf, monkeypatch, fail_extraction):
     doc = pymupdf.open(text_pdf)
