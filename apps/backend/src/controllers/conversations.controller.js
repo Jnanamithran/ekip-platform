@@ -18,7 +18,10 @@ async function list(req, res) {
     const conversations = await prisma.aiConversation.findMany({
       where: scope(req),
       orderBy: [{ updated_at: 'desc' }, { created_at: 'desc' }],
-      select: { id: true, title: true, created_at: true, updated_at: true },
+      select: {
+        id: true, title: true, created_at: true, updated_at: true,
+        _count: { select: { answers: true } },
+      },
     });
     return res.json({ conversations });
   } catch (err) {
@@ -33,7 +36,10 @@ async function create(req, res) {
   try {
     const conversation = await prisma.aiConversation.create({
       data: { ...scope(req), title: title || 'New conversation' },
-      select: { id: true, title: true, created_at: true, updated_at: true },
+      select: {
+        id: true, title: true, created_at: true, updated_at: true,
+        _count: { select: { answers: true } },
+      },
     });
     return res.status(201).json({ conversation });
   } catch (err) {

@@ -59,8 +59,14 @@ async function touchConversation(req, conversationId, question) {
   const title = question.trim().slice(0, 80);
   await prisma.aiConversation.updateMany({
     where: { id: conversationId, user_id: req.user.user_id },
-    data: { updated_at: new Date(), ...(title && { title }) },
+    data: { updated_at: new Date() },
   });
+  if (title) {
+    await prisma.aiConversation.updateMany({
+      where: { id: conversationId, user_id: req.user.user_id, title: 'New conversation' },
+      data: { title },
+    });
+  }
 }
 
 const DOCUMENT_MIME_TYPES = {
