@@ -5,13 +5,16 @@ Extracts text per page and flags documents that are likely scanned
 """
 
 import os
+import logging
+import re
 
 import pymupdf  # PyMuPDF
 import numpy as np
-from ..schema import IngestResult, PageContent, FileType
+from ..schema import ExtractedTable, IngestResult, PageContent, FileType
 
 # A page with fewer native text characters may be a scan.
 SCANNED_DOC_CHAR_THRESHOLD = 20
+logger = logging.getLogger(__name__)
 
 # ── EasyOCR fallback (lazy singleton) ────────────────────────────────────────
 # easyocr.Reader loads ~100MB of detection + recognition model weights, so it
@@ -88,7 +91,7 @@ def try_ocr_page(pdf_path: str, page_num: int, doc=None) -> str:
         return ""
 
 
-def _visible_page_text(page) -> tuple[str, bool]:
+def _visible_page_text(page, excluded_regions=()) -> tuple[str, bool]:
     text = page.get_text("text").strip()
     if not text:
         return text, False
@@ -98,7 +101,7 @@ def _visible_page_text(page) -> tuple[str, bool]:
         glyphs = hidden if span["type"] == 3 or span["opacity"] == 0 else visible
         glyphs.update((round(x, 2), round(y, 2), code) for code, _, (x, y), _ in span["chars"])
     invisible = hidden - visible
-    if not invisible:
+    if not invisible and not excluded_regions:
         return text, False
 
     # Match native text to the paint trace by glyph and origin. Keep glyphs
@@ -112,11 +115,60 @@ def _visible_page_text(page) -> tuple[str, bool]:
                 for glyph in span["chars"]:
                     char = glyph["c"]
                     x, y = glyph["origin"]
-                    if len(char) != 1 or (round(x, 2), round(y, 2), ord(char)) not in invisible:
+                    point = pymupdf.Point(x, y)
+                    in_excluded_region = any(pymupdf.Rect(region).contains(point) for region in excluded_regions)
+                    is_invisible = len(char) == 1 and (round(x, 2), round(y, 2), ord(char)) in invisible
+                    if not in_excluded_region and not is_invisible:
                         kept.append(char)
             if kept:
                 lines.append("".join(kept))
-    return "\n".join(lines).strip(), True
+    return "\n".join(lines).strip(), bool(invisible)
+
+
+def _markdown_table(rows: list[list[str]]) -> str:
+    normalized = [[cell.replace("|", "\\|").replace("\n", " ").strip() for cell in row] for row in rows]
+    width = max((len(row) for row in normalized), default=0)
+    if not width:
+        return ""
+    normalized = [row + [""] * (width - len(row)) for row in normalized]
+    header = normalized[0]
+    body = normalized[1:]
+    lines = ["| " + " | ".join(header) + " |", "| " + " | ".join("---" for _ in header) + " |"]
+    lines.extend("| " + " | ".join(row) + " |" for row in body)
+    return "\n".join(lines)
+
+
+def _extract_tables(page, page_num: int, visible_text: str) -> list[ExtractedTable]:
+    try:
+        finder = page.find_tables()
+    except Exception as exc:
+        logger.warning("Table detection failed on PDF page %s (%s)", page_num, type(exc).__name__)
+        return []
+
+    tables = []
+    visible_tokens = set(re.findall(r"\w+", visible_text.casefold()))
+    for table_index, table in enumerate(finder.tables, start=1):
+        try:
+            rows = [["" if cell is None else str(cell).strip() for cell in row] for row in table.extract()]
+            # Table extraction reads the PDF text layer; omit cells containing glyphs
+            # that the visible-text filter removed (for example, nonpainting text).
+            rows = [
+                [cell if all(token in visible_tokens for token in re.findall(r"\w+", cell.casefold())) else ""
+                 for cell in row]
+                for row in rows
+            ]
+            rows = [row for row in rows if any(cell for cell in row)]
+            markdown = _markdown_table(rows)
+            if rows and markdown:
+                tables.append(ExtractedTable(
+                    table_index=table_index,
+                    rows=rows,
+                    markdown=markdown,
+                    bbox=[round(float(value), 2) for value in table.bbox],
+                ))
+        except Exception as exc:
+            logger.warning("Table extraction failed on PDF page %s (%s)", page_num, type(exc).__name__)
+    return tables
 
 
 def parse_pdf(file_path: str, filename: str) -> IngestResult:
@@ -133,12 +185,25 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
         for page_num, page in enumerate(doc, start=1):
             routing_method = "text"
             routing_warning = None
+            tables = []
             try:
-                text, hidden_on_page = _visible_page_text(page)
+                visible_text, hidden_on_page = _visible_page_text(page)
+                tables = _extract_tables(page, page_num, visible_text)
+                text = (
+                    _visible_page_text(page, [table.bbox for table in tables])[0]
+                    if tables else visible_text
+                )
                 hidden_text |= hidden_on_page
                 has_page_content = bool(page.get_bboxlog())
+                if tables:
+                    table_text = "\n\n".join(
+                        f"Table {table.table_index} (page {page_num}, bbox: {', '.join(map(str, table.bbox))})\n{table.markdown}"
+                        for table in tables
+                    )
+                    text = "\n\n".join(part for part in (text, table_text) if part)
             except Exception:
                 text = ""
+                tables = []
                 has_page_content = True
                 routing_method = "visual"
                 routing_warning = "Page text extraction failed; visual indexing selected."
@@ -166,6 +231,7 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
                 text=text,
                 routing_method=routing_method,
                 routing_warning=routing_warning,
+                tables=tables,
             ))
     finally:
         doc.close()

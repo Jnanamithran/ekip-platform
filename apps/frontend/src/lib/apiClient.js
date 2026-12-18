@@ -352,7 +352,15 @@ export function getDocumentsPage(cursor, filters = {}, signal) {
     if (filters.q) query.set('q', filters.q);
     if (filters.status) query.set('status', filters.status);
     if (filters.sort) query.set('sort', filters.sort);
+    if (filters.limit) query.set('limit', filters.limit);
     return apiFetch('/ai/documents' + (query.size ? '?' + query : ''), { signal });
+}
+
+export async function compareDocuments(documentIds, query) {
+    return apiFetch('/ai/compare', {
+        method: 'POST',
+        body: JSON.stringify({ document_ids: documentIds, query }),
+    });
 }
 
 export function getDocumentVersions(id) {
@@ -406,6 +414,11 @@ export function updateDocumentFolderAccess(id, allowedRoleIds) {
 /** Response: { data: [{ date: 'YYYY-MM-DD' (UTC), count }] }, 7 days, oldest first */
 export async function getQueryAnalytics() {
     return apiFetch('/admin/analytics/queries');
+}
+
+/** Daily retrieval trace volume, latency, and generation token counts for the last 7 days. */
+export async function getRetrievalAnalytics() {
+    return apiFetch('/admin/analytics/retrieval');
 }
 
 // ---------------------------------------------------------------------------

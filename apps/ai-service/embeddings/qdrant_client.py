@@ -20,6 +20,13 @@ COLLECTION_NAME = "ekip_documents"
 QDRANT_TIMEOUT = float(os.getenv("QDRANT_TIMEOUT", "5.0"))
 QDRANT_WRITE_TIMEOUT = float(os.getenv("QDRANT_WRITE_TIMEOUT", "60"))
 QDRANT_MAX_RETRIES = int(os.getenv("QDRANT_MAX_RETRIES", "2"))
+RBAC_PAYLOAD_INDEXES = {
+    "org_id": PayloadSchemaType.KEYWORD,
+    "workspace_id": PayloadSchemaType.KEYWORD,
+    "department_id": PayloadSchemaType.KEYWORD,
+    "allowed_role_ids": PayloadSchemaType.KEYWORD,
+    "document_id": PayloadSchemaType.KEYWORD,
+}
 
 _client: QdrantClient | None = None
 _write_client: QdrantClient | None = None
@@ -75,15 +82,12 @@ def ensure_collection() -> None:
             vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE),
         )
 
-        # RBAC payload indexes — filtering happens BEFORE retrieval on
-        # every single query, so these must be indexed, not scanned.
-        for field, schema_type in [
-            ("org_id", PayloadSchemaType.KEYWORD),
-            ("workspace_id", PayloadSchemaType.KEYWORD),
-            ("department_id", PayloadSchemaType.KEYWORD),
-            ("allowed_role_ids", PayloadSchemaType.KEYWORD),
-            ("document_id", PayloadSchemaType.KEYWORD),
-        ]:
+    client = get_write_client()
+    existing_payload_indexes = set(get_client().get_collection(COLLECTION_NAME).payload_schema)
+    # Repair existing collections too; installations created before these
+    # indexes existed must not keep scanning tenant and role filters.
+    for field, schema_type in RBAC_PAYLOAD_INDEXES.items():
+        if field not in existing_payload_indexes:
             client.create_payload_index(
                 collection_name=COLLECTION_NAME,
                 field_name=field,

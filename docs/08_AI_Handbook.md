@@ -65,9 +65,29 @@ indexing. Pages with little native text try EasyOCR first; only unresolved
 pages go to ColPali. The ingest response returns page route and outcome, and
 the document stage records a compact per-page routing summary.
 
+PDF tables are extracted into cell rows and Markdown. Each table records its
+page and PDF point-space bounding box; table text is removed from the prose
+before the Markdown representation is added. PDF parsing runs inside the
+persistent ingestion job and on a worker thread. The optional PyMuPDF/Docling
+fidelity, speed, and memory harness is in
+`apps/ai-service/benchmarks/table_extraction/`.
+
 Content is split into word-based chunks without crossing page boundaries.
-Chunks are embedded and stored in the `ekip_documents` Qdrant collection with
-citation metadata and access-control payload fields.
+The `llama3.2:3b` model generates a short context line for each chunk using
+nearby text from the same page. Dense embeddings, BM25 and reranking use the
+context line with the chunk. Qdrant keeps the original chunk separately for
+citations and answer verification. Context is retrieval metadata, not answer
+evidence. Context generation failures leave that chunk indexed without added
+context. Reranker passage input is capped at 512 tokens with the model tokenizer;
+context is trimmed first, then source text only when it exceeds the limit.
+Ingestion logs report context generation time, model token counts, and failures.
+Contextual retrieval is experimental and disabled by default. Enable it with
+`CONTEXTUAL_RETRIEVAL_ENABLED=true`. Set `CONTEXTUALIZATION_MODEL` to select
+another local Ollama model. The initial live comparison did not show a reliable
+quality gain; see the [benchmark notes](../apps/ai-service/benchmarks/contextual_retrieval/README.md).
+
+Chunks are stored in the `ekip_documents` Qdrant collection with citation
+metadata and access-control payload fields.
 
 PDF extraction omits nonpainting and fully transparent text. DOCX extraction respects hidden runs and their styles. XLSX extraction skips hidden sheets, rows, columns, and values with the hide-all number format. Ingestion reports these omissions and removes recognizable model-directed instructions while retaining normal document procedures. Re-index previously uploaded files to apply parser-level filtering to their stored chunks.
 
@@ -88,6 +108,11 @@ The `/ask` flow:
 4. Reranks candidates with a cross-encoder.
 5. Asks Ollama to select exact supporting quotations from the retrieved context.
 6. Extracts source markers into document/page citations.
+
+Sparse retrieval still uses per-query `rank_bm25` over authorized chunks. The
+Qdrant 1.20.0 persistent BM25 and native sparse-vector comparison is isolated
+in `apps/ai-service/benchmarks/sparse_index/`; production retrieval stays on
+the current path until that evaluation and its access-lifecycle checks pass.
 
 The text service returns only quotations that the backend can verify are
 present in the retrieved chunks; malformed or unsupported quotations produce
@@ -171,8 +196,9 @@ document access versions on cache hits, including every context document.
 | `ekip_visual_documents` | Visual pages indexed before MaxSim | One 128-dimensional vector |
 
 Collections are created by their respective embedding services as needed.
-Payload indexes support access filters and document operations. Qdrant data is
-persisted by the Compose volume in the Docker setup.
+Keyword payload indexes support tenant, workspace, department, role, and
+document filters. Startup creates missing indexes on existing collections.
+Qdrant data is persisted by the Compose volume in the Docker setup.
 
 Visual search ranks new pages by Qdrant MaxSim. It divides the sum of the
 best per-query-token cosine matches by the query token count for reporting.
@@ -255,6 +281,8 @@ page-image previews.
 | --- | --- | --- |
 | `QDRANT_URL` | `http://localhost:6333` | Qdrant service URL |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama service URL |
+| `CONTEXTUALIZATION_MODEL` | `llama3.2:3b` | Local model used to generate one retrieval context line per chunk |
+| `CONTEXTUAL_RETRIEVAL_ENABLED` | `false` | Generate and index contextual retrieval text during ingestion |
 | `BACKEND_URL` | `http://localhost:5000` | Progress callback target |
 | `VISUAL_SERVICE_URL` | `http://localhost:8001` | Optional visual-service URL |
 | `AI_SERVICE_API_KEY` | private shared value | Authenticates backend-to-AI and text-to-visual requests |
