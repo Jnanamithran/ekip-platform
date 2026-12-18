@@ -38,6 +38,7 @@ def _dense_search(
     top_k: int,
     *,
     within: RBACContext | None = None,
+    document_ids: list[str] | None = None,
 ) -> List[RetrievedChunk]:
     """
     Embed the query and search Qdrant with an RBAC filter.
@@ -53,7 +54,7 @@ def _dense_search(
         client.search,
         collection_name = COLLECTION_NAME,
         query_vector    = query_vector,
-        query_filter    = build_access_filter(rbac, within),
+        query_filter    = build_access_filter(rbac, within, document_ids),
         limit           = top_k,
         with_payload    = True,
     )
@@ -84,13 +85,14 @@ def sparse_retrieve(
     top_k: int = 10,
     *,
     within: RBACContext | None = None,
+    document_ids: list[str] | None = None,
 ) -> List[RetrievedChunk]:
     """
     Steps 4 + 5: RBAC filter → BM25 keyword search.
     Kept as a standalone function for the v0.1 demo and ablation testing.
     Not the primary retrieval path from v0.2 onwards.
     """
-    authorized_chunks = fetch_authorized_chunks(rbac, within=within)
+    authorized_chunks = fetch_authorized_chunks(rbac, within=within, document_ids=document_ids)
     return bm25_search(query, authorized_chunks, top_k=top_k)
 
 
@@ -101,6 +103,7 @@ def hybrid_retrieve(
     rrf_candidate_k: int = 20,
     *,
     within: RBACContext | None = None,
+    document_ids: list[str] | None = None,
 ) -> List[RetrievedChunk]:
     """
     Step 6: Hybrid retrieval via Reciprocal Rank Fusion.
@@ -126,7 +129,11 @@ def hybrid_retrieve(
     # BM25 re-enforces RBAC by only scoring against fetch_authorized_chunks output.
     # Both paths are independently correct — RRF just merges their rankings.
 
-    extra_scope = {"within": within} if within is not None else {}
+    extra_scope = {}
+    if within is not None:
+        extra_scope["within"] = within
+    if document_ids is not None:
+        extra_scope["document_ids"] = document_ids
     with ThreadPoolExecutor(max_workers=2) as executor:
         dense_future = executor.submit(_dense_search, query, rbac, rrf_candidate_k, **extra_scope)
         sparse_future = executor.submit(sparse_retrieve, query, rbac, rrf_candidate_k, **extra_scope)
