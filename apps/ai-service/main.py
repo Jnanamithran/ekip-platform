@@ -182,6 +182,7 @@ class AskResponse(BaseModel):
     model: str
     has_answer: bool
     conflict: bool = False
+    unsupported_sentences: list[str] = Field(default_factory=list)
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
 
@@ -573,6 +574,7 @@ async def run_text_pipeline(query: str, rbac: RBACContext, token: str, request_i
         'model': cited.model,
         'has_answer': cited.has_answer,
         'conflict': getattr(cited, 'conflict', False),
+        'unsupported_sentences': cited.unsupported_sentences,
         'pipeline': 'text',
         'context_document_versions': context_versions,
     }
