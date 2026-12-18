@@ -54,6 +54,8 @@ class GenerationResult:
     context_chunks: List[RetrievedChunk]
     prompt: str
     conflict: bool = False
+    prompt_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 def _build_prompt(
@@ -183,6 +185,7 @@ def generate_answer(
     evidence = _quantity_conflict(query, context_chunks, excerpts)
     conflict = bool(evidence)
     prompt = ""
+    response = None
     if not conflict:
         prompt = _build_prompt(query, context_chunks, excerpts, parent_contexts)
         response = OLLAMA_CLIENT.chat(
@@ -225,6 +228,8 @@ def generate_answer(
         context_chunks=context_chunks,
         prompt=prompt,
         conflict=conflict,
+        prompt_tokens=response.get("prompt_eval_count") if response else None,
+        output_tokens=response.get("eval_count") if response else None,
     )
 
 
