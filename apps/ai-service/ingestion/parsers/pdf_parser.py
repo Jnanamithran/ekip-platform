@@ -66,7 +66,10 @@ def _get_ocr_reader(gpu: bool | None = None):
     if _ocr_reader is None:
         import easyocr
         gpu = False if gpu is None else gpu
-        _ocr_reader = easyocr.Reader(["en"], gpu=gpu, verbose=False)
+        _ocr_reader = easyocr.Reader(
+            ["en"], gpu=gpu, verbose=False,
+            **({"download_enabled": False} if os.getenv("EKIP_OFFLINE") == "1" else {}),
+        )
     return _ocr_reader
 
 

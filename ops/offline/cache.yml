@@ -1,0 +1,15 @@
+services:
+  ai-service:
+    image: ekip-offline/text:bundle
+    environment:
+      FASTEMBED_CACHE_PATH: /mnt/hf-cache/fastembed
+      EASYOCR_MODULE_PATH: /mnt/hf-cache/easyocr
+      TIKTOKEN_CACHE_DIR: /mnt/hf-cache/tiktoken
+  ai-service-visual:
+    image: ekip-offline/visual:bundle
+  backend:
+    image: ekip-offline/backend:bundle
+  migrate:
+    image: ekip-offline/migrate:bundle
+  frontend:
+    image: ekip-offline/frontend:bundle

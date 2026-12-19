@@ -1,0 +1,4 @@
+services:
+  ai-service:
+    environment:
+      VISUAL_ENABLED: "true"

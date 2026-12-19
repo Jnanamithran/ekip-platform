@@ -137,6 +137,7 @@ def health():
 # ---------------------------------------------------------------------------
 
 VISUAL_COLLECTIONS = ("ekip_visual_documents_maxsim", "ekip_visual_documents")
+VISUAL_ENABLED = os.getenv("VISUAL_ENABLED", "true").lower() == "true"
 VISUAL_SERVICE_URL = os.getenv("VISUAL_SERVICE_URL", "http://ai-service-visual:8001")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
 # A visual request must not hold a normal Ask request for 30 minutes. Keep a
@@ -1108,7 +1109,7 @@ async def answer_request(req, emit, metrics):
         query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
         metrics=metrics, verify_claim=req.verify_claim,
     )
-    if not req.verify_claim and not (result.get("has_answer") or result.get("conflict")):
+    if VISUAL_ENABLED and not req.verify_claim and not (result.get("has_answer") or result.get("conflict")):
         # Scans may have no text points. Apply the same version intent to
         # authorized filenames before the visual service scores any pages.
         rows = []
@@ -1462,7 +1463,13 @@ async def ingest(
             )
 
             # --- Step 1b: scanned/image-only PDFs are also visual-indexed ---
-            if needs_visual_index:
+            if needs_visual_index and not VISUAL_ENABLED:
+                visual_warning = 'Image-only pages without OCR text were omitted in this deployment.'
+                visual_failed_pages = [
+                    {'page_num': number, 'reason': 'Visual indexing is disabled'}
+                    for number in visual_page_nums
+                ]
+            if needs_visual_index and VISUAL_ENABLED:
                 await update_document(
                     'Routing scanned pages to the visual pipeline (ColPali)',
                     40,
@@ -1544,7 +1551,7 @@ async def ingest(
                 (index_version is not None and not allow_visual_fallback)
                 or (staged and ingest_result.is_scanned_or_empty)
             )
-            if visual_warning and visual_required:
+            if VISUAL_ENABLED and visual_warning and visual_required:
                 raise HTTPException(status_code=502, detail=visual_warning)
 
             # The backend saves warnings on the document even when text indexing succeeds.
