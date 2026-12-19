@@ -21,6 +21,7 @@ import Analytics from "./Analytics";
 import KnowledgeGaps from "./KnowledgeGaps";
 import AuditLog from "./AuditLog";
 import EvaluationCandidates from "./EvaluationCandidates";
+import DocumentAccessAudit from "./DocumentAccessAudit";
 
 const TAB_ICONS = {
   users: Users,
@@ -29,6 +30,7 @@ const TAB_ICONS = {
   analytics: BarChart3,
   "knowledge-gaps": SearchX,
   audit: ScrollText,
+  "document-access": Shield,
   "evaluation-candidates": ClipboardCheck,
 };
 
@@ -83,6 +85,7 @@ export default function AdminConsole({ defaultTab }) {
             {activeTab === "analytics" && <Analytics embedded />}
             {activeTab === "knowledge-gaps" && <KnowledgeGaps embedded />}
             {activeTab === "audit" && <AuditLog embedded />}
+            {activeTab === "document-access" && <DocumentAccessAudit />}
             {activeTab === "evaluation-candidates" && <EvaluationCandidates embedded />}
           </div>
         </>

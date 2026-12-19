@@ -38,6 +38,12 @@ export const ADMIN_TABS = [
     permissions: ["audit:view"],
   },
   {
+    id: "document-access",
+    label: "Document Access",
+    path: "/app/admin?tab=document-access",
+    permissions: ["audit:view"],
+  },
+  {
     id: "evaluation-candidates",
     label: "Evaluation Candidates",
     path: "/app/evaluation-candidates",
