@@ -2,6 +2,7 @@
 RBAC Leakage Tests — proves unauthorized content never reaches retrieval.
 Run with pytest tests/test_rbac_leakage.py using an in-memory Qdrant instance.
 """
+import json
 import re
 import sys
 from itertools import product
