@@ -461,6 +461,8 @@ async def authorize_document_context(
     endpoint = '/ai/authorize-context'
     payload = {'document_ids': document_ids}
     headers = {'Authorization': f'Bearer {token}'}
+    if token.startswith("ekip_key_"):
+        headers['x-ekip-service-key'] = AI_SERVICE_API_KEY
     if playground is not None:
         endpoint = '/ai/playground/authorize-context'
         payload.update(playground)

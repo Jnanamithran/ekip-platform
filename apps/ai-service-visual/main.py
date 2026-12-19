@@ -168,7 +168,10 @@ async def authorize_document_context(token: str, document_ids: list[str]) -> dic
             response = await client.post(
                 f"{BACKEND_URL}/ai/authorize-context",
                 json={"document_ids": document_ids},
-                headers={"Authorization": f"Bearer {token}"},
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    **({"x-ekip-service-key": AI_SERVICE_API_KEY} if token.startswith("ekip_key_") else {}),
+                },
             )
             response.raise_for_status()
         payload = response.json()

@@ -16,6 +16,7 @@ const {
   requireAnyPermission,
 } = require('../middleware/auth.middleware');
 const { queryLimiter, uploadLimiter } = require('../middleware/rateLimiter');
+const { authenticatePublicApi, getApiToken } = require('../middleware/publicApiAuth');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -24,7 +25,16 @@ const upload = multer({
 
 router.post('/ingestion-jobs/:id/progress', aiController.updateIngestionProgress);
 
-router.use(authenticate, (req, res, next) => {
+function authenticateAiRequest(req, res, next) {
+  const apiCallback = (req.method === 'GET' && req.path === '/index-scope') ||
+    (req.method === 'POST' && req.path === '/authorize-context');
+  if (apiCallback && getApiToken(req) && aiController.hasIngestionServiceKey(req)) {
+    return authenticatePublicApi(req, res, next);
+  }
+  return authenticate(req, res, next);
+}
+
+router.use(authenticateAiRequest, (req, res, next) => {
   const [, token] = req.headers.authorization.split(' ');
   req.headers['x-ai-token'] = token;
   next();

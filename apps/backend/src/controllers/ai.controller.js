@@ -505,6 +505,7 @@ async function ask(req, res) {
     if (typeof req.body.query === 'string') {
       auditEntry = {
         question: req.body.query,
+        ...(req.publicApiKeyId && { public_api_key_id: req.publicApiKeyId }),
         cited_document_ids: [],
         has_answer: false,
       };
@@ -664,6 +665,9 @@ async function ask(req, res) {
       ...(claimStatus && { claim_status: claimStatus }),
       answer_summary: answerSummary,
     };
+    if (req.refreshPublicApiAuthorization && !await req.refreshPublicApiAuthorization()) {
+      return fail(401, 'API key expired or was revoked during the request');
+    }
     if (streaming) {
       send('citations', result);
       res.end();
@@ -2367,6 +2371,7 @@ async function updateIngestionProgress(req, res) {
 
 module.exports = {
   health,
+  hasIngestionServiceKey,
   compareFiles,
   ask,
   authorizeDocumentContext,
