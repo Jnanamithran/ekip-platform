@@ -44,6 +44,7 @@ router.post('/data-sources', requireAnyPermission('data_sources:manage', 'worksp
 router.get('/data-sources', requireAnyPermission('data_sources:manage', 'workspace:manage'), listDataSources);
 router.delete('/data-sources/:id', requireAnyPermission('data_sources:manage', 'workspace:manage'), deleteDataSource);
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
+router.get('/audit/alerts', requirePermission('audit:view'), require('../controllers/anomalyAlerts.controller').list);
 router.get('/audit/export', requirePermission('audit:view'), exportAuditLogs);
 router.get('/evaluation-candidates', requireAnyPermission('evaluations:manage', 'workspace:manage'), evaluationFeedback.list);
 router.get('/evaluation-candidates/export', requireAnyPermission('evaluations:manage', 'workspace:manage'), evaluationFeedback.exportApproved);
