@@ -113,6 +113,22 @@ This stops containers and preserves named volumes. `docker compose --profile ai 
 deletes persisted database, Qdrant, Ollama, and upload data. Use it only when
 you explicitly intend to discard all of that data.
 
+## Local model queue
+
+Compose sends text chat, SQL generation and optional ingestion enrichment to the internal Ollama
+gateway. One inference request runs at a time. Interactive requests normally run first. After four
+interactive requests, a waiting background request gets a slot. The gateway caps the waiting queue
+at 32 by default. Set OLLAMA_QUEUE_DEPTH to adjust it.
+
+For native runs, start the gateway from apps/ai-service with
+python -m uvicorn inference_queue:app --host 127.0.0.1 --port 11435. Point OLLAMA_URL in the
+text AI service to http://127.0.0.1:11435 while Ollama stays on port 11434. Start Ollama with
+OLLAMA_NUM_PARALLEL=1 and OLLAMA_MAX_LOADED_MODELS=1. Use Ollama directly for model installation.
+
+Gateway logs include queue wait, runtime, cancellations and backlog. Its internal /api/ps endpoint
+forwards Ollama model residency and VRAM figures. The separate visual service still uses its own
+device scheduling.
+
 ## Production deployment checks
 
 - Terminate HTTPS at your gateway and set `VITE_API_URL` at frontend build time

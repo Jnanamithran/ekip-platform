@@ -84,7 +84,7 @@ async def warm_models():
 
     async def load_ollama():
         async with httpx.AsyncClient(timeout=None) as client:
-            response = await client.post(OLLAMA_URL.rstrip("/") + "/api/chat", json={
+            response = await client.post(OLLAMA_URL.rstrip("/") + "/api/chat", headers={"x-ekip-priority": "background"}, json={
                 "model": DEFAULT_MODEL, "messages": [], "stream": False, "think": False,
                 "keep_alive": "30m", "options": {"num_ctx": 4096},
             })
