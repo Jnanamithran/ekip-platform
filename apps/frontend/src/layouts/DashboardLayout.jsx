@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Menu } from "lucide-react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/AuthContext";
-import { ADMIN_TABS } from "../lib/nav";
+import { ADMIN_TABS, hasPermission } from "../lib/nav";
+import KnowledgeNotifications from "../components/documents/KnowledgeNotifications";
 import ThemeToggle from "../components/ui/ThemeToggle";
 import DashboardSidebar from "./DashboardSidebar";
 import CommandPalette from "../components/ui/CommandPalette";
@@ -94,6 +95,7 @@ export default function DashboardLayout() {
           </div>
 
           <div className="flex items-center gap-2">
+            {hasPermission(user, "documents:search") && <KnowledgeNotifications />}
             <CommandPalette user={user} />
             <ThemeToggle />
           </div>

@@ -8,6 +8,7 @@ const documentVersions = require('../controllers/documentVersions.controller');
 const conversations = require('../controllers/conversations.controller');
 const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
 const prompts = require('../controllers/prompts.controller');
+const subscriptions = require('../controllers/subscriptions.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
 const { PLAYGROUND_RUN, SIMULATE_ROLES, SIMULATE_USERS } = require('../utils/permissions');
 const {
@@ -37,6 +38,10 @@ router.get('/prompts', requireAnyPermission('documents:search', 'data:query'), p
 router.post('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.create);
 router.patch('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.update);
 router.delete('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.remove);
+router.get('/subscriptions', requirePermission('documents:search'), subscriptions.list);
+router.post('/subscriptions', requirePermission('documents:search'), subscriptions.follow);
+router.post('/subscriptions/read', requirePermission('documents:search'), subscriptions.markRead);
+router.delete('/subscriptions/:id', requirePermission('documents:search'), subscriptions.unfollow);
 router.post('/compare', requirePermission('documents:search'), queryLimiter, aiController.compareFiles);
 router.get('/index-scope', requirePermission('documents:search'), aiController.documentIndexScope);
 router.get('/documents/:id/versions', requirePermission('documents:search'), documentVersions.list);
