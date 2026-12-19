@@ -65,6 +65,22 @@ const queryLimiter = makeLimiter({
   message: 'Question limit reached. Please wait a minute.',
 });
 
+// Bulk reproduction gets a tighter quota while ordinary questions keep their usual limit.
+const bulkExtractionLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: envInt('RATE_LIMIT_EXTRACTION_MAX', 4),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: byUser,
+  skip: (req) => {
+    const query = typeof req.body?.query === 'string' ? req.body.query.toLowerCase() : '';
+    const intent = /\b(copy|reproduce|dump|export|extract|transcribe|quote)\b/.test(query);
+    const volume = /\b(entire|whole|full text|all pages|all rows|every page|all documents|everything)\b/.test(query);
+    return !(intent && volume);
+  },
+  message: { error: 'Bulk extraction limit reached. Ask for a specific fact or try again in a minute.', code: 'EXTRACTION_LIMIT' },
+});
+
 // Uploads: each one runs the whole ingestion pipeline
 const uploadLimiter = makeLimiter({
   windowMs: 60 * 1000,
@@ -87,6 +103,7 @@ module.exports = {
   signupLimiter,
   refreshLimiter,
   queryLimiter,
+  bulkExtractionLimiter,
   uploadLimiter,
   importLimiter,
 };
