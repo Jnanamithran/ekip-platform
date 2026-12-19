@@ -70,8 +70,8 @@ flowchart LR
 | PostgreSQL | Accounts, organizations, workspaces, departments, ranked roles, documents, editions, ingest jobs, cleanup/ACL ops, folder & data-source policies, conversations, branches, shares, saved prompts, retrieval traces, evaluation feedback, audit log, refresh tokens, answer history (28 models) | Database volume |
 | Text AI service | Parsing (PDF/DOCX/XLSX/CSV/TXT), sanitization, PDF table & word-box extraction, structure chunking, optional contextualization, retrieval, confidence retry, reranking, grounded generation, sentence support, claim verification, comparison, query routing, Playground/Simulator retrieval, NL-to-SQL | Text vectors and payloads in Qdrant |
 | Visual AI service | Scanned-page rendering/indexing (`ekip_visual_documents_maxsim`), image-grounded answers, visual cleanup | Visual vectors in Qdrant and page images in shared storage |
-| Qdrant | Vector collections (`ekip_documents`, `ekip_visual_documents`, `ekip_visual_documents_maxsim`) | Qdrant volume |
-| Ollama | Local text generation using `llama3.2:3b` | Model volume |
+| Qdrant | Vector collections (`ekip_documents_hybrid`, `ekip_visual_documents`, `ekip_visual_documents_maxsim`) | Qdrant volume |
+| Ollama | Local text generation using `qwen3.5:4b` (`LLM_MODEL`, fallback `llama3.2:3b`) | Model volume |
 
 Request flows:
 - Signup/login: browser calls backend; backend creates organization-scoped records and the protected Owner account, or verifies credentials; issues access and rotating refresh tokens.
@@ -289,7 +289,8 @@ Status: **Implemented**.
 
 ## 11. Answer Generation and Citation Verification
 
-Answer generation uses Ollama model `llama3.2:3b` at `http://localhost:11434` by default. The service:
+Answer generation uses Ollama model `qwen3.5:4b` (`LLM_MODEL`, fallback
+`llama3.2:3b`) at `http://localhost:11434` by default. The service:
 - Builds a context from reranked passages.
 - Generates an answer grounded in retrieved context.
 - Selects verbatim supporting quotations from context.

@@ -15,7 +15,7 @@ before configuring it for organizational data.
 
 | Path | Responsibility |
 | --- | --- |
-| `apps/frontend` | React 19/Vite user interface (Ask, Prompt Library, Compare documents, RAG Playground, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, Admin) |
+| `apps/frontend` | React 19/Vite user interface (Ask with streaming answers, Prompt Library, Compare documents, RAG Playground, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, Admin Console) |
 | `apps/backend` | Express APIs, authentication, RBAC, 28 Prisma models, durable job/ACL workers, conversations, traces, integrations |
 | `apps/ai-service` | Text document ingestion, sanitization, structure-aware chunking, RAG, claim verification, comparison, query routing, citations, and NL-to-SQL API |
 | `apps/ai-service-visual` | Optional scanned-page indexing and visual Q&A |
@@ -30,8 +30,9 @@ before configuring it for organizational data.
 - Sign in, upload supported documents (PDF, DOCX, XLSX, CSV, TXT) or folders,
   track durable indexing jobs, manage document folders/editions/**Supersedes**
   links, and ask questions across saved, branched, and workspace-shared
-  conversations with edition-aware citations, PDF region highlights, claim
-  verification, unsupported-sentence flags, and conflict reporting.
+  conversations with streaming cited answers, edition-aware citations, PDF
+  region highlights, `SourceVerificationDrawer`, claim verification,
+  unsupported-sentence flags, and conflict reporting.
 - Query authorized external PostgreSQL data sources in plain language via
   **Ask** with table, column, and row-level policies, charts, and CSV export, or
   let the unified router choose Documents, SQL, or both automatically.

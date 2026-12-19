@@ -48,13 +48,15 @@ Authorization uses **named permissions** (`apps/backend/src/utils/permissions.js
 and an organization **Owner** flag (`is_owner`):
 
 - **Custom roles (`OrganizationRole`)**: Organization-wide or department-scoped
-  roles built from `PERMISSIONS` (`data:query`, `documents:search`,
-  `documents:upload`, `documents:delete`, `documents:reindex`,
-  `documents:manage_access`, `drive:connect`, `drive:import`, `users:manage`,
-  `roles:manage`, `departments:manage`, `workspace:manage`, `analytics:view`,
-  `playground:run`, `permissions:simulate_roles`, `permissions:simulate_users`).
+  roles built from `PERMISSIONS` (20 assignable grants: `data:query`,
+  `data_sources:manage`, `documents:search`, `documents:upload`,
+  `documents:delete`, `documents:reindex`, `documents:manage_access`,
+  `playground:run`, `permissions:simulate_roles`, `permissions:simulate_users`,
+  `evaluations:manage`, `drive:connect`, `drive:import`, `users:manage`,
+  `roles:manage`, `departments:manage`, `prompts:manage_team`,
+  `workspace:manage`, `analytics:view`, `knowledge_gaps:view`).
 - **Owner (`is_owner`)**: Protected organization owner created at signup; holds
-  `OWNER_PERMISSIONS` (all `PERMISSIONS` plus `audit:view`).
+  `OWNER_PERMISSIONS` (all 20 `PERMISSIONS` plus `audit:view`, 21 total).
 
 Protected route groups apply `authenticate`, `requirePermission`, and
 `requireAnyPermission` middleware. The Google OAuth callback is the sole public
@@ -89,14 +91,15 @@ the previous token.
 ### Admin APIs
 
 All `/admin` endpoints are permission-gated (`users:manage`, `workspace:manage`,
-`departments:manage`, `analytics:view`, `audit:view`):
+`departments:manage`, `analytics:view`, `audit:view`, `data_sources:manage`,
+`evaluations:manage`, `knowledge_gaps:view`):
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /admin/analytics/queries` | Organization query counts for recent 7 UTC days (`analytics:view`) |
 | `GET /admin/analytics/retrieval` | 7-day retrieval trace count, average latency, and prompt/output tokens (`analytics:view`) |
-| `GET /admin/knowledge-gaps` | 90-day clustered unanswered questions scoped by manageable departments (`workspace:manage`) |
-| `GET /admin/evaluation-candidates`, `GET .../export`, `PATCH .../:id` | Review, approve/reject, and export synthetic feedback evaluation fixtures (`workspace:manage`) |
+| `GET /admin/knowledge-gaps` | 90-day clustered unanswered questions scoped by manageable departments (`knowledge_gaps:view` or `workspace:manage`) |
+| `GET /admin/evaluation-candidates`, `GET .../export`, `PATCH .../:id` | Review, approve/reject, and export synthetic feedback evaluation fixtures (`evaluations:manage` or `workspace:manage`) |
 | `GET /admin/audit`, `GET /admin/audit/export` | Paginated append-only audit log and CSV export (`audit:view`) |
 | `GET`, `POST /admin/users` | List or create users |
 | `PATCH /admin/users/:id` | Update user details |
@@ -107,7 +110,7 @@ All `/admin` endpoints are permission-gated (`users:manage`, `workspace:manage`,
 | `GET /admin/workspaces/:workspaceId` | Workspace dashboard data |
 | `PATCH /admin/workspaces/:workspaceId` | Update workspace |
 | `GET`, `POST /admin/departments`, `GET`, `PATCH`, `DELETE /admin/departments/:id` | Manage workspace departments |
-| `GET`, `POST /admin/data-sources`, `DELETE /admin/data-sources/:id` | Create, list, or delete external PostgreSQL data sources |
+| `GET`, `POST /admin/data-sources`, `DELETE /admin/data-sources/:id` | Create, list, or delete external PostgreSQL data sources (`data_sources:manage` or `workspace:manage`) |
 | `POST /admin/data-sources/:id/test-connection` | Verify external PostgreSQL connectivity and read-only privileges |
 | `GET /admin/data-sources/:id/schema`, `POST .../schema/refresh` | Inspect or refresh external schema metadata |
 | `GET`, `PUT /admin/data-sources/:id/policy` | Configure table grants, column grants, and tenant row policies |
@@ -123,7 +126,7 @@ for internal AI-service job callbacks):
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /ai/ask` | Query knowledge base (supports follow-up context, `verify_claim`, and pre-release context recheck) |
+| `POST /ai/ask` | Query knowledge base (supports SSE streaming when `stream=true`, follow-up context, `verify_claim`, and pre-release context recheck) |
 | `POST /ai/route/classify` | Classify question intent (`documents`, `sql`, or `both`) within user permissions |
 | `POST /ai/compare` | Compare two authorized document editions side by side |
 | `GET`, `POST /ai/prompts`, `PATCH`, `DELETE /ai/prompts/:id` | List, create, update, or delete personal and workspace-shared saved prompts |
@@ -218,6 +221,7 @@ change. Do not edit a deployed migration in place.
 | `SQL_SOURCE_ALLOWED_HOSTS` | No | Comma-separated host allowlist for external PostgreSQL data sources |
 | `SQL_SOURCE_REQUIRE_TLS` | No | Require verified TLS (`true`/`false`) for external PostgreSQL connections |
 | `RETRIEVAL_TRACE_RETENTION_DAYS` | No | Days to retain `RetrievalTrace` rows (default `30`, `1`–`3650`) |
+| `DOCUMENT_INGEST_WORKERS` | No | Number of background ingestion workers (default `2`) |
 | `UPLOAD_STORAGE_DIR` | No | Private retained upload directory |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Drive only | Google OAuth client |
 | `TOKEN_ENCRYPTION_KEY` | Drive only | Encrypts tokens at rest |
