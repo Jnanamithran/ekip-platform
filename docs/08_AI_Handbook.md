@@ -189,6 +189,15 @@ When the semantic cache in item 59 lands, invalidate affected entries on
 these committed grant changes and deletions. Check current permissions and
 document access versions on cache hits, including every context document.
 
+### Search by publication date
+
+Include an ISO date in a document question, such as ?What was the travel policy as of 2026-06-30??.
+Search considers currently accessible, retained versions published by the end of that UTC date.
+If a newer document superseded an older document by that date, search prefers the newer document.
+A replacement that discarded its previous vectors cannot answer historical questions about that
+previous copy. Unrecorded publication dates and scanned pages without searchable text also limit
+historical coverage. Ask reports insufficient historical evidence when no answer is supported.
+
 ## Qdrant collections
 
 | Collection | Content | Vectors per point |

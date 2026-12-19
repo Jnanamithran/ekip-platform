@@ -37,6 +37,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field, model_serializer
 
 from retrieval.schema import IndexScope, RBACContext, RetrievedChunk
+from retrieval.temporal import historical_scope, requested_date
 from retrieval.rbac_filter import fetch_authorized_chunks
 from retrieval.playground import PlaygroundSettings, run_playground
 from retrieval.service import hybrid_retrieve
@@ -636,7 +637,7 @@ def has_visual_docs(rbac_dict: dict, document_ids: list[str] | None = None) -> b
 
 
 async def run_text_pipeline(
-    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False,
+    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False, historical=False,
 ):
     async def authorize(chunks):
         ids = sorted({c.document_id for c in chunks})
@@ -668,7 +669,7 @@ async def run_text_pipeline(
             ranked = sorted(unique.values(), key=lambda c: -c.score)
 
     note = ""
-    if (not ranked or ranked[0].score < -6) and plan.ids and any(plan.filters) and not verify_claim:
+    if (not ranked or ranked[0].score < -6) and plan.ids and any(plan.filters) and not verify_claim and not historical:
         # Keep the same topic, workspace, revision exclusions and grants.
         relaxed = Plan(topic_ids(query, rbac.index_scope), [None], "any", False)
         ranked = await ranked_search(query, relaxed, vectors)
@@ -1071,6 +1072,15 @@ def digest(value):
 async def answer_request(req, emit, metrics):
     emit("progress", "searching")
     query = req.query
+    try:
+        cutoff = requested_date(query)
+    except ValueError as error:
+        raise HTTPException(422, "Use a valid as-of date in YYYY-MM-DD format, today or earlier.") from error
+
+    async def read_scope():
+        scope = await load_index_scope(req.token)
+        return historical_scope(scope, cutoff) if cutoff else scope
+
     key = digest([" ".join(query.casefold().split()), req.rbac.model_dump(), req.verify_claim])
     cached = _answers.get(key)
     if cached and perf_counter() - cached.created >= 300:
@@ -1078,7 +1088,7 @@ async def answer_request(req, emit, metrics):
         cached = None
 
     if cached:
-        scope = await load_index_scope(req.token)
+        scope = await read_scope()
         if cached.fingerprint == digest([key.hex(), cached.version, scope.model_dump(mode="json")]):
             versions = cached.response.context_document_versions
             try:
@@ -1093,7 +1103,7 @@ async def answer_request(req, emit, metrics):
         intent, vectors = await asyncio.gather(asyncio.to_thread(resolve_version_filter, query), query_vectors(query))
     else:
         scope, intent, vectors = await asyncio.gather(
-            load_index_scope(req.token), asyncio.to_thread(resolve_version_filter, query), query_vectors(query),
+            read_scope(), asyncio.to_thread(resolve_version_filter, query), query_vectors(query),
         )
     rbac = RBACContext(
         org_id=req.rbac.org_id, workspace_id=req.rbac.workspace_id,
@@ -1106,9 +1116,15 @@ async def answer_request(req, emit, metrics):
     metrics["resolved_version"] = plan.resolved
     result = await run_text_pipeline(
         query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
-        metrics=metrics, verify_claim=req.verify_claim,
+        metrics=metrics, verify_claim=req.verify_claim, historical=cutoff is not None,
     )
-    if not req.verify_claim and not (result.get("has_answer") or result.get("conflict")):
+    if cutoff and not (result.get("has_answer") or result.get("conflict")):
+        result["unsupported_reason"] = "historical_evidence_unavailable"
+        result["answer"] = (
+            f"I could not find enough evidence for {cutoff} in the retained editions you can access. "
+            "Earlier copies may no longer be available."
+        )
+    if not req.verify_claim and not cutoff and not (result.get("has_answer") or result.get("conflict")):
         # Scans may have no text points. Apply the same version intent to
         # authorized filenames before the visual service scores any pages.
         rows = []

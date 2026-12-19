@@ -629,6 +629,8 @@ async function ask(req, res) {
     const answerSummary = conflict ? 'The cited versions disagree on the answer.'
       : sources.length
       ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${sourceDocumentCount} document${sourceDocumentCount === 1 ? '' : 's'}.`
+      : resp.data.unsupported_reason === 'historical_evidence_unavailable'
+      ? 'No retained, accessible edition supplied enough evidence for that date.'
       : resp.data.unsupported_reason === 'model_returned_not_found'
       ? 'The model did not find an explicit answer in the retrieved passages.'
       : 'No matching passages were found in the documents available to you. Check that the document finished indexing and that you have access.';
@@ -734,7 +736,7 @@ async function documentIndexScope(req, res) {
       select: {
         id: true, filename: true, index_version: true, access_version: true, version_number: true, created_at: true,
         versions: {
-          orderBy: { number: 'desc' }, take: 1, select: { id: true, supersedes_id: true },
+          orderBy: { number: 'desc' }, take: 1, select: { id: true, supersedes_id: true, published_at: true },
         },
         ...(includeGrants && {
           department_id: true,
@@ -774,6 +776,8 @@ async function documentIndexScope(req, res) {
       editions: Object.fromEntries(documents.map(({ id, version_number }) => [id, version_number])),
       filenames: Object.fromEntries(documents.map(({ id, filename }) => [id, filename])),
       created_at: Object.fromEntries(documents.map(({ id, created_at }) => [id, created_at?.toISOString?.() ?? null])),
+      published_at: Object.fromEntries(documents.flatMap(({ id, versions }) =>
+        versions[0]?.published_at ? [[id, versions[0].published_at.toISOString()]] : [])),
       supersession,
       ...(includeGrants && {
         grants: Object.fromEntries(documents.map((document) => [document.id, {
