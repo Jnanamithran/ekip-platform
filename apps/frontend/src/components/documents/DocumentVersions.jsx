@@ -5,12 +5,14 @@ import ModalBackdrop from "../motion/ModalBackdrop";
 import Button from "../ui/Button";
 import Select from "../ui/Select";
 import StatusBanner from "../ui/StatusBanner";
+import DocumentImpact from "./DocumentImpact";
 
 export default function DocumentVersions({ document, options, canEdit, onClose }) {
   const [versions, setVersions] = useState(null);
   const [error, setError] = useState("");
   const [target, setTarget] = useState("");
   const [saving, setSaving] = useState(false);
+  const [showImpact, setShowImpact] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -59,7 +61,7 @@ export default function DocumentVersions({ document, options, canEdit, onClose }
         role="dialog"
         aria-modal="true"
         aria-labelledby="document-versions-title"
-        className="w-[min(32rem,calc(100%-2rem))] rounded-xl border border-line bg-surface p-5 text-content shadow-2xl"
+        className="max-h-[90dvh] w-[min(32rem,calc(100%-2rem))] overflow-auto rounded-xl border border-line bg-surface p-5 text-content shadow-2xl"
       >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
@@ -99,6 +101,16 @@ export default function DocumentVersions({ document, options, canEdit, onClose }
               </li>
             ))}
           </ol>
+        )}
+
+        {versions?.length > 0 && (
+          <div className="mt-3">
+            <Button variant="secondary" size="sm" type="button" aria-expanded={showImpact}
+              onClick={() => setShowImpact((current) => !current)}>
+              {showImpact ? "Hide impact" : "Review impact"}
+            </Button>
+            {showImpact && <DocumentImpact documentId={document.id} />}
+          </div>
         )}
 
         {canEdit && versions?.length > 0 && (
