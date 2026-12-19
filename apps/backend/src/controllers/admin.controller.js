@@ -692,6 +692,56 @@ async function queryAnalytics(req, res) {
   }
 }
 
+async function usageAnalytics(req, res) {
+  try {
+    const days = 7;
+    const departmentIds = manageableDepartmentIds(req.user);
+    const since = new Date(Date.now() - days * 86_400_000);
+    const where = {
+      org_id: req.user.org_id, workspace_id: req.user.workspace_id,
+      created_at: { gte: since },
+      ...(departmentIds && { query_department_id: { in: departmentIds } }),
+    };
+    const [groups, roles, recurring] = await Promise.all([
+      prisma.aiAnswerHistory.groupBy({
+        by: ['query_role_id', 'has_answer'], where,
+        _count: { _all: true, latency_ms: true }, _sum: { latency_ms: true },
+      }),
+      prisma.organizationRole.findMany({
+        where: { org_id: req.user.org_id }, select: { id: true, name: true },
+      }),
+      req.user.is_owner ? prisma.aiAnswerHistory.groupBy({
+        by: ['question'], where,
+        _count: { question: true }, orderBy: [{ _count: { question: 'desc' } }, { question: 'asc' }],
+        having: { question: { _count: { gte: 3 } } }, take: 10,
+      }) : [],
+    ]);
+    const roleNames = new Map(roles.map(({ id, name }) => [id, name]));
+    const byRole = new Map();
+    for (const group of groups) {
+      const id = group.query_role_id;
+      const row = byRole.get(id) || {
+        role_id: id, role: roleNames.get(id) || 'Unknown role', count: 0,
+        unanswered: 0, measured: 0, latency: 0,
+      };
+      row.count += group._count._all;
+      if (!group.has_answer) row.unanswered += group._count._all;
+      row.measured += group._count.latency_ms;
+      row.latency += group._sum.latency_ms || 0;
+      byRole.set(id, row);
+    }
+    const usage = [...byRole.values()].map(({ measured, latency, ...row }) => ({
+      ...row, average_latency_ms: measured ? Math.round(latency / measured) : null,
+    })).sort((left, right) => right.count - left.count);
+    return res.set('Cache-Control', 'private, no-store').json({
+      days, usage, top_queries: recurring.map((row) => ({ question: row.question, count: row._count.question })),
+    });
+  } catch (error) {
+    logInternalError('[admin] usage analytics failed', error);
+    return res.status(500).json({ error: 'Failed to load usage analytics' });
+  }
+}
+
 async function retrievalAnalytics(req, res) {
   try {
     const DAYS = 7;
@@ -1187,4 +1237,5 @@ module.exports = {
   listKnowledgeGaps,
   queryAnalytics,
   retrievalAnalytics,
+  usageAnalytics,
 };

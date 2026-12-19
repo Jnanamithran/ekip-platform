@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import PageTransition from "../components/motion/PageTransition";
 import Card from "../components/ui/Card";
 import StatusBanner from "../components/ui/StatusBanner";
+import UsageAnalytics from "../components/dashboard/UsageAnalytics";
 import QueryActivityChart from "../components/dashboard/QueryActivityChart";
 import { getRetrievalAnalytics } from "../lib/apiClient";
 
@@ -110,6 +111,7 @@ export default function Analytics({ embedded = false }) {
         </div>
       )}
       <QueryActivityChart />
+      <UsageAnalytics />
       <RetrievalTraceMetrics />
     </div>
   );
