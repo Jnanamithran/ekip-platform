@@ -138,20 +138,15 @@ const createRole = roleMutation('role.create', async (db, req, attempt) => {
   if (!holdsPermissions(user, permissions)) reject(403, 'You cannot grant permissions that you do not have');
   const department_id = await validateRoleDepartment(db, user, scope, departmentId);
 
-  // Insert immediately below the caller, with the Owner role at the top.
-  const ceiling = user.is_owner
-    ? (await db.organizationRole.findFirst({
-      where: { org_id: user.org_id, is_owner: true }, select: { position: true },
-    }))?.position
-    : user.role_position;
-  if (!Number.isInteger(ceiling)) reject(409, 'The organization role hierarchy is unavailable');
-  attempt.after = { position: ceiling };
+  // New roles start at the bottom of the hierarchy (position 0).
+  const bottom = 0;
+  attempt.after = { position: bottom };
   await db.organizationRole.updateMany({
-    where: { org_id: user.org_id, position: { gte: ceiling } },
+    where: { org_id: user.org_id, position: { gte: bottom } },
     data: { position: { increment: 1 } },
   });
   const role = await db.organizationRole.create({
-    data: { org_id: user.org_id, name: name.trim(), permissions, scope, department_id, position: ceiling },
+    data: { org_id: user.org_id, name: name.trim(), permissions, scope, department_id, position: bottom },
     select: roleSelect,
   });
   attempt.resource.id = role.id;

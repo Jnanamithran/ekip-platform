@@ -135,14 +135,14 @@ const createUser = userMutation('role.assign', async (db, req, attempt) => {
   const { email, password, role_id: roleId, department_id: departmentId, additional_department_ids: additionalDepartmentIds } = req.body || {};
 
   if (![email, password, roleId, departmentId].every((v) => typeof v === 'string' && v)) {
-    reject(400, 'email, password, role_id and department_id are required');
+    reject(400, 'Email, password, role, and department are required.');
   }
   if (!EMAIL_RE.test(email)) {
-    reject(400, 'Invalid email address');
+    reject(400, 'Email: invalid email address.');
   }
   const passwordErrors = validatePassword(password);
   if (passwordErrors.length) {
-    reject(400, passwordErrors.join(' '), { code: 'WEAK_PASSWORD' });
+    reject(400, `Password: ${passwordErrors.join(' ')}`, { code: 'WEAK_PASSWORD' });
   }
   const [department, role] = await Promise.all([
     db.department.findFirst({
@@ -441,7 +441,7 @@ const updateUser = userMutation(updateUserAction, async (db, req, attempt) => {
 
   if (email !== undefined) {
     if (typeof email !== 'string' || !EMAIL_RE.test(email)) {
-      reject(400, 'Invalid email address');
+      reject(400, 'Email: invalid email address.');
     }
     data.email = email.trim().toLowerCase();
   }

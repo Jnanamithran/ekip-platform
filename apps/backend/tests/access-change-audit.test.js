@@ -24,7 +24,7 @@ const oldRole = {
   scope: 'organization',
   department_id: null,
   scope_review_required: false,
-  position: 1,
+  position: 0,
 };
 const oldDepartment = { name: 'Finance', description: 'Accounting' };
 
@@ -122,7 +122,6 @@ test('records stored department metadata after normalization', async () => {
 });
 
 test('records a role lifecycle with null on the absent side', async () => {
-  mockPrisma.organizationRole.findFirst.mockResolvedValueOnce({ position: 1 });
   mockPrisma.organizationRole.create.mockResolvedValue({ id: 'role', ...oldRole });
   await invoke(createRole, 'role', oldRole);
   expectAudit('role.create', 'role', 'role', null, oldRole);
