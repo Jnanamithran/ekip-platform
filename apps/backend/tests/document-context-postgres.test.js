@@ -219,7 +219,7 @@ integration('document authorization against PostgreSQL', () => {
       status: 'Indexed', progress: 100, chunk_count: 2, index_version: liveAttempt,
     });
     await post(liveAttempt).expect(409);
-    expect(publish).toHaveBeenCalledTimes(3);
+    expect(publish).toHaveBeenCalledTimes(4);
   });
 
   test('deduplicates scoped uploads and switches the original only after a complete replacement', async () => {
@@ -398,7 +398,7 @@ integration('document authorization against PostgreSQL', () => {
     const unaffected = path.join(visualDir, `${randomUUID()}_page1.jpg`);
     await Promise.all([...assets, unaffected].map((file) => fs.writeFile(file, 'fixture')));
 
-    const collections = ['ekip_documents', 'ekip_visual_documents', 'ekip_visual_documents_maxsim'];
+    const collections = ['ekip_documents_hybrid', 'ekip_documents', 'ekip_visual_documents', 'ekip_visual_documents_maxsim'];
     const points = new Map(collections.map((collection) => [collection, [readerRole.id, otherRole.id]]));
     let failing = 'payload';
     axios.post.mockImplementation(async (url, { filter, payload }) => {
@@ -494,7 +494,7 @@ integration('document authorization against PostgreSQL', () => {
       .toMatchObject([{ document_id: inherited, kind: 'Access' }]);
     await nextDocumentIndexOperation({ org_id: org.id, workspace_id: workspace.id, document_id: inherited });
     expect(axios.post.mock.calls.map(([, { payload }]) => payload.allowed_role_ids))
-      .toEqual([[otherRole.id], [otherRole.id], [otherRole.id]]);
+      .toEqual(Array.from({ length: 4 }, () => [otherRole.id]));
   });
 
   test('searches and sorts across pages, then deletes an authorized folder tree with index cleanup', async () => {
@@ -564,7 +564,7 @@ integration('document authorization against PostgreSQL', () => {
         expect(await nextDocumentIndexOperation({ org_id: org.id, workspace_id: workspace.id, document_id: id })).toBe(true);
       }
       const calls = axios.post.mock.calls;
-      expect(calls).toHaveLength(6);
+      expect(calls).toHaveLength(8);
       for (const [url, { filter }] of calls) {
         expect(url).toMatch(/\/points\/delete\?wait=true$/);
         expect(filter.must).toContainEqual({ key: 'workspace_id', match: { value: workspace.id } });

@@ -154,6 +154,7 @@ export default function SourceVerificationDrawer({
                 {source.filename}
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {source.version_num != null && <Badge tone="neutral">Version {source.version_num}</Badge>}
                 {source.version_number != null && (
                   <Badge tone="neutral">Edition v{source.version_number}</Badge>
                 )}

@@ -20,7 +20,6 @@ import {
   createConversation,
   deleteConversation,
   getAnswerHistory,
-  getAskProgress,
   getConversations,
   getQueryableDataSources,
   getSavedPrompts,
@@ -133,7 +132,6 @@ export default function Ask() {
   const [clearing, setClearing] = useState(false);
   const [pending, setPending] = useState(null);
   const [processingStage, setProcessingStage] = useState("");
-  const [progressError, setProgressError] = useState("");
 
   // Right-side Source Verification Drawer + optional full expand modals
   const [activeCitation, setActiveCitation] = useState(null);
@@ -301,35 +299,6 @@ export default function Ask() {
     activeRequestRef.current?.controller.abort();
   }, []);
 
-  useEffect(() => {
-    if (!pending || pending.database) return undefined;
-    const requestId = pending.id;
-    let active = true;
-    const controller = new AbortController();
-    let timer = window.setTimeout(pollProgress, 700);
-
-    async function pollProgress() {
-      try {
-        const progress = await getAskProgress(requestId, { signal: controller.signal });
-        if (active) {
-          setProcessingStage(progress.stage);
-          setProgressError("");
-        }
-      } catch (err) {
-        if (active && !controller.signal.aborted && err?.name !== "AbortError") {
-          setProgressError(`Search status unavailable: ${err.message}`);
-        }
-      }
-      if (active) timer = window.setTimeout(pollProgress, 700);
-    }
-
-    return () => {
-      active = false;
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [pending]);
-
   function stopQuery() {
     const activeReq = activeRequestRef.current;
     if (!activeReq) return;
@@ -350,7 +319,6 @@ export default function Ask() {
     }
     setPending(null);
     setProcessingStage("");
-    setProgressError("");
     setQuery((current) => {
       const next = current.trim() ? current : activeReq.query;
       if (activeReq.conversationId) {
@@ -403,10 +371,26 @@ export default function Ask() {
     setDrafts((current) => ({ ...current, [conversationId]: "" }));
     setPending({ ...question, database, branching: Boolean(sourceTurnId), conversationId });
     setProcessingStage("Starting your search");
-    setProgressError("");
     setQuery("");
 
     let targetConversationId = conversationId;
+    const streamOptions = {
+      signal: controller.signal,
+      onEvent(kind, data) {
+        if (controller.signal.aborted) return;
+        if (kind === "progress") {
+          setProcessingStage({
+            searching: "Searching your documents",
+            reranking: "Ranking relevant passages",
+            generating: "Writing your answer",
+          }[data] || "Searching your documents");
+        } else if (kind === "token") {
+          setPending((current) => current?.id === question.id
+            ? { ...current, partial: (current.partial || "") + data }
+            : current);
+        }
+      },
+    };
     let answerSaved = false;
     try {
       if (sourceTurnId) {
@@ -447,9 +431,7 @@ export default function Ask() {
         });
         if (controller.signal.aborted) return;
         if (route === "documents") {
-          const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim, {
-            signal: controller.signal,
-          });
+          const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim, streamOptions);
           if (controller.signal.aborted) return;
           answerSaved = true;
           appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result });
@@ -468,9 +450,7 @@ export default function Ask() {
           });
         } else {
           const [documents, sql] = await Promise.allSettled([
-            askQuestion(question.query, question.id, targetConversationId, verifyClaim, {
-              signal: controller.signal,
-            }),
+            askQuestion(question.query, question.id, targetConversationId, verifyClaim, streamOptions),
             askSql(question.query, database.id, targetConversationId, {
               signal: controller.signal,
               conversationHistory: recentTurns,
@@ -507,9 +487,7 @@ export default function Ask() {
           sqlResult,
         });
       } else {
-        const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim, {
-          signal: controller.signal,
-        });
+        const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim, streamOptions);
         if (controller.signal.aborted) return;
         answerSaved = true;
         appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result });
@@ -1003,9 +981,13 @@ export default function Ask() {
                 </div>
                 <div className="flex items-center gap-2 text-xs text-secondary">
                   <Loader2 className="size-3.5 animate-spin text-accent" strokeWidth={2} aria-hidden="true" />
-                  <span>{pending.database ? "Running SQL query…" : processingStage}</span>
+                  <span>{pending.database && !pending.autoRoute ? "Running SQL query…" : processingStage}</span>
                 </div>
-                {progressError && <p role="status" className="text-xs text-muted">{progressError}</p>}
+                {pending.partial && (
+                  <div className="prose-response whitespace-pre-wrap wrap-anywhere text-content">
+                    {pending.partial}
+                  </div>
+                )}
               </FadeIn>
             )}
 

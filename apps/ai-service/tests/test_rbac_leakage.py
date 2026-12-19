@@ -3,6 +3,7 @@ RBAC Leakage Tests — proves unauthorized content never reaches retrieval.
 Run with pytest tests/test_rbac_leakage.py using an in-memory Qdrant instance.
 """
 import json
+import re
 import sys
 from itertools import product
 from pathlib import Path
@@ -25,7 +26,8 @@ from retrieval import sparse_retrieve, RBACContext  # noqa: E402
 from embeddings import qdrant_client as connection, service as indexing  # noqa: E402
 from embeddings.embedder import VECTOR_SIZE  # noqa: E402
 from retrieval.rbac_filter import fetch_authorized_chunks  # noqa: E402
-from retrieval import service as retrieval_service  # noqa: E402
+from retrieval import service as retrieval_service
+from retrieval.schema import IndexScope  # noqa: E402
 from reranking import reranker  # noqa: E402
 from generation import generator  # noqa: E402
 import main  # noqa: E402
@@ -37,11 +39,15 @@ ROLE_INTERN = "role-intern"
 
 
 @pytest.fixture(autouse=True)
-def local_vector_store(monkeypatch):
+def local_vector_store(monkeypatch, stub_sparse_index):
     client = qdrant_client.QdrantClient(":memory:")
     monkeypatch.setattr(connection, "_client", client)
     monkeypatch.setattr(connection, "_write_client", client)
     monkeypatch.setattr(indexing, "embed_texts", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
+    from qdrant_client.models import SparseVector
+    monkeypatch.setattr(retrieval_service, "sparse_vectors", lambda *_args, **_kw: [
+        SparseVector(indices=[1], values=[1.0])
+    ])
     yield
     client.close()
 
@@ -194,9 +200,9 @@ def test_demo_roles_keep_restricted_documents_out_of_text_pipeline(
     service_key = "text-isolation-test-service-key-12345"
     monkeypatch.setattr(main, "AI_SERVICE_API_KEY", service_key)
     monkeypatch.setattr(main, "report_progress", AsyncMock())
-    monkeypatch.setattr(retrieval_service, "embed_texts", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
+    monkeypatch.setattr(retrieval_service, "embed_queries", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
     fixture_ranker = SimpleNamespace(
-        predict=lambda pairs: [0.0] * len(pairs),
+        predict=lambda pairs, **_: [0.0] * len(pairs),
         tokenizer=SimpleNamespace(encode=lambda text, **_: text.split(), decode=lambda tokens: " ".join(tokens)),
     )
     monkeypatch.setattr(reranker, "_get_reranker", lambda: fixture_ranker)
@@ -231,6 +237,13 @@ def test_demo_roles_keep_restricted_documents_out_of_text_pipeline(
         return {doc_id: 1 for doc_id in document_ids}
 
     monkeypatch.setattr(main, "authorize_document_context", authorize)
+    monkeypatch.setattr(main, "load_index_scope", AsyncMock(return_value=IndexScope(
+        exclude=[], revisions=dict.fromkeys(allowed, 1),
+    )))
+    from qdrant_client.models import SparseVector
+    monkeypatch.setattr(main, "query_vectors", AsyncMock(return_value=(
+        [1.0] * VECTOR_SIZE, SparseVector(indices=[1], values=[1.0]),
+    )))
     ranked_ids = []
     real_rerank = main.rerank
 
@@ -245,14 +258,19 @@ def test_demo_roles_keep_restricted_documents_out_of_text_pipeline(
     model_calls = []
 
     def answer_from_prompt(*, messages, **kwargs):
-        passages = json.loads(messages[-1]["content"])["retrieved_passages"]
+        content = messages[-1]["content"].split("\n\nQUESTION:\n", 1)[0]
+        passages = [
+            dict(source=int(source), filename=name, page=int(page), text=text)
+            for source, name, page, text in re.findall(
+                r"^\[S(\d+)\] \(File: (.*?) \| Version: .*? \| Page: (\d+)\)\n([^\n]+)", content, re.M
+            )
+        ]
         model_calls.append((messages, passages))
-        evidence = [{"source": row["source"], "quote": row["text"]} for row in passages]
-        return {"message": {"content": json.dumps({"can_answer": True, "evidence": evidence})}}
+        return {"message": {"content": "\n".join(f'{row["text"]} [S{row["source"]}]' for row in passages)}}
 
     monkeypatch.setattr(generator, "OLLAMA_CLIENT", SimpleNamespace(chat=answer_from_prompt))
-    with TestClient(main.app, headers={"x-ekip-service-key": service_key}) as client:
-        response = client.post("/ask", json={
+    client = TestClient(main.app, headers={"x-ekip-service-key": service_key})
+    response = client.post("/ask", json={
             "query": question, "rbac": access.model_dump(), "token": "demo-user-token",
             "request_id": "demo-isolation",
         })
@@ -293,9 +311,9 @@ def test_demo_roles_keep_restricted_documents_out_of_text_pipeline(
 def test_admin_retrieval_preserves_caller_and_subject_grants_after_role_reorder(monkeypatch):
     service_key = "role-reorder-leakage-test-service-key"
     monkeypatch.setattr(main, "AI_SERVICE_API_KEY", service_key)
-    monkeypatch.setattr(retrieval_service, "embed_texts", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
+    monkeypatch.setattr(retrieval_service, "embed_queries", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
     monkeypatch.setattr(reranker, "_get_reranker", lambda: SimpleNamespace(
-        predict=lambda pairs: [0.0] * len(pairs),
+        predict=lambda pairs, **_: [0.0] * len(pairs),
         tokenizer=SimpleNamespace(encode=lambda text, **_: text.split(), decode=lambda tokens: " ".join(tokens)),
     ))
 
@@ -324,16 +342,14 @@ def test_admin_retrieval_preserves_caller_and_subject_grants_after_role_reorder(
         return {doc_id: 1 for doc_id in document_ids}
 
     def answer_from_prompt(*, messages, **kwargs):
-        passages = json.loads(messages[-1]["content"])["retrieved_passages"]
-        assert all("CANARY_caller-private" not in row["text"] for row in passages)
-        assert all("CANARY_subject-private" not in row["text"] for row in passages)
-        return {"message": {"content": json.dumps({
-            "can_answer": True,
-            "evidence": [{"source": row["source"], "quote": row["text"]} for row in passages],
-        })}}
+        prompt = messages[-1]["content"]
+        assert "CANARY_caller-private" not in prompt
+        assert "CANARY_subject-private" not in prompt
+        return {"message": {"content": "Verification evidence [S1]."}}
 
     monkeypatch.setattr(main, "authorize_document_context", authorize)
     monkeypatch.setattr(generator, "OLLAMA_CLIENT", SimpleNamespace(chat=answer_from_prompt))
+    monkeypatch.setattr(main, "warm_models", AsyncMock())
     with TestClient(main.app, headers={"x-ekip-service-key": service_key}) as client:
         # Express supplies the same eligible scopes in a different order after a reorder.
         for role in [ROLE_EMPLOYEE, ROLE_INTERN, ROLE_INTERN, ROLE_EMPLOYEE]:

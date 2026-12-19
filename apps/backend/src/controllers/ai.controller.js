@@ -408,13 +408,16 @@ async function compareFiles(req, res) {
     } catch (err) {
       const status = err.response?.status;
       if (status >= 400 && status < 500 && status !== 401) {
-        return res.status(status).json({ error: 'The documents could not be compared' });
+        const detail = err.response.data?.detail;
+        return res.status(status).json({
+          error: typeof detail === 'string' ? detail : 'The documents could not be compared',
+        });
       }
       return res.status(err.code === 'ECONNABORTED' ? 504 : 502).json({ error: 'Comparison service unavailable' });
     }
 
     const result = response.data;
-    const categories = ['shared_points', 'differences', 'conflicting_claims'];
+    const categories = ['shared_points', 'differences', 'conflicting_claims', 'review_pairs'];
     if (!result || categories.some((key) => !Array.isArray(result[key])) ||
         !Array.isArray(result.sources) || !isJsonObject(result.context_document_versions)) {
       return res.status(502).json({ error: 'Comparison service returned an invalid result' });
@@ -471,16 +474,31 @@ async function compareFiles(req, res) {
 
 async function ask(req, res) {
   let auditEntry;
+  const streaming = req.get?.('accept') === 'text/event-stream';
+  const controller = new AbortController();
+  if (streaming) res.on('close', () => controller.abort());
+  const send = (kind, data) => {
+    if (res.destroyed || res.writableEnded) return;
+    if (!res.headersSent) {
+      res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    }
+    res.write('event: ' + kind + '\ndata: ' + JSON.stringify(data) + '\n\n');
+  };
+  const fail = (status, error) => {
+    if (!res.headersSent) return res.status(status).json({ error });
+    send('error', error);
+    res.end();
+  };
   let failureMessage = 'Failed to start search';
   try {
-    const rbac = rbacFromReq(req);
+    const rbac = { ...rbacFromReq(req), user_id: req.user.user_id };
     const url = `${AI_SERVICE_URL}/ask`;
     const requestId = req.body.request_id;
     if (typeof requestId !== 'string' || !/^[\w-]{1,100}$/.test(requestId)) {
       return res.status(400).json({ error: 'A valid request_id is required' });
     }
-    if (typeof req.body.query !== 'string' || !req.body.query.trim()) {
-      return res.status(400).json({ error: 'A query is required' });
+    if (typeof req.body.query !== 'string' || !req.body.query.trim() || req.body.query.trim().length > 2000) {
+      return res.status(400).json({ error: 'Enter a question of up to 2,000 characters.' });
     }
     const conversation = await resolveConversation(req, req.body.conversation_id, req.body.query);
     if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
@@ -492,25 +510,18 @@ async function ask(req, res) {
       };
     }
 
-    await prisma.aiRequestProgress.deleteMany({
-      where: { created_at: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
-    });
-    await prisma.aiRequestProgress.create({
-      data: {
-        request_id: requestId,
-        user_id: req.user.user_id,
-        stage: 'Starting your search',
-      },
-    });
+    if (!streaming) {
+      await prisma.aiRequestProgress.deleteMany({
+        where: { created_at: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+      });
+      await prisma.aiRequestProgress.create({
+        data: { request_id: requestId, user_id: req.user.user_id, stage: 'Starting your search' },
+      });
+    }
 
     const payload = {
       query: req.body.query,
-      conversation_context: (await prisma.aiAnswerHistory.findMany({
-        where: { conversation_id: conversation.id, user_id: req.user.user_id },
-        orderBy: { created_at: 'desc' },
-        take: 6,
-        select: { question: true },
-      })).reverse().map(({ question }) => question.slice(0, 500)),
+      stream: streaming,
       rbac,
       token: req.headers['x-ai-token'] || '',
       request_id: requestId,
@@ -520,11 +531,54 @@ async function ask(req, res) {
 
     failureMessage = 'Failed to reach AI service';
     const resp = await axios.post(url, payload, {
+      ...(streaming && { responseType: 'stream', signal: controller.signal }),
       headers: {
         'Content-Type': 'application/json',
         ...AI_SERVICE_HEADERS,
       },
     });
+
+    if (streaming) {
+      let versions;
+      let completed;
+      let buffer = '';
+      resp.data.setEncoding('utf8');
+      for await (const fragment of resp.data) {
+        buffer += fragment;
+        let tokens = '';
+        let end;
+        while ((end = buffer.indexOf('\n\n')) >= 0) {
+          const [event, body] = buffer.slice(0, end).split('\n');
+          buffer = buffer.slice(end + 2);
+          const data = JSON.parse(body.slice(6));
+          if (event === 'event: progress') send('progress', data);
+          if (event === 'event: error') return fail(502, 'Document search failed. Please retry.');
+          if (event === 'event: context') {
+            if (!isJsonObject(data) || !Object.keys(data).length || Object.keys(data).length > 100 ||
+                Object.values(data).some((v) => !Number.isInteger(v) || v < 1)) {
+              return fail(502, 'Invalid document authorization metadata.');
+            }
+            versions = data;
+          }
+          if (event === 'event: token') {
+            if (!versions || typeof data !== 'string') return fail(502, 'Missing document authorization.');
+            tokens += data;
+          }
+          if (event === 'event: citations') completed = data;
+        }
+        // Coalesce queued tokens and check the current principal before each release.
+        if (tokens) {
+          const ids = Object.keys(versions);
+          const active = await currentAskDocumentAccess(req.user, ids);
+          if (active.length !== ids.length || active.some((doc) => versions[doc.id] !== doc.access_version)) {
+            return fail(409, 'Document access changed. Please try again.');
+          }
+          send('token', tokens);
+        }
+      }
+      if (!completed) return fail(502, 'The answer stream ended early.');
+      resp.data = completed;
+    }
 
     // Transform the AI service's citation shape to match the frontend contract
     const sources = resp.data.sources.map((s) => ({
@@ -533,6 +587,7 @@ async function ask(req, res) {
       filename: s.filename,
       page: s.page,
       source_num: s.source_num ?? null,
+      ...(Number.isInteger(s.version_num) && { version_num: s.version_num }),
       ...(s.sheet_name && { sheet_name: s.sheet_name }),
       ...(s.cell_range && { cell_range: s.cell_range }),
       ...(Array.isArray(s.coordinates) && s.coordinates.length === 4 && { coordinates: s.coordinates }),
@@ -548,11 +603,11 @@ async function ask(req, res) {
         ([id, version]) => !id || !Number.isInteger(version) || version < 1
       )
     ) {
-      return res.status(502).json({ error: 'AI service returned invalid document authorization metadata' });
+      return fail(502, 'AI service returned invalid document authorization metadata');
     }
     const contextDocumentIds = Object.keys(contextVersions);
     if (citedDocumentIds.some((id) => !contextDocumentIds.includes(id))) {
-      return res.status(502).json({ error: 'AI service cited a document outside the authorized context' });
+      return fail(502, 'AI service cited a document outside the authorized context');
     }
     failureMessage = 'Could not verify document access before releasing the answer';
     const authorizedDocuments = await currentAskDocumentAccess(req.user, contextDocumentIds);
@@ -560,9 +615,7 @@ async function ask(req, res) {
       authorizedDocuments.map((document) => [document.id, document.access_version])
     );
     if (contextDocumentIds.some((id) => authorizedVersions.get(id) !== contextVersions[id])) {
-      return res.status(409).json({
-        error: 'Document access changed while the search was running. Please try again.',
-      });
+      return fail(409, 'Document access changed while the search was running. Please try again.');
     }
     const editionNumbers = new Map(authorizedDocuments.map(({ id, version_number }) => [id, version_number]));
     for (const source of sources) {
@@ -576,7 +629,9 @@ async function ask(req, res) {
     const answerSummary = conflict ? 'The cited versions disagree on the answer.'
       : sources.length
       ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${sourceDocumentCount} document${sourceDocumentCount === 1 ? '' : 's'}.`
-      : 'No supporting passages were found in the documents available to you.';
+      : resp.data.unsupported_reason === 'model_returned_not_found'
+      ? 'The model did not find an explicit answer in the retrieved passages.'
+      : 'No matching passages were found in the documents available to you. Check that the document finished indexing and that you have access.';
     failureMessage = 'Answer was generated but could not be saved to history';
     const historyEntry = await prisma.aiAnswerHistory.create({
       data: {
@@ -595,7 +650,7 @@ async function ask(req, res) {
     });
     await touchConversation(req, conversation.id, req.body.query);
 
-    res.json({
+    const result = {
       history_id: historyEntry.id,
       conversation_id: conversation.id,
       created_at: historyEntry.created_at,
@@ -604,25 +659,36 @@ async function ask(req, res) {
       model: resp.data.model,
       has_answer: resp.data.has_answer,
       unsupported_sentences: resp.data.unsupported_sentences || [],
+      ...(resp.data.unsupported_reason && { unsupported_reason: resp.data.unsupported_reason }),
       ...(conflict && { conflict }),
       ...(claimStatus && { claim_status: claimStatus }),
       answer_summary: answerSummary,
-    });
+    };
+    if (streaming) {
+      send('citations', result);
+      res.end();
+    } else {
+      res.json(result);
+    }
     if (auditEntry) {
       auditEntry.cited_document_ids = citedDocumentIds;
       auditEntry.has_answer = resp.data.has_answer === true;
     }
   } catch (err) {
+    if (controller.signal.aborted) return;
     logInternalError('[ai] /ask failed', err, err.response?.status);
     if (err.response) {
       const responseData = err.response.data;
       const { status } = err.response;
-      const errorMessage = status >= 400 && status < 500 && typeof responseData?.detail === 'string'
+      const modelSetupError = status === 503 && typeof responseData?.detail === 'string' &&
+        responseData.detail.startsWith('Ollama model');
+      const errorMessage = ((status >= 400 && status < 500) || modelSetupError) &&
+        typeof responseData?.detail === 'string'
         ? responseData.detail
         : failureMessage;
-      res.status(status).json({ error: errorMessage });
+      fail(status, errorMessage);
     } else {
-      res.status(500).json({ error: failureMessage });
+      fail(500, failureMessage);
     }
   } finally {
     if (auditEntry) {
@@ -664,8 +730,9 @@ async function documentIndexScope(req, res) {
   try {
     const documents = await prisma.document.findMany({
       where: documentAccessWhere(req.user),
+      orderBy: { id: 'asc' },
       select: {
-        id: true, index_version: true, access_version: true, version_number: true,
+        id: true, filename: true, index_version: true, access_version: true, version_number: true, created_at: true,
         versions: {
           orderBy: { number: 'desc' }, take: 1, select: { id: true, supersedes_id: true },
         },
@@ -705,6 +772,8 @@ async function documentIndexScope(req, res) {
       exclude,
       revisions: Object.fromEntries(documents.map(({ id, access_version }) => [id, access_version])),
       editions: Object.fromEntries(documents.map(({ id, version_number }) => [id, version_number])),
+      filenames: Object.fromEntries(documents.map(({ id, filename }) => [id, filename])),
+      created_at: Object.fromEntries(documents.map(({ id, created_at }) => [id, created_at?.toISOString?.() ?? null])),
       supersession,
       ...(includeGrants && {
         grants: Object.fromEntries(documents.map((document) => [document.id, {
@@ -1118,7 +1187,7 @@ const VISUAL_VECTOR_COLLECTIONS = [
   'ekip_visual_documents',
   'ekip_visual_documents_maxsim',
 ];
-const DOCUMENT_VECTOR_COLLECTIONS = ['ekip_documents', ...VISUAL_VECTOR_COLLECTIONS];
+const DOCUMENT_VECTOR_COLLECTIONS = ['ekip_documents_hybrid', 'ekip_documents', ...VISUAL_VECTOR_COLLECTIONS];
 
 async function deleteDocumentVectors(collection, documentId, orgId, versionFilter = {}) {
   const options = { timeout: 5000 };
@@ -1681,6 +1750,7 @@ async function processIngestAttempt(job, { renew, complete }) {
     form.append('document_id', id);
     form.append('index_version', version);
     form.append('staged', 'true');
+    if (document.created_at) form.append('created_at', document.created_at.toISOString());
     if (!job.previous_status || job.previous_status === 'Failed') form.append('allow_visual_fallback', 'true');
     form.append('file', buffer, {
       filename: document.filename,
@@ -1712,6 +1782,14 @@ async function processIngestAttempt(job, { renew, complete }) {
         }, version);
       }
     }, retired, edition);
+    // Only committed editions can supersede a previously searchable upload.
+    try {
+      await axios.post(AI_SERVICE_URL + '/index/refresh-latest', {
+        org_id: orgId, workspace_id: document.department.workspace_id, filename: document.filename,
+      }, { headers: AI_SERVICE_HEADERS });
+    } catch (err) {
+      logInternalError('[ai] latest flags need reconciliation', err);
+    }
   } catch (err) {
     const current = await prisma.document.findUnique({ where: { id }, select: { index_version: true } });
     if (current?.index_version !== version) {
@@ -1776,7 +1854,7 @@ async function listLegacyDocuments(user, cursor, search, sort) {
     let response;
     try {
       response = await axios.post(
-        `${QDRANT_URL}/collections/ekip_documents/points/scroll`,
+        `${QDRANT_URL}/collections/ekip_documents_hybrid/points/scroll`,
         {
           filter: {
             ...qdrantAccessFilter(user, { manageAccess: true }),
@@ -1792,7 +1870,7 @@ async function listLegacyDocuments(user, cursor, search, sort) {
       if (
         err.response?.status === 404 &&
         err.response.data?.status?.error ===
-          "Not found: Collection `ekip_documents` doesn't exist!"
+          "Not found: Collection `ekip_documents_hybrid` doesn't exist!"
       ) return [];
       throw err;
     }

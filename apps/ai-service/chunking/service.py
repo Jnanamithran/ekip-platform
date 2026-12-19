@@ -1,17 +1,42 @@
 """Create source-traceable child chunks and bounded parent context."""
 
+from functools import lru_cache
+from pathlib import Path
+import re
 from typing import List, TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5
 
 from .schema import Chunk
 from .sliding_window import sliding_window_chunks, DEFAULT_CHUNK_SIZE_WORDS, DEFAULT_OVERLAP_WORDS
-from .structure import split_structure, table_children, table_parent_groups, text_parent_windows
+from .structure import split_structure, text_parent_windows
+from .tokens import token_windows, table_windows
 
-DEFAULT_CHILD_SIZE_WORDS = 100
-DEFAULT_CHILD_OVERLAP_WORDS = 20
+DEFAULT_CHILD_SIZE_WORDS = 300  # approximately 350–450 English model tokens
+DEFAULT_CHILD_OVERLAP_WORDS = 45  # approximately 60 tokens
 DEFAULT_PARENT_SIZE_WORDS = 400
 DEFAULT_PARENT_OVERLAP_WORDS = 40
 DEFAULT_PARENT_TABLE_ROWS = 12
+_VERSION_PATTERN = re.compile(r"(?<![a-z0-9])(?:version|rev|v)\s*[._-]?\s*(\d+(?:\.\d+)*)(?![a-z0-9])", re.I)
+
+
+def _normalize_version(value: str) -> str:
+    parts = value.split(".")
+    while len(parts) > 1 and parts[-1] == "0":
+        parts.pop()
+    return ".".join(parts)
+
+
+@lru_cache(maxsize=1024)
+def _document_metadata(filename: str, first_page_text: str, declared_version: str | None = None) -> tuple[str, str | None]:
+    stem = Path(filename).stem
+    match = _VERSION_PATTERN.search(filename) or _VERSION_PATTERN.search(first_page_text[:2500])
+    version = _normalize_version(declared_version) if declared_version else (
+        _normalize_version(match.group(1)) if match else None
+    )
+    title = _VERSION_PATTERN.sub("", stem).strip(" _-.—")
+    title = re.sub(r"[_-]+", " ", title).strip() or stem
+    return title, version
+
 
 if TYPE_CHECKING:
     from ingestion.schema import IngestResult, PageContent
@@ -56,6 +81,16 @@ def _make_chunk(
     coordinates: list[float] | None = None,
     word_coordinates: list[list[float]] | None = None,
 ) -> Chunk:
+    first_page_text = ingest_result.pages[0].text if ingest_result.pages else ""
+    _, version = _document_metadata(
+        ingest_result.filename, first_page_text, getattr(ingest_result, "document_version", None),
+    )
+    version_label = f"v{int(version.split('.')[0])}" if version else "Unversioned"
+    section_label = section_title or "Unsectioned"
+    retrieval_text = (
+        f"[Doc: {ingest_result.filename} | Version: {version_label} | "
+        f"Section: {section_label} | Page: {page_num}]\n{text}"
+    )
     return Chunk(
         document_id=document_id,
         filename=ingest_result.filename,
@@ -63,6 +98,8 @@ def _make_chunk(
         page_num=page_num,
         chunk_index=chunk_index,
         text=text,
+        version=version,
+        retrieval_text=retrieval_text,
         parent_id=parent_id,
         parent_text=parent_text,
         section_title=section_title,
@@ -88,12 +125,22 @@ def _chunk_text_segment(
     parent_overlap: int,
 ) -> list[Chunk]:
     result = []
-    for parent_index, parent_body in text_parent_windows(text, parent_size, parent_overlap):
+    use_tokens = (child_size, child_overlap) == (DEFAULT_CHILD_SIZE_WORDS, DEFAULT_CHILD_OVERLAP_WORDS)
+    if use_tokens:
+        windows = enumerate(token_windows(text))
+    else:
+        windows = text_parent_windows(text, parent_size, parent_overlap)
+    for parent_index, parent_body in windows:
         parent_key = f"{segment_index}/text/{parent_index}"
         parent_text = _with_title(title, parent_body)
         parent_id = _parent_id(document_id, page.page_num, parent_key)
-        for child in sliding_window_chunks(parent_body, child_size, child_overlap):
+        children = ([parent_body] if use_tokens
+                    else sliding_window_chunks(parent_body, child_size, child_overlap))
+        for child in children:
             coordinates, word_coordinates = _word_box_metadata(page, child)
+            if title and word_coordinates:
+                _, title_boxes = _word_box_metadata(page, title)
+                word_coordinates = title_boxes + word_coordinates if title_boxes else None
             result.append(_make_chunk(
                 ingest_result, document_id, page.page_num, first_chunk_index + len(result),
                 _with_title(title, child), parent_id, parent_text, title, "text", page.sheet_name,
@@ -115,17 +162,15 @@ def _chunk_table_segment(
     parent_size: int,
 ) -> list[Chunk]:
     result = []
-    for group_index, (_, parent_rows) in enumerate(table_parent_groups(list(rows), parent_size)):
-        parent_body = "\n".join(parent_rows)
-        parent_text = _with_title(title, parent_body)
+    source_table = next((table for table in page.tables if table.markdown == "\n".join(rows)), None)
+    table_bbox = source_table.normalized_bbox if source_table else None
+    for group_index, body in enumerate(table_windows(rows, 420 if child_size == DEFAULT_CHILD_SIZE_WORDS else child_size)):
         parent_id = _parent_id(document_id, page.page_num, f"{segment_index}/table/{group_index}")
-        for _, _, child in table_children(tuple(parent_rows), child_size, child_overlap):
-            coordinates, word_coordinates = _word_box_metadata(page, child)
-            result.append(_make_chunk(
-                ingest_result, document_id, page.page_num, first_chunk_index + len(result),
-                _with_title(title, child), parent_id, parent_text, title, "table", page.sheet_name,
-                getattr(page, "cell_range", None), coordinates, word_coordinates,
-            ))
+        result.append(_make_chunk(
+            ingest_result, document_id, page.page_num, first_chunk_index + len(result),
+            body, parent_id, _with_title(title, body), title, "table", page.sheet_name,
+            getattr(page, "cell_range", None), table_bbox, None,
+        ))
     return result
 
 
@@ -217,6 +262,12 @@ def _chunk_sliding(
     return chunks
 
 
+def _assign_document_chunk_indices(chunks: list[Chunk]) -> list[Chunk]:
+    for index, chunk in enumerate(chunks):
+        chunk.chunk_index = index
+    return chunks
+
+
 def chunk_document(
     ingest_result: "IngestResult",
     document_id: str,
@@ -235,17 +286,17 @@ def chunk_document(
     if strategy not in {"structure", "sliding"}:
         raise ValueError("strategy must be 'structure' or 'sliding'")
     if strategy == "sliding":
-        return _chunk_sliding(
+        return _assign_document_chunk_indices(_chunk_sliding(
             ingest_result, document_id,
             chunk_size or DEFAULT_CHUNK_SIZE_WORDS,
             overlap if overlap is not None else DEFAULT_OVERLAP_WORDS,
-        )
+        ))
 
     if ingest_result.file_type.value == "xlsx":
-        return _chunk_xlsx_tables(
+        return _assign_document_chunk_indices(_chunk_xlsx_tables(
             ingest_result, document_id, child_size=child_size,
             child_overlap=child_overlap, parent_size=parent_size,
-        )
+        ))
 
     chunks = []
     for page in ingest_result.pages:
@@ -256,4 +307,4 @@ def chunk_document(
             child_overlap=child_overlap, parent_size=parent_size,
             parent_overlap=parent_overlap,
         ))
-    return chunks
+    return _assign_document_chunk_indices(chunks)

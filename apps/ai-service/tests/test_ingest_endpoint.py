@@ -26,7 +26,7 @@ from retrieval.rbac_filter import fetch_authorized_chunks
 from retrieval.schema import RBACContext
 
 
-def test_search_stays_responsive_during_staged_ingestion(monkeypatch):
+def test_search_stays_responsive_during_staged_ingestion(monkeypatch, stub_ask_index, stub_sparse_index):
     release_parser = Event()
     scope = {
         "org_id": "org",
@@ -38,7 +38,11 @@ def test_search_stays_responsive_during_staged_ingestion(monkeypatch):
     document_id, attempt = str(uuid4()), str(uuid4())
     service_key = "ingestion-worker-test-key-32-characters"
     client = QdrantClient(":memory:")
-    client.create_collection(qdrant_client.COLLECTION_NAME, vectors_config={"size": 1, "distance": "Cosine"})
+    from qdrant_client.models import SparseVectorParams, VectorParams, Distance
+    client.create_collection(qdrant_client.COLLECTION_NAME,
+                             vectors_config={"dense": VectorParams(size=1, distance=Distance.COSINE)},
+                             sparse_vectors_config={"sparse": SparseVectorParams()})
+    monkeypatch.setattr(qdrant_client, "_write_client", client)
     monkeypatch.setattr(qdrant_client, "_client", client)
     monkeypatch.setattr(embeddings_service, "ensure_collection", lambda: None)
     monkeypatch.setattr(embeddings_service, "get_write_client", lambda: client)
@@ -56,6 +60,8 @@ def test_search_stays_responsive_during_staged_ingestion(monkeypatch):
             allowed_role_ids=["role"], uploaded_by="uploader",
         ),
     )
+
+    stub_ask_index(seed.document_id)
 
     async def run_requests():
         parser_started = asyncio.Event()
@@ -77,7 +83,7 @@ def test_search_stays_responsive_during_staged_ingestion(monkeypatch):
         async def async_progress(token, endpoint, **details):
             progress(token, endpoint, **details)
 
-        async def search(_query, rbac, _token, _request_id):
+        async def search(_query, rbac, _token, **kwargs):
             chunks = await asyncio.to_thread(fetch_authorized_chunks, rbac)
             return {"answer": chunks[0]["text"], "sources": [], "model": "fixture",
                     "has_answer": True, "pipeline": "text"}
@@ -127,6 +133,8 @@ def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypat
     requests = []
 
     def send(_client, request):
+        if request.url.path == "/":
+            return httpx.Response(200, json={"title": "qdrant", "version": "1.19.2"})
         requests.append((request.method, request.url.path, request.extensions["timeout"]["read"]))
         if request.method == "GET" and request.url.path == "/collections":
             result = {"collections": []}
@@ -164,11 +172,11 @@ def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypat
     ]
     assert requests[2:] == [
         ("GET", collection_path, 3),
-        *(("PUT", f"{collection_path}/index", 75),) * 5,
+        *(("PUT", f"{collection_path}/index", 75),) * len(qdrant_client.RBAC_PAYLOAD_INDEXES),
     ]
 
 
-def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
+def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch, stub_sparse_index):
     workbook = Workbook()
     inventory = workbook.active
     inventory.title = "Current Inventory"
@@ -186,6 +194,7 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
     workbook.close()
 
     client = Mock()
+    monkeypatch.setattr(embeddings_service, "refresh_latest", Mock())
     monkeypatch.setattr(embeddings_service, "ensure_collection", lambda: None)
     monkeypatch.setattr(embeddings_service, "get_write_client", lambda: client)
     monkeypatch.setattr(embeddings_service, "embed_texts", lambda texts: [[1.0] for _ in texts])
@@ -203,13 +212,11 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
         ("Current Inventory", 2), ("Current Inventory", 4), ("Archive", 4),
     ]
     chunks = chunk_document(result, "xlsx-doc")
-    assert embeddings_service.embed_and_upsert(chunks, rbac) == 5
+    assert embeddings_service.embed_and_upsert(chunks, rbac) == 3
 
     client.upsert.assert_called_once()
     points = client.upsert.call_args.kwargs["points"]
     assert [(point.payload["sheet_name"], point.payload["page_num"]) for point in points] == [
-        ("Current Inventory", 2),
-        ("Current Inventory", 2),
         ("Current Inventory", 2),
         ("Current Inventory", 4),
         ("Archive", 4),
@@ -217,7 +224,7 @@ def test_ingest_xlsx_writes_sheet_names_to_qdrant(tmp_path, monkeypatch):
     assert {point.payload["index_version"] for point in points} == {"xlsx-doc"}
 
     version = "b5cdc6f5-3efb-4d8f-8314-bf03f8dd093f"
-    assert embeddings_service.embed_and_upsert(chunks, rbac, index_version=version) == 5
+    assert embeddings_service.embed_and_upsert(chunks, rbac, index_version=version) == 3
     replacement = client.upsert.call_args.kwargs["points"]
     assert {point.payload["index_version"] for point in replacement} == {version}
     assert {point.id for point in replacement}.isdisjoint(point.id for point in points)
@@ -346,7 +353,7 @@ def test_ingest_keeps_text_pdf_with_logo_and_figure_text_only(monkeypatch):
     async def fake_report_progress(token, endpoint, **details):
         reported_stages.append(details)
 
-    def fake_embed_and_upsert(chunks, metadata, progress_callback=None):
+    def fake_embed_and_upsert(chunks, metadata, progress_callback=None, *, created_at=None):
         assert [chunk.text for chunk in chunks] == [report_text]
         if progress_callback:
             progress_callback('Writing chunks to the searchable index')
@@ -399,7 +406,7 @@ def test_ingest_keeps_text_pdf_with_logo_and_figure_text_only(monkeypatch):
 @pytest.mark.parametrize(
     ('page_types', 'visual_result', 'ocr_text', 'expected_status', 'visual_warning'),
     [
-        ('scan', None, 'OCR extracted searchable text', 200, None),
+        ('scan', None, 'OCR extracted searchable text from the scanned page successfully.', 200, None),
         ('scan', 'error', '', 422, 'Visual ingest failed for page(s): 1.'),
         ('scan', 1, '', 200, None),
         ('text-and-blank', None, '', 200, None),
@@ -418,7 +425,7 @@ def test_ingest_routes_pdf_by_per_page_decision(
             pixmap.clear_with(128)
             page.insert_image(pymupdf.Rect(10, 10, 90, 90), pixmap=pixmap)
         elif page_types == 'text-and-blank':
-            page.insert_text((72, 100), 'A normal PDF page with searchable text.')
+            page.insert_text((72, 100), 'A normal PDF page with enough searchable text to use the native layer.')
             doc.new_page()
         upload_bytes = doc.tobytes()
     visual_calls = []
@@ -494,7 +501,7 @@ def test_mixed_pdf_indexes_only_visual_pages_and_records_each_route(monkeypatch)
             pixmap=pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 100, 100)),
         )
         text_page = doc.new_page()
-        text_page.insert_text((72, 100), 'This page has a full searchable text layer.')
+        text_page.insert_text((72, 100), 'This page has a full searchable text layer with at least fifty characters.')
         sparse = doc.new_page()
         sparse.insert_text((72, 100), 'Tiny')
         sparse.insert_image(
@@ -526,7 +533,7 @@ def test_mixed_pdf_indexes_only_visual_pages_and_records_each_route(monkeypatch)
     monkeypatch.setattr(
         pdf_parser,
         'try_ocr_page',
-        lambda _path, page_num, doc=None: 'OCR recovered text on the scanned page.' if page_num == 1 else '',
+        lambda _path, page_num, doc=None: 'OCR recovered enough searchable text from the scanned page.' if page_num == 1 else '',
     )
     monkeypatch.setattr(main.httpx, 'AsyncClient', lambda **kwargs: FakeVisualClient())
     async def no_progress(*args, **kwargs):
@@ -684,7 +691,7 @@ def test_ingest_rejects_empty_content_when_visual_index_is_unavailable(monkeypat
 
 
 @pytest.mark.parametrize("time_out_second_batch", [False, True])
-def test_ingest_large_document_upserts_in_batches(monkeypatch, time_out_second_batch):
+def test_ingest_large_document_upserts_in_batches(monkeypatch, time_out_second_batch, stub_sparse_index):
     service_key = 'test-service-key-12345678901234567890'
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
     monkeypatch.setattr(main, 'CHUNKING_STRATEGY', 'sliding')

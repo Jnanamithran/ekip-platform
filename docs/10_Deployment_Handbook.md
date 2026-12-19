@@ -33,6 +33,7 @@ Then build and start:
 ```powershell
 docker compose up --build -d backend frontend ai-service
 docker compose --profile ai ps
+docker compose --profile ai exec ollama ollama pull qwen3.5:4b
 docker compose --profile ai exec ollama ollama pull llama3.2:3b
 docker compose --profile ai exec ollama ollama pull qwen2.5-coder:7b
 ```
@@ -141,9 +142,9 @@ you explicitly intend to discard all of that data.
 
 Keep root and service `.env` files private and out of version control. Compose
 uses the root `.env` (for required secrets plus optional overrides such as
-`RETRIEVAL_TRACE_RETENTION_DAYS`, `SQL_MODEL`, `CHUNKING_STRATEGY`,
-`PARENT_CONTEXT_ENABLED`, `CONTEXTUAL_RETRIEVAL_ENABLED`, `RAG_MIN_RERANKER_SCORE`,
-`RAG_MIN_RERANKER_MARGIN`, `EKIP_AI_BIND_ADDRESS`, `EKIP_PUBLIC_BIND_ADDRESS`,
+`RETRIEVAL_TRACE_RETENTION_DAYS`, `LLM_MODEL`, `LLM_FALLBACK_MODEL`, `LLM_KEEP_ALIVE`, `LLM_THINKING`, `SQL_MODEL`, `CHUNKING_STRATEGY`,
+`PARENT_CONTEXT_ENABLED`, `CONTEXTUAL_RETRIEVAL_ENABLED`,
+`EKIP_AI_BIND_ADDRESS`, `EKIP_PUBLIC_BIND_ADDRESS`,
 `SQL_SOURCE_ALLOWED_HOSTS`, `SQL_SOURCE_REQUIRE_TLS`, and `TRUST_PROXY`); local
 backend startup uses `apps/backend/.env`. Optional Google Drive OAuth settings
 are described in the [backend handbook](06_Backend_Handbook.md#google-drive-apis).

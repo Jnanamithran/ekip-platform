@@ -27,10 +27,10 @@ flowchart LR
 | Frontend | Signup, login, unified Ask (documents, SQL, auto-routing, claim verification, saved/branched/shared threads), Prompt Library, Compare documents, RAG Playground, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, admin screens, `Ctrl/Cmd+K` Command Palette, and integrations | None |
 | Backend | Authentication, ranked RBAC, organization/document/data-source APIs, conversations/shares/prompts/feedback, durable ingest & ACL/cleanup/trace-retention workers, AI proxy, Drive integration | PostgreSQL records and retained originals |
 | PostgreSQL | Accounts, organizations, workspaces, departments, ranked roles, documents, editions, ingest jobs, cleanup/ACL ops, folder & data-source policies, conversations, branches, shares, saved prompts, retrieval traces, evaluation feedback, audit log, refresh tokens, answer history (28 Prisma models) | Database volume |
-| Text AI service | Parsing (PDF/DOCX/XLSX/CSV/TXT), hidden-content/instruction sanitization, PDF table & word-box extraction, structure-aware chunking, optional contextualization, retrieval, confidence retry, reranking, grounded generation, sentence support, claim verification, comparison, query routing, Playground/Simulator retrieval, NL-to-SQL | Text vectors and payloads in Qdrant |
+| Text AI service | Parsing (PDF/DOCX/XLSX/CSV/TXT), hidden-content/instruction sanitization, PDF table & word-box extraction, structure-aware chunking, optional contextualization, retrieval, reranking, citation-grounded answers, claim verification, comparison, query routing, Playground/Simulator retrieval, NL-to-SQL | Text vectors and payloads in Qdrant |
 | Visual AI service | Scanned-page rendering/indexing (`ekip_visual_documents_maxsim`), image-grounded answers, and visual document cleanup | Visual vectors in Qdrant and page images in shared storage |
-| Qdrant | Vector collections (`ekip_documents`, `ekip_visual_documents`, `ekip_visual_documents_maxsim`) | Qdrant volume |
-| Ollama | Local text generation using `llama3.2:3b` | Model volume |
+| Qdrant | Vector collections (`ekip_documents_hybrid`, `ekip_visual_documents`, `ekip_visual_documents_maxsim`) | Qdrant volume |
+| Ollama | Local text generation using configurable `LLM_MODEL` (`qwen3.5:9b` in Compose; `qwen3.5:4b` for native laptop runs) | Model volume |
 
 ## Request flows
 
@@ -66,28 +66,17 @@ flowchart LR
 
 ### Question answering (Documents and NL-to-SQL)
 
-1. **Document Q&A, routing & comparison:** The browser sends a question to
-   `POST /ai/ask` (or lets `POST /ai/route/classify` choose `documents`, `sql`,
-   or both in parallel). Ask passes up to 6 prior turns for follow-up query
-   rewriting, supports claim verification (`verify_claim`), and supports
-   two-document comparison (`POST /ai/compare`). The backend forwards active
-   document scope and authorization context derived from PostgreSQL.
-2. The AI service filters Qdrant candidates by organization, workspace,
-   department, allowed roles, and active version before scoring, fuses dense
-   and BM25 results via RRF, checks PostgreSQL grants/access versions, reranks
-   with a cross-encoder, and applies confidence-gated query rewrite/retry when
-   reranker score or margin thresholds are unmet.
-3. The generation prompt isolates retrieved document excerpts as JSON data,
-   verifies quotations against both the excerpt and original chunk, flags
-   unsupported answer sentences, maps exact quote bounding boxes (`coordinates`)
-   or spreadsheet locations (`sheet_name`, `cell_range`), prefers authorized
-   superseding editions (`Supersedes`), and cites both authorized sources while
-   abstaining when editions disagree.
-4. Before releasing the answer, the backend rechecks the caller's current
-   role/permissions and every context document's access version (cited and
-   uncited), saves the turn in the user's `AiConversation` (supporting branching
-   and live-permission-checked sharing, plus answer ratings and opt-in
-   evaluation feedback), and logs an append-only audit event.
+1. The browser can request document search, SQL, or automatic routing.
+   Document Ask uses a streaming POST and also supports ordinary JSON clients.
+2. The text service checks the authorized index snapshot, reuses valid cached
+   results and queries named dense and sparse vectors with version and access
+   filters. Qdrant fuses results before CPU reranking.
+3. Ollama streams visible answer tokens. Source tags resolve to authorized
+   passages, with sentence overlap and fallback source links for untagged text.
+   PDF regions and spreadsheet locations travel with citations.
+4. The backend rechecks document permissions and access revisions before
+   releasing text and before saving history. The final event carries the
+   saved answer, citations and history ID. Search auditing also covers streams.
 5. **NL-to-SQL:** For external PostgreSQL sources (`POST /ai/sql/ask`), the
    backend resolves table, column, and row policies into the AI service's
    `sqlglot`-validated, read-only query pipeline (`statement_timeout`, row cap,

@@ -12,7 +12,8 @@ uses the visual service's model stack.
 | FastAPI text service | Parsing, indexing, retrieval, reranking, answer generation, comparison, routing, NL-to-SQL |
 | `all-MiniLM-L6-v2` | 384-dimensional text embeddings |
 | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Passage reranking |
-| Ollama `llama3.2:3b` | Local text answer generation, routing, and optional contextualization |
+| Ollama `qwen3.5:4b` | Default document answer and query interpretation model |
+| Ollama `llama3.2:3b` | Missing-model fallback and optional contextualization model |
 | Ollama `qwen2.5-coder:7b` | Default local NL-to-SQL model (configurable via `SQL_MODEL`) |
 | FastAPI visual service | Scanned-page indexing and image-grounded QA |
 | `vidore/colpali-v1.2` | Visual page embeddings |
@@ -63,26 +64,17 @@ The text service accepts PDF, DOCX, XLSX, CSV, and TXT. The detector checks file
 type signatures in addition to the filename extension (`%PDF` for PDF, `PK\x03\x04`
 for DOCX/XLSX). Parsers extract page, table, or sheet-row content (with delimiter
 sniffing for CSV and `sheet_name` / `cell_range` locations for XLSX and CSV).
-Each PDF page records a route: native text, EasyOCR, or visual indexing. Pages
-with little native text try EasyOCR first; only unresolved pages go to ColPali.
-The ingest response returns page route and outcome, and the document stage
-records a compact per-page routing summary. Native-text PDF pages without
-rotation or hidden-text omissions also record normalized `word_boxes` so
-citations can map exact quote bounding boxes (`coordinates`) for region
-highlighting.
+PDF parsing removes recurring text blocks at the outer 8% margins after
+normalizing digits. A block must recur on at least two pages and at least 40%
+of the document. Pages with fewer than 50 extracted characters can use CPU
+OCR. Only unresolved sparse pages with visible content go to visual indexing.
+PDF text and tables carry normalized coordinates for region highlighting.
 
-Content is split into small child chunks at detected headings, sections, and
-table rows without crossing page boundaries. Each child carries a parent ID and
-bounded parent text from the same section, table, or sheet row group. The child
-is retrieved and cited. Parent text can help interpret it during generation,
-but is not citation evidence. It comes from the same authorized document
-version as its child. `CHUNKING_STRATEGY=sliding` selects the legacy baseline.
-Parent expansion is disabled by default; set `PARENT_CONTEXT_ENABLED=true` to
-pass parent text to the answer model. See the
-[chunking ablation](../apps/ai-service/benchmarks/parent_child/README.md).
-
-Chunks are embedded and stored in the `ekip_documents` Qdrant collection with
-citation metadata and access-control payload fields.
+The default structure strategy splits prose at about 420 tokens with about
+60 tokens of overlap using the cl100k tokenizer. Sections and pages stay
+separate. Markdown tables split only between rows and repeat their headers.
+Each dense and sparse input includes filename, version, section and page.
+The source excerpt remains separate from the retrieval prefix.
 
 PDF tables are extracted into cell rows and Markdown. Each table records its
 page and PDF point-space bounding box; table text is removed from the prose
@@ -103,7 +95,7 @@ Contextual retrieval is experimental and disabled by default. Enable it with
 another local Ollama model. The initial live comparison did not show a reliable
 quality gain; see the [benchmark notes](../apps/ai-service/benchmarks/contextual_retrieval/README.md).
 
-Chunks are stored in the `ekip_documents` Qdrant collection with citation
+Chunks are stored in the `ekip_documents_hybrid` Qdrant collection with citation
 metadata and access-control payload fields.
 
 PDF extraction omits nonpainting and fully transparent text. DOCX extraction respects hidden runs and their styles. XLSX extraction skips hidden sheets, rows, columns, and values with the hide-all number format. Ingestion reports these omissions and removes recognizable model-directed instructions while retaining normal document procedures. Re-index previously uploaded files to apply parser-level filtering to their stored chunks.
@@ -116,49 +108,31 @@ fails.
 
 ### Answering
 
-The `/ask` flow:
-
-1. Validates the request and RBAC context supplied by the backend (and rewrites
-   follow-ups into standalone search queries when `conversation_context` is supplied).
-2. Retrieves only passages matching organization, workspace, department, and
-   allowed roles (plus active `IndexScope` revisions and supersession links).
-3. Combines dense and BM25 sparse results using reciprocal-rank fusion (`k=60`).
-4. Reranks candidates with a cross-encoder (`top_n=4`, or `8` for `verify_claim`),
-   rechecking PostgreSQL grants before generation.
-5. Assesses reranker confidence (`RAG_MIN_RERANKER_SCORE`, `RAG_MIN_RERANKER_MARGIN`)
-   and permits one rewritten-query retry if confidence is low or the draft lacks
-   verified support.
-6. Asks Ollama to select exact supporting quotations from the retrieved context
-   (or classifies a claim as `supported`, `contradicted`, or `not_found` when
-   `verify_claim=true`).
-7. Extracts `[SOURCE N]` markers into document/page/sheet/cell-range citations
-   with quote `coordinates` and checks sentence-level support (`unsupported_sentences`).
-
-When parent expansion is enabled, the prompt carries bounded parent text beside
-each child. The model must quote only child text, and quote verification checks
-the original child before release.
-Sparse retrieval still uses per-query `rank_bm25` over authorized chunks. The
-Qdrant 1.20.0 persistent BM25 and native sparse-vector comparison is isolated
-in `apps/ai-service/benchmarks/sparse_index/`; production retrieval stays on
-the current path until that evaluation and its access-lifecycle checks pass.
-
-The text service returns only quotations that the backend can verify are
-present in the retrieved chunks; malformed or unsupported quotations produce
-an abstention. It does not return a generated paraphrase as factual prose.
-The generation prompt separates the question from retrieved document data in JSON. It omits recognizable model-directed text from legacy chunks and verifies each quote against both the supplied excerpt and the original chunk. Visual page labels are also JSON data, paired with their page images.
-Visual Q&A still uses the local vision model on retrieved page images and
-requires a source-page citation, but its generated interpretation is not
-machine-verified against OCR text.
-
-If retrieved editions include an explicit successor and predecessor that
-the caller can both read, the answer pipeline uses the successor's evidence.
-A successor outside the caller's scope does not suppress readable evidence.
-When retrieved sources disagree under the same conditions, the answer
-shows both cited editions and abstains from a single conclusion. Text
-disagreement requires exact quotations from two distinct authorized documents.
-The text pipeline drops candidates with negative cross-encoder scores and
-directly compares differing quantities in otherwise identical relevant
-statements. Visual disagreement cites both authorized page images.
+1. The service checks the current PostgreSQL scope and parses version intent.
+   A five-minute process cache holds up to 256 completed answers. A hit requires
+   the same normalized question, principal, mode, version and authorized index
+   snapshot, followed by a fresh access check.
+2. For new questions, CPU BGE and FastEmbed BM25 run alongside authorization
+   and version parsing. Qdrant applies access and version filters to both
+   prefetches before fusing 40 candidates per branch with RRF.
+3. Explicit requests select an integer version. Default queries select the latest
+   authorized member of each family using upload time for unversioned copies.
+   Comparisons retrieve up to three passages per version in parallel.
+4. The CPU cross-encoder reranks up to 30 candidates. Scores below -2.5 can
+   trigger one query rewrite. If no score reaches -6, ordinary Ask can relax
+   the version filter within the authorized topic and label the fallback.
+5. At most five passages enter the prompt. Only the strongest two can include
+   nearby text. The best passages sit at the beginning and end. The 4096-token
+   Ollama context reserves 512 output tokens. Qwen thinking is enabled only
+   when the selected evidence spans multiple versions in a comparison.
+6. Ask streams progress and visible answer text. The backend checks the
+   current principal and document revisions before releasing text and before
+   writing history. The final citations event carries the saved answer.
+   JSON clients can still use the same endpoint.
+7. Source tags resolve to the packed passages. Untagged answers use sentence
+   overlap of at least 30%, then the first two sources as a fallback.
+   These fallback links identify candidate evidence and do not certify that
+   every claim is supported. Claim verification keeps its separate evidence checks.
 
 Run the edition fixture with `python evaluate.py --fixture question_set_versions.json --variants hybrid-rerank`.
 The pull-request gate checks exact source editions for agreement,
@@ -219,7 +193,7 @@ document access versions on cache hits, including every context document.
 
 | Collection | Content | Vectors per point |
 | --- | --- | --- |
-| `ekip_documents` | Text chunks | One 384-dimensional vector |
+| `ekip_documents_hybrid` | Text chunks | 384-dimensional dense vector and sparse BM25 vector with IDF |
 | `ekip_visual_documents_maxsim` | Rendered PDF pages | A 128-dimensional vector per ColPali token |
 | `ekip_visual_documents` | Visual pages indexed before MaxSim | One 128-dimensional vector |
 
@@ -312,6 +286,10 @@ page-image previews.
 | --- | --- | --- |
 | `QDRANT_URL` | `http://localhost:6333` | Qdrant service URL |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama service URL |
+| `LLM_MODEL` | `qwen3.5:4b` | Ollama model for document answers, route classification, and query rewriting |
+| `LLM_FALLBACK_MODEL` | `llama3.2:3b` | Used when the configured model is missing |
+| `LLM_KEEP_ALIVE` | `30m` | Keep the answer model loaded between requests to reduce repeat load time |
+| `LLM_THINKING` | `false` | Enable Qwen's internal thinking mode when a task needs multi-step reasoning; direct document lookup is faster with it disabled |
 | `CHUNKING_STRATEGY` | `structure` | `structure` for section/table-aware children, `sliding` for baseline windows |
 | `PARENT_CONTEXT_ENABLED` | `false` | Pass authorized parent text as interpretation context during generation |
 | `CONTEXTUALIZATION_MODEL` | `llama3.2:3b` | Local model used to generate one retrieval context line per chunk |
@@ -326,24 +304,20 @@ page-image previews.
 | `BACKEND_URL` | `http://localhost:5000` | Progress callback target |
 | `VISUAL_SERVICE_URL` | `http://localhost:8001` | Optional visual-service URL |
 | `AI_SERVICE_API_KEY` | private shared value | Authenticates backend-to-AI and text-to-visual requests (`>= 32` chars) |
-| `RAG_MIN_RERANKER_SCORE` | `6.62` | Minimum cross-encoder score from labeled question calibration |
-| `RAG_MIN_RERANKER_MARGIN` | `0.19` | Minimum top-two score gap from labeled question calibration |
 | `VISUAL_INGEST_MIN_TIMEOUT` | `120` | Minimum timeout floor in seconds for visual ingestion |
 | `VISUAL_INGEST_SECONDS_PER_PAGE` | `10` | Seconds budgeted per PDF page for visual indexing |
 | `VISUAL_INGEST_TIMEOUT` | `600` | Maximum visual-ingestion request timeout in seconds |
-| `VISUAL_ASK_TIMEOUT` | `1800` | Visual-answer timeout, including initial model load |
+| `VISUAL_ASK_TIMEOUT` | `45` | Maximum visual-answer wait before Ask returns its available result |
 | `COLPALI_MODEL` | `vidore/colpali-v1.2` | Visual embedding model |
 | `VISUAL_DEVICE` | `auto` | `auto`, `cuda`, or `cpu`; CPU uses FP32 model inference |
 | `QWEN_MODEL` | `Qwen/Qwen2-VL-2B-Instruct` | Visual QA model |
 | `VISUAL_STORAGE` | `uploads/visual` | Rendered visual page storage |
 | `RENDER_DPI` | `150` | PDF rendering resolution |
 
-Text answers require reranker score `6.62` or higher, a top-two score gap of
-`0.19` or higher, and evidence that passes the exact-quote citation check.
-Low retrieval confidence or an unsupported draft permits one rewritten-query
-retry. The pipeline returns the unable-to-answer response if the retry remains
-low-confidence or lacks verified support. Thresholds were calibrated on the
-11-question synthetic demo set; see the [calibration report](../apps/ai-service/benchmarks/confidence/README.md).
+The AI service logs one RAG timing record per request, with resolved version,
+retrieved count, top reranker score, cache status, time to first visible token
+and total service latency. Browser latency also includes backend authorization,
+history persistence and transport.
 
 In Compose, service-to-service URLs use the Compose service names rather than
 `localhost`. See the [deployment handbook](10_Deployment_Handbook.md) for

@@ -15,6 +15,7 @@ import os
 import asyncio
 import httpx
 import logging
+import re
 
 # Auto-load apps/ai-service-visual/.env if present (uvicorn does not load .env by itself).
 _env_file = os.path.join(os.path.dirname(__file__), ".env")
@@ -56,6 +57,14 @@ AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:5000").rstrip("/")
 _visual_model_lock = asyncio.Lock()
 _visual_ingest_lock = asyncio.Lock()
+_DOCUMENT_VERSION = re.compile(r"\b(?:version|v)\s*\.?\s*(\d+(?:\.\d+)*)\b", re.I)
+
+
+def _version_key(value: str) -> tuple[int, ...]:
+    parts = [int(part) for part in value.split('.')]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
 
 
 async def require_ai_service_key(x_ekip_service_key: str | None = Header(default=None)):
@@ -121,6 +130,7 @@ class IngestResponse(BaseModel):
 
 class VisualQARequest(BaseModel):
     question:     str
+    version_hint: str | None = None
     org_id:       str
     workspace_id: str
     department_id: str
@@ -381,9 +391,22 @@ async def ask_visual(
                     search_visual,
                     query  = req.question,
                     rbac   = rbac,
-                    top_k  = req.top_k,
+                    top_k  = max(req.top_k, 24) if req.version_hint else req.top_k,
                 )
                 print(f"[visual] ColPali returned {len(top_pages)} pages")
+                requested_version_match = (
+                    _DOCUMENT_VERSION.search(req.version_hint) if req.version_hint else None
+                )
+                requested_version = (
+                    _version_key(requested_version_match.group(1))
+                    if requested_version_match else None
+                )
+                if requested_version is not None:
+                    top_pages = [
+                        page for page in top_pages
+                        if (match := _DOCUMENT_VERSION.search(page.get("filename", "")))
+                        and _version_key(match.group(1)) == requested_version
+                    ]
                 initial_versions = await authorize_document_context(
                     req.token,
                     sorted({page["document_id"] for page in top_pages if page.get("document_id")}),
@@ -396,7 +419,7 @@ async def ask_visual(
                 supersession = {
                     new: old for new, old in req.index_scope.supersession.items()
                     if new in initial_versions and old in initial_versions
-                } if req.index_scope else {}
+                } if req.index_scope and requested_version is None else {}
                 replaced = set(supersession.values())
                 top_pages = [
                     page for page in top_pages

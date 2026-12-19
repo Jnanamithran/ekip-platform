@@ -17,8 +17,10 @@ class Chunk(BaseModel):
     filename: str
     file_type: str
     page_num: int              # source page/row — never crosses boundaries
-    chunk_index: int           # order of this chunk within its page
+    chunk_index: int           # order of this chunk within its document
     text: str
+    version: str | None = None
+    retrieval_text: str = ""
     parent_id: str | None = None
     parent_text: str = ""
     section_title: str | None = None

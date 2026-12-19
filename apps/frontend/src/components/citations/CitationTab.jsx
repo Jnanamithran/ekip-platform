@@ -70,8 +70,9 @@ export default function CitationTab({
           {source.filename}
         </p>
         <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-          {source.version_number != null && <span>v{source.version_number}</span>}
-          {location && <span>{source.version_number != null ? `· ${location}` : location}</span>}
+          {source.version_num != null ? <span>v{source.version_num}</span> :
+            source.version_number != null && <span>Edition {source.version_number}</span>}
+          {location && <span>{(source.version_num ?? source.version_number) != null ? `· ${location}` : location}</span>}
           {isVisual && (
             <span className="inline-flex items-center gap-0.5 text-success">
               · <Eye className="size-3" strokeWidth={1.75} aria-hidden="true" /> visual

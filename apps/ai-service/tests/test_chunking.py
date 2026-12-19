@@ -69,25 +69,24 @@ def test_structure_chunks_keep_heading_sections_separate():
     assert chunks[0].parent_id != chunks[-1].parent_id
 
 
-def test_table_children_keep_headers_and_share_bounded_parent():
+def test_small_table_stays_in_one_chunk():
     result = make_result(["Inventory Catalog\nItem | Price\nWidget A | 10\nWidget B | 20"])
 
     chunks = chunk_document(result, "doc-1")
 
-    assert len(chunks) == 2
-    assert all(chunk.structure_type == "table" for chunk in chunks)
-    assert all("Item | Price" in chunk.text for chunk in chunks)
+    assert len(chunks) == 1
+    assert chunks[0].structure_type == "table"
+    assert "Item | Price" in chunks[0].text
     assert "Widget A | 10" in chunks[0].text
-    assert "Widget B | 20" in chunks[1].text
-    assert chunks[0].parent_id == chunks[1].parent_id
-    assert "Widget A | 10" in chunks[1].parent_text
+    assert "Widget B | 20" in chunks[0].text
 
 
-def test_children_are_smaller_than_parent_windows():
+def test_prose_chunks_use_the_token_budget():
     result = make_result(["Section 1: Operations\n" + " ".join(f"word{i}" for i in range(600))])
 
     chunks = chunk_document(result, "doc-1")
 
     assert chunks
-    assert all(len(chunk.text.split()) <= 103 for chunk in chunks)
-    assert all(len(chunk.parent_text.split()) <= 403 for chunk in chunks)
+    from chunking.tokens import tokens
+    assert len(chunks) > 1
+    assert all(len(tokens(chunk.text)) <= 450 for chunk in chunks)

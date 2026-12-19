@@ -134,7 +134,7 @@ test.each([
 
   const deletedVersion = outcome === 'reindex succeeds' ? oldVersion : newVersion;
   const versionCondition = { key: 'index_version', match: { value: deletedVersion || id } };
-  expect(vectorDeletes).toHaveLength(3);
+  expect(vectorDeletes).toHaveLength(4);
   for (const filter of vectorDeletes) {
     expect(filter).toEqual({
       must: [

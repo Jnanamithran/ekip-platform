@@ -113,12 +113,12 @@ def test_playground_requires_service_key_and_valid_settings(monkeypatch, request
 def qdrant(monkeypatch):
     client = QdrantClient(":memory:")
     try:
-        client.create_collection(service.COLLECTION_NAME, vectors_config=models.VectorParams(
+        client.create_collection(service.COLLECTION_NAME, vectors_config={"dense": models.VectorParams(
             size=2, distance=models.Distance.COSINE,
-        ))
+        )})
         monkeypatch.setattr(service, "get_client", lambda: client)
         monkeypatch.setattr(rbac_filter, "get_client", lambda: client)
-        monkeypatch.setattr(service, "embed_texts", lambda _: [[1.0, 0.0]])
+        monkeypatch.setattr(service, "embed_queries", lambda _: [[1.0, 0.0]])
         yield client
     finally:
         client.close()
@@ -133,7 +133,7 @@ def test_dense_and_bm25_apply_both_scopes_to_qdrant(qdrant):
         ("other-space", "other", "operations", ["admin", "reader"]),
     ]
     qdrant.upsert(service.COLLECTION_NAME, [
-        models.PointStruct(id=str(uuid4()), vector=[1.0, 0.0], payload={
+        models.PointStruct(id=str(uuid4()), vector={"dense": [1.0, 0.0]}, payload={
             "document_id": doc_id, "text": "verification note", "org_id": "org",
             "workspace_id": workspace, "department_id": department, "allowed_role_ids": roles,
         }) for doc_id, workspace, department, roles in rows

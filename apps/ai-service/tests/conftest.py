@@ -9,6 +9,7 @@ any working directory.
 
 import os
 import sys
+import pytest
 
 SVC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if SVC_DIR not in sys.path:
@@ -22,3 +23,37 @@ collect_ignore = [
     "test_hybrid.py",
     "test_reranker.py",
 ]
+
+
+@pytest.fixture
+def stub_ask_index(monkeypatch):
+    """Supply an authorized index snapshot without a backend or embedding models."""
+    import main
+    from retrieval.schema import IndexScope
+
+    def install(*document_ids):
+        monkeypatch.setattr(main, "_answers", main.OrderedDict())
+        scope = IndexScope(exclude=[], revisions=dict.fromkeys(document_ids, 1))
+
+        async def load_scope(_token):
+            return scope
+
+        async def vectors(_query):
+            return None
+
+        monkeypatch.setattr(main, "load_index_scope", load_scope)
+        monkeypatch.setattr(main, "query_vectors", vectors)
+        monkeypatch.setattr(main, "make_plan", lambda rbac, intent, ids: main.Plan(ids, [None], "fixture", False))
+        return scope
+
+    return install
+
+
+@pytest.fixture
+def stub_sparse_index(monkeypatch):
+    from embeddings import service
+    from qdrant_client.models import SparseVector
+
+    monkeypatch.setattr(service, "sparse_vectors", lambda texts: [
+        SparseVector(indices=[1], values=[1.0]) for _ in texts
+    ])

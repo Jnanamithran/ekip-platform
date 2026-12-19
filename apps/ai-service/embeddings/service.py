@@ -12,10 +12,12 @@ a filter bolted on after retrieval.
 
 import logging
 import uuid
+from time import perf_counter
 from typing import Callable, List, Optional, TYPE_CHECKING
 from qdrant_client.models import PointStruct
 
-from .embedder import embed_texts
+from .embedder import embed_texts, sparse_vectors
+from .versions import family_id, refresh_latest, version_number
 from .qdrant_client import COLLECTION_NAME, _retry_qdrant, ensure_collection, get_write_client
 from .rbac_schema import RBACMetadata
 
@@ -32,6 +34,7 @@ def embed_and_upsert(
     progress_callback: Optional[Callable[[str], None]] = None,
     index_version: Optional[str] = None,
     index_pending: bool = False,
+    created_at: str | None = None,
 ) -> int:
     """
     Embeds all chunks and upserts them into Qdrant with RBAC + citation
@@ -43,11 +46,22 @@ def embed_and_upsert(
 
     ensure_collection()
 
-    texts = [f"{getattr(c, 'context', '').strip()}\n{c.text}".strip() for c in chunks]
+    texts = [
+        getattr(c, "retrieval_text", "")
+        or f"{getattr(c, 'context', '').strip()}\n{c.text}".strip()
+        for c in chunks
+    ]
+    embedding_started = perf_counter()
     vectors = embed_texts(texts)
+    sparse = sparse_vectors(texts)
+    logger.info(
+        "Embedding batch complete chunks=%d elapsed_ms=%d device=cpu",
+        len(chunks), round((perf_counter() - embedding_started) * 1000),
+    )
 
     points = []
-    for chunk, vector in zip(chunks, vectors):
+    for chunk, dense, bm25 in zip(chunks, vectors, sparse, strict=True):
+        vector = {"dense": dense, "sparse": bm25}
         payload = {
             # citation fields (Step 9 needs these to trace an answer back)
             "document_id": chunk.document_id,
@@ -57,6 +71,12 @@ def embed_and_upsert(
             "page_num": chunk.page_num,
             "chunk_index": chunk.chunk_index,
             "text": chunk.text,
+            "retrieval_text": getattr(chunk, "retrieval_text", "") or chunk.text,
+            "version": getattr(chunk, "version", None),
+            "version_num": version_number(getattr(chunk, "version", None)),
+            "doc_family_id": family_id(chunk.filename),
+            "created_at": created_at,
+            "is_latest": True,
             "parent_id": getattr(chunk, "parent_id", None),
             "parent_text": getattr(chunk, "parent_text", ""),
             "section_title": getattr(chunk, "section_title", None),
@@ -103,4 +123,6 @@ def embed_and_upsert(
                 logger.exception("Could not remove a failed upsert batch from Qdrant")
         raise
 
+    if not index_pending:
+        refresh_latest(points[0].payload)
     return len(points)

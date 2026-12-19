@@ -85,6 +85,7 @@ test('deleting an indexed scan leaves search working with the remaining evidence
     { id: remainingId, filename: 'guide.pdf', access_version: 1 },
   ]]);
   const collections = new Map([
+    ['ekip_documents_hybrid', new Set()],
     ['ekip_documents', new Set()],
     ['ekip_visual_documents', new Set()],
     ['ekip_visual_documents_maxsim', new Set()],
@@ -145,6 +146,7 @@ test('deleting an indexed scan leaves search working with the remaining evidence
       await fs.writeFile(path.join(directory, 'visual', scanId + '_page1.jpg'), 'mock rendered page');
       return { data: { status: 'Indexed', chunk_count: 0 } };
     }
+    if (url.endsWith('/index/refresh-latest')) return { data: { ok: true } };
     if (url.endsWith('/ask')) {
       const indexed = [...collections.get('ekip_visual_documents'), ...collections.get('ekip_visual_documents_maxsim')];
       const id = indexed[0] || remainingId;
@@ -160,7 +162,7 @@ test('deleting an indexed scan leaves search working with the remaining evidence
     const docId = body.filter.must.find(({ key }) => key === 'document_id').match.value;
     if (operation === 'scroll') return { data: { result: { points: points.has(docId) ? [{ id: docId }] : [] } } };
     if (operation === 'payload') {
-      if (collection !== 'ekip_documents') points.add(docId);
+      if (collection.startsWith('ekip_visual_documents')) points.add(docId);
       return { data: { status: 'ok' } };
     }
     points.delete(docId);

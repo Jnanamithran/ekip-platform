@@ -23,7 +23,7 @@ def _is_table_row(line: str) -> bool:
 
 
 def _is_heading(line: str) -> bool:
-    if _is_table_row(line) or len(line) > 120:
+    if _is_table_row(line) or len(line) > 120 or re.search(r":\s+\S", line):
         return False
     clean = _MARKDOWN_HEADING.sub("", line).strip()
     words = clean.split()
@@ -35,7 +35,7 @@ def _is_heading(line: str) -> bool:
     if letters and all(char.isupper() for char in letters):
         return True
     title_words = [word for word in words if any(char.isalpha() for char in word)]
-    return len(title_words) >= 2 and all(word[0].isupper() for word in title_words)
+    return len(title_words) >= 1 and all(word[0].isupper() for word in title_words)
 
 
 def split_structure(text: str) -> list[StructureSegment]:
@@ -44,6 +44,7 @@ def split_structure(text: str) -> list[StructureSegment]:
     prose: list[str] = []
     table_rows: list[str] = []
     title = None
+    title_unused = False
 
     def flush_prose():
         if prose:
@@ -58,20 +59,28 @@ def split_structure(text: str) -> list[StructureSegment]:
     for raw in text.splitlines():
         line = raw.strip()
         if not line:
+            flush_table()
             continue
         if _is_table_row(line):
+            title_unused = False
             flush_prose()
             table_rows.append(line)
             continue
         flush_table()
         if _is_heading(line):
             flush_prose()
+            if title_unused:
+                segments.append(StructureSegment(None, "text", title))
             title = _MARKDOWN_HEADING.sub("", line).strip()
+            title_unused = True
             continue
+        title_unused = False
         prose.append(line)
 
     flush_table()
     flush_prose()
+    if title_unused:
+        segments.append(StructureSegment(None, 'text', title))
     return segments
 
 
@@ -125,10 +134,10 @@ def table_children(rows: tuple[str, ...], child_size: int, child_overlap: int):
     header, data_rows = (rows[0], rows[1:]) if len(rows) > 1 else ("", rows)
     children = []
     for row_index, row in enumerate(data_rows, start=1 if header else 0):
-        row_parts = sliding_window_chunks(row, child_size, child_overlap)
-        for part_index, part in enumerate(row_parts):
-            text = f"{header}\n{part}".strip() if header else part
-            children.append((row_index, part_index, text))
+        # Keep each markdown row intact. A very long row may exceed the prose
+        # target, but splitting it would detach values from their columns.
+        text = f"{header}\n{row}".strip() if header else row
+        children.append((row_index, 0, text))
     if not children and header:
         children.append((0, 0, header))
     return children

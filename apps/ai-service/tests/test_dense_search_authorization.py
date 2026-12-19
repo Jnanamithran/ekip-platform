@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from retrieval import service
 from retrieval.schema import RBACContext
 
@@ -6,11 +8,11 @@ def test_dense_search_always_filters_by_workspace(monkeypatch):
     captured = {}
 
     class SearchClient:
-        def search(self, **kwargs):
+        def query_points(self, **kwargs):
             captured.update(kwargs)
-            return []
+            return SimpleNamespace(points=[])
 
-    monkeypatch.setattr(service, 'embed_texts', lambda texts: [[0.1, 0.2]])
+    monkeypatch.setattr(service, 'embed_queries', lambda texts: [[0.1, 0.2]])
     monkeypatch.setattr(service, 'get_client', lambda: SearchClient())
 
     service._dense_search(

@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -13,15 +14,16 @@ from retrieval.schema import RBACContext
 
 
 @pytest.fixture
-def qdrant(monkeypatch):
+def qdrant(monkeypatch, stub_sparse_index):
     client = Mock()
     monkeypatch.setattr(qdrant_client, "QDRANT_MAX_RETRIES", 1)
     monkeypatch.setattr("time.sleep", Mock())
     monkeypatch.setattr(embeddings_service, "ensure_collection", Mock())
     monkeypatch.setattr(embeddings_service, "get_write_client", lambda: client)
     monkeypatch.setattr(retrieval_service, "get_client", lambda: client)
-    for service in (embeddings_service, retrieval_service):
-        monkeypatch.setattr(service, "embed_texts", Mock(return_value=[[0.1, 0.2]]))
+    monkeypatch.setattr(embeddings_service, "embed_texts", Mock(return_value=[[0.1, 0.2]]))
+    monkeypatch.setattr(embeddings_service, "refresh_latest", Mock())
+    monkeypatch.setattr(retrieval_service, "embed_queries", Mock(return_value=[[0.1, 0.2]]))
     return client
 
 
@@ -101,7 +103,7 @@ def test_context_is_embedded_but_payload_keeps_raw_chunk(qdrant):
 @pytest.mark.parametrize("recovers", [True, False])
 def test_search_retries_with_the_same_filter(qdrant, recovers):
     error = ResponseHandlingException(ConnectError("connection dropped"))
-    qdrant.search.side_effect = [error, [] if recovers else error]
+    qdrant.query_points.side_effect = [error, SimpleNamespace(points=[]) if recovers else error]
     rbac = RBACContext(
         org_id="org-1",
         workspace_id="workspace-1",
@@ -118,9 +120,9 @@ def test_search_retries_with_the_same_filter(qdrant, recovers):
             retrieval_service._dense_search("example", rbac, top_k=5)
         assert exc.value is error
 
-    first_attempt, retry = qdrant.search.call_args_list
+    first_attempt, retry = qdrant.query_points.call_args_list
     assert retry == first_attempt
     assert {condition.key for condition in retry.kwargs["query_filter"].must} == {
         "org_id", "workspace_id", "department_id", "allowed_role_ids",
     }
-    retrieval_service.embed_texts.assert_called_once_with(["example"])
+    retrieval_service.embed_queries.assert_called_once_with(["example"])

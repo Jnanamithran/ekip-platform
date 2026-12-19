@@ -65,7 +65,7 @@ test('treats a missing Qdrant collection as an empty legacy index', async () => 
   axios.post.mockReset().mockRejectedValue({
     response: {
       status: 404,
-      data: { status: { error: "Not found: Collection `ekip_documents` doesn't exist!" } },
+      data: { status: { error: "Not found: Collection `ekip_documents_hybrid` doesn't exist!" } },
     },
   });
   const req = {

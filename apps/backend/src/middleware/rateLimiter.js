@@ -68,7 +68,7 @@ const queryLimiter = makeLimiter({
 // Uploads: each one runs the whole ingestion pipeline
 const uploadLimiter = makeLimiter({
   windowMs: 60 * 1000,
-  limit: envInt('RATE_LIMIT_UPLOAD_MAX', 10),
+  limit: envInt('RATE_LIMIT_UPLOAD_MAX', 50),
   keyGenerator: byUser,
   message: 'Upload limit reached. Please wait a minute.',
 });

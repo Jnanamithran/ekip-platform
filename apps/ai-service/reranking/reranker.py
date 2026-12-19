@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 # First call downloads ~80MB to the HuggingFace cache (~/.cache/huggingface).
 # Subsequent calls load from cache instantly.
 _MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+RERANK_BATCH_SIZE = 16
 _reranker: CrossEncoder | None = None
 
 
@@ -57,31 +58,18 @@ def _get_reranker() -> CrossEncoder:
         from sentence_transformers import CrossEncoder
 
         print(f"  [reranker] Loading {_MODEL_NAME} …")
-        _reranker = CrossEncoder(_MODEL_NAME, max_length=512)
+        try:
+            _reranker = CrossEncoder(_MODEL_NAME, max_length=512, device="cpu", local_files_only=True)
+        except (OSError, ValueError):
+            _reranker = CrossEncoder(_MODEL_NAME, max_length=512, device="cpu")
         print(f"  [reranker] Model ready.")
     return _reranker
 
 
 def _passage_text(chunk: RetrievedChunk, tokenizer) -> str:
-    """Keep context plus source text within the model's 512-token passage limit."""
-    context = tokenizer.encode(chunk.context, add_special_tokens=False)
-    source = tokenizer.encode(chunk.text, add_special_tokens=False)
-    separator = "\n" if context else ""
-    while context and len(tokenizer.encode(
-        tokenizer.decode(context) + separator + tokenizer.decode(source), add_special_tokens=False,
-    )) > 512:
-        context.pop()
-        separator = "\n" if context else ""
-    passage = (tokenizer.decode(context) + separator + tokenizer.decode(source)).strip()
-    if len(tokenizer.encode(passage, add_special_tokens=False)) <= 512:
-        return passage
-    source = source[:512]
-    while source and len(tokenizer.encode(tokenizer.decode(source), add_special_tokens=False)) > 512:
-        source.pop()
-    return tokenizer.decode(source)
+    # CrossEncoder already truncates the pair to max_length in its batch tokenizer.
+    return chunk.retrieval_text or f"{chunk.context} {chunk.text}".strip()
 
-
-# ── Public API ────────────────────────────────────────────────────────────────
 
 def rerank(
     query: str,
@@ -118,7 +106,9 @@ def rerank(
     pairs = [(query, _passage_text(chunk, model.tokenizer)) for chunk in chunks]
 
     # scores is a numpy array of raw logits, one per pair
-    scores = model.predict(pairs)
+    # The routing thresholds (-2.5 and -6) are logits. Never apply a sigmoid.
+    scores = model.predict(pairs, batch_size=RERANK_BATCH_SIZE, show_progress_bar=False,
+                           activation_fct=lambda score: score)
 
     # Attach scores and sort descending
     scored = sorted(
@@ -134,8 +124,11 @@ def rerank(
                 chunk_id    = chunk.chunk_id,
                 document_id = chunk.document_id,
                 filename    = chunk.filename,
+                version     = chunk.version,
                 page_num    = chunk.page_num,
+                chunk_index = chunk.chunk_index,
                 text        = chunk.text,
+                retrieval_text = chunk.retrieval_text,
                 parent_id   = chunk.parent_id,
                 parent_text = chunk.parent_text,
                 section_title = chunk.section_title,

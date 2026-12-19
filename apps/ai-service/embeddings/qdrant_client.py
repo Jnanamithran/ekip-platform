@@ -10,17 +10,23 @@ matters since RBAC filtering runs on EVERY query, not just some.
 """
 
 import os
+from threading import Lock
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, VectorParams, PayloadSchemaType
+from qdrant_client.models import Distance, VectorParams, PayloadSchemaType, SparseVectorParams, Modifier
 
 from .embedder import VECTOR_SIZE
 
 QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
-COLLECTION_NAME = "ekip_documents"
+COLLECTION_NAME = "ekip_documents_hybrid"
 QDRANT_TIMEOUT = float(os.getenv("QDRANT_TIMEOUT", "5.0"))
 QDRANT_WRITE_TIMEOUT = float(os.getenv("QDRANT_WRITE_TIMEOUT", "60"))
 QDRANT_MAX_RETRIES = int(os.getenv("QDRANT_MAX_RETRIES", "2"))
 RBAC_PAYLOAD_INDEXES = {
+    "version_num": PayloadSchemaType.INTEGER,
+    "doc_family_id": PayloadSchemaType.KEYWORD,
+    "is_latest": PayloadSchemaType.BOOL,
+    "chunk_index": PayloadSchemaType.INTEGER,
+    "index_version": PayloadSchemaType.KEYWORD,
     "org_id": PayloadSchemaType.KEYWORD,
     "workspace_id": PayloadSchemaType.KEYWORD,
     "department_id": PayloadSchemaType.KEYWORD,
@@ -68,7 +74,15 @@ def _retry_qdrant(operation: str, fn, *args, **kwargs):
     raise last_exc  # pragma: no cover — loop always raises or returns
 
 
+_collection_lock = Lock()
+
+
 def ensure_collection() -> None:
+    with _collection_lock:
+        _ensure_collection()
+
+
+def _ensure_collection() -> None:
     """
     Creates the collection + RBAC payload indexes if they don't exist yet.
     Safe to call on every service startup — no-op if already set up.
@@ -79,7 +93,8 @@ def ensure_collection() -> None:
         client = get_write_client()
         client.create_collection(
             collection_name=COLLECTION_NAME,
-            vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE),
+            vectors_config={"dense": VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE)},
+            sparse_vectors_config={"sparse": SparseVectorParams(modifier=Modifier.IDF)},
         )
 
     client = get_write_client()

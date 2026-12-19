@@ -33,20 +33,21 @@ def test_simulation_searches_both_scopes_and_never_calls_generation(client, monk
     monkeypatch.setattr(main, "run_visual_pipeline", visual)
     qdrant = QdrantClient(":memory:")
     try:
-        qdrant.create_collection(service.COLLECTION_NAME, vectors_config=models.VectorParams(
+        qdrant.create_collection(service.COLLECTION_NAME, vectors_config={"dense": models.VectorParams(
             size=2, distance=models.Distance.COSINE,
-        ))
+        )})
         monkeypatch.setattr(service, "get_client", lambda: qdrant)
         monkeypatch.setattr(rbac_filter, "get_client", lambda: qdrant)
-        monkeypatch.setattr(service, "embed_texts", lambda _: [[1.0, 0.0]])
+        monkeypatch.setattr(service, "embed_queries", lambda _: [[1.0, 0.0]])
         rows = [
             ("allowed", "finance", "workspace", ["analyst", "manager"]),
             ("analyst-only", "finance", "workspace", ["analyst"]),
             ("manager-only", "finance", "workspace", ["manager"]),
             ("foreign", "finance", "other", ["analyst", "manager"]),
         ]
+        monkeypatch.setattr(service, "sparse_vectors", lambda *_a, **_k: [models.SparseVector(indices=[], values=[])])
         qdrant.upsert(service.COLLECTION_NAME, [
-            models.PointStruct(id=str(uuid4()), vector=[1.0, 0.0], payload={
+            models.PointStruct(id=str(uuid4()), vector={"dense": [1.0, 0.0]}, payload={
                 "document_id": name, "filename": f"{name}.xlsx", "page_num": 2, "sheet_name": "Docs",
                 "text": f"Verification — {name}", "org_id": "org", "workspace_id": workspace,
                 "department_id": department, "allowed_role_ids": roles,

@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import closing
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import httpx
 import pytest
@@ -11,6 +11,7 @@ from qdrant_client.http.exceptions import UnexpectedResponse
 from fastapi.testclient import TestClient
 
 import main
+from retrieval.schema import RetrievedChunk
 from data_sources.postgres import SqlQueryResult
 from generation import sql_query
 
@@ -667,51 +668,31 @@ def test_unexpected_visual_collection_error_is_not_swallowed(monkeypatch):
         })
 
 
-def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
-    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', 'test-service-key-12345678901234567890')
-    reported_stages = []
-
-    async def fake_report_progress(token, endpoint, **details):
-        reported_stages.append(details['stage'])
-
-    async def authorize_documents(_token, document_ids):
-        return {document_id: 1 for document_id in document_ids}
-
-    monkeypatch.setattr(main, 'report_progress', fake_report_progress)
-    monkeypatch.setattr(main, 'authorize_document_context', authorize_documents)
-    monkeypatch.setattr(main, 'has_visual_docs', lambda rbac_dict: False)
-    candidate = SimpleNamespace(document_id='doc-1')
-    monkeypatch.setattr(main, 'hybrid_retrieve', lambda query, rbac, top_k: [candidate])
-    monkeypatch.setattr(main, 'rerank', lambda query, chunks, top_n: chunks)
-    monkeypatch.setattr(
-        main,
-        'generate_answer',
-        lambda query, chunks: SimpleNamespace(
-            answer='Use the approved process [SOURCE 2].',
-            context_chunks=[
-                SimpleNamespace(
-                    chunk_id='chunk-intro',
-                    document_id='doc-1',
-                    filename='guide.pdf',
-                    page_num=1,
-                    text='Introduction.',
-                ),
-                SimpleNamespace(
-                    chunk_id='chunk-1',
-                    document_id='doc-1',
-                    filename='guide.xlsx',
-                    sheet_name='Inventory',
-                    page_num=5,
-                    text='Follow the approved process.',
-                ),
-            ],
-            model='test-model',
-        ),
+def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stub_ask_index):
+    service_key = 'test-service-key-12345678901234567890'
+    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
+    stub_ask_index('doc-1')
+    monkeypatch.setattr(main, 'authorize_document_context', AsyncMock(return_value={'doc-1': 1}))
+    candidate = RetrievedChunk(
+        chunk_id='chunk-1', document_id='doc-1', filename='guide.xlsx', page_num=5,
+        sheet_name='Inventory', text='Follow the approved process.', score=1,
     )
 
+    async def search(*args):
+        return [candidate]
+
+    def generate(query, chunks, on_token, **kwargs):
+        on_token('Follow the approved process. [S1]')
+        return SimpleNamespace(answer='Follow the approved process. [S1]', context_chunks=chunks, model='test-model')
+
+    monkeypatch.setattr(main, 'search', search)
+    monkeypatch.setattr(main, 'pack_context', lambda _rbac, chunks, _query: chunks)
+    monkeypatch.setattr(main, 'rerank', lambda query, chunks, top_n: chunks)
+    monkeypatch.setattr(main, 'generate_answer', generate)
     response = TestClient(main.app).post(
         '/ask',
         json={
+            'stream': True,
             'query': 'What process should I use?',
             'rbac': {
                 'org_id': 'org-1',
@@ -723,28 +704,18 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
             'token': 'test-token',
             'request_id': 'test-request-1',
         },
-        headers={'x-ekip-service-key': 'test-service-key-12345678901234567890'},
+        headers={'x-ekip-service-key': service_key},
     )
 
     assert response.status_code == 200
-    assert response.json()['sources'] == [{
-        'id': 'chunk-1',
-        'document_id': 'doc-1',
-        'filename': 'guide.xlsx',
-        'page': 5,
-        'source_num': 2,
-        'sheet_name': 'Inventory',
-        'cell_range': None,
-        'coordinates': None,
-        'excerpt': 'Follow the approved process.',
-        'type': 'text',
-    }]
-    assert reported_stages == [
-        'Searching your authorized documents',
-        'Ranking relevant passages',
-        'Drafting an answer from the selected passages',
-        'Checking the answer and its source citations',
-    ]
+    events = [(event[7:], json.loads(data[6:]))
+              for event, data in (frame.splitlines() for frame in response.text.strip().split('\n\n'))]
+    assert [data for name, data in events if name == 'progress'] == ['searching', 'reranking', 'generating']
+    assert [data for name, data in events if name == 'context'] == [{'doc-1': 1}]
+    assert [data for name, data in events if name == 'token'] == ['Follow the approved process. [S1]']
+    assert events[-1][0] == 'citations'
+    assert events[-1][1]['sources'][0]['sheet_name'] == 'Inventory'
+    assert events[-1][1]['sources'][0]['source_num'] == 1
 
 
 @pytest.mark.parametrize(
@@ -760,8 +731,9 @@ def test_ask_reports_pipeline_stages_and_returns_cited_evidence(monkeypatch):
     ],
 )
 def test_ask_uses_visual_answer_status_independently_of_citations(
-    monkeypatch, answer, has_citation, expected_has_answer
+    monkeypatch, answer, has_citation, expected_has_answer, stub_ask_index
 ):
+    stub_ask_index('doc-1')
     service_key = 'test-service-key-12345678901234567890'
     citation = {
         'document_id': 'doc-1',
@@ -777,7 +749,7 @@ def test_ask_uses_visual_answer_status_independently_of_citations(
             'model': 'visual-model',
         })
 
-    async def fake_text_pipeline(*args):
+    async def fake_text_pipeline(*args, **kwargs):
         return {
             'answer': 'No answer from the text pipeline.',
             'sources': [],
@@ -787,7 +759,7 @@ def test_ask_uses_visual_answer_status_independently_of_citations(
         }
 
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
-    monkeypatch.setattr(main, 'has_visual_docs', lambda rbac_dict: True)
+    monkeypatch.setattr(main, 'has_visual_docs', lambda *_: True)
     monkeypatch.setattr(main, 'run_text_pipeline', fake_text_pipeline)
     monkeypatch.setattr(
         main.httpx,
@@ -824,172 +796,54 @@ def test_ask_uses_visual_answer_status_independently_of_citations(
         'sheet_name': None,
         'cell_range': None,
         'coordinates': None,
+        'bbox': None,
+        'version_num': None,
         'excerpt': 'July revenue was the highest.',
         'type': 'visual',
     }] if expected_has_answer and has_citation else [])
 
 
-@pytest.mark.parametrize(
-    ('text_count', 'visual_count', 'winner', 'conflict'),
-    [(2, 1, 'text', False), (1, 2, 'visual', False), (1, 1, 'text', False), (2, 1, 'text', True)],
-)
-def test_hybrid_ask_returns_only_the_selected_answers_citations(
-    monkeypatch, text_count, visual_count, winner, conflict,
-):
-    service_key = 'test-service-key-12345678901234567890'
-    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
-    monkeypatch.setattr(main, 'has_visual_docs', lambda rbac_dict: True)
-
-    results = {
-        pipeline: {
-            'answer': f'Answer from {pipeline}',
-            'sources': [
-                {
-                    'id': f'{pipeline}-{page}',
-                    'document_id': 'doc-1',
-                    'filename': 'revenue.pdf',
-                    'page': page,
-                    'source_num': page + 2 if pipeline == 'text' else None,
-                    'sheet_name': None,
-                    'cell_range': None,
-                    'coordinates': None,
-                    'excerpt': f'{pipeline} evidence on page {page}',
-                    'type': pipeline,
-                }
-                for page in range(1, count + 1)
-            ],
-            'model': f'{pipeline}-model',
-            'has_answer': True,
-            'conflict': False,
-            'claim_status': None,
-            'unsupported_sentences': [],
-            'pipeline': pipeline,
-            'context_document_versions': {'doc-1': 1},
-        }
-        for pipeline, count in [('text', text_count), ('visual', visual_count)]
-    }
-
-    async def fake_text_pipeline(*args):
-        if conflict:
-            return {**results['text'], 'conflict': True, 'has_answer': False}
-        return results['text']
-
-    async def fake_visual_pipeline(*args):
-        return results['visual']
-
-    monkeypatch.setattr(main, 'run_text_pipeline', fake_text_pipeline)
-    monkeypatch.setattr(main, 'run_visual_pipeline', fake_visual_pipeline)
-
-    response = TestClient(main.app).post(
-        '/ask',
-        json={
-            'query': 'Which month had the maximum revenue?',
-            'rbac': {
-                'org_id': 'org-1',
-                'workspace_id': 'workspace-1',
-                'department_id': 'department-1',
-                'role_id': 'role-admin',
-            },
-            'token': 'test-token',
-            'request_id': 'test-hybrid-answer-citations',
-        },
-        headers={'x-ekip-service-key': service_key},
-    )
-
+@pytest.mark.parametrize('conflict', [False, True])
+def test_ask_keeps_text_evidence_without_visual_fallback(monkeypatch, stub_ask_index, conflict):
+    stub_ask_index('doc-1')
+    key = 'test-service-key-12345678901234567890'
+    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', key)
+    visual = Mock(side_effect=AssertionError('Visual QA must not run for usable text results'))
+    monkeypatch.setattr(main, 'has_visual_docs', visual)
+    text = dict(answer='Text evidence [S1].', sources=[], model='text-model',
+                has_answer=not conflict, conflict=conflict, pipeline='text',
+                context_document_versions={'doc-1': 1})
+    monkeypatch.setattr(main, 'run_text_pipeline', AsyncMock(return_value=text))
+    response = TestClient(main.app).post('/ask', headers={'x-ekip-service-key': key}, json={
+        'query': 'Which month had the maximum revenue?', 'token': 'test-token',
+        'request_id': 'usable-text-result',
+        'rbac': {'org_id': 'org-1', 'workspace_id': 'workspace-1',
+                 'department_id': 'department-1', 'role_id': 'role-admin'},
+    })
     assert response.status_code == 200
-    assert response.json() == {
-        **results[winner], 'pipeline': 'hybrid', 'conflict': conflict, 'has_answer': not conflict,
-    }
+    assert response.json()['answer'] == text['answer']
+    assert response.json()['conflict'] is conflict
+    visual.assert_not_called()
 
 
-def test_visual_timeout_does_not_return_a_no_evidence_answer(monkeypatch):
-    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', 'test-service-key-12345678901234567890')
-    monkeypatch.setattr(main, 'has_visual_docs', lambda rbac_dict: True)
-
-    async def fake_text_pipeline(*args):
-        return {
-            'answer': "I couldn't find this information in the documents you have permission to access.",
-            'sources': [],
-            'model': 'text-model',
-            'has_answer': False,
-            'pipeline': 'text',
-        }
-
-    async def timed_out_visual_pipeline(*args):
-        raise httpx.ReadTimeout('visual model is still loading')
-
-    monkeypatch.setattr(main, 'run_text_pipeline', fake_text_pipeline)
-    monkeypatch.setattr(main, 'run_visual_pipeline', timed_out_visual_pipeline)
-
-    response = TestClient(main.app).post(
-        '/ask',
-        json={
-            'query': 'Which month had the maximum revenue?',
-            'rbac': {
-                'org_id': 'org-1',
-                'workspace_id': 'workspace-1',
-                'department_id': 'department-1',
-                'role_id': 'role-admin',
-            },
-            'token': 'test-token',
-            'request_id': 'test-visual-timeout',
-        },
-        headers={'x-ekip-service-key': 'test-service-key-12345678901234567890'},
-    )
-
+def test_visual_timeout_does_not_return_a_no_evidence_answer(monkeypatch, stub_ask_index):
+    stub_ask_index('doc-1')
+    key = 'test-service-key-12345678901234567890'
+    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', key)
+    monkeypatch.setattr(main, 'has_visual_docs', lambda *_: True)
+    monkeypatch.setattr(main, 'unload_ollama_model', AsyncMock())
+    monkeypatch.setattr(main, 'run_visual_pipeline', AsyncMock(side_effect=httpx.ReadTimeout('Model still loading')))
+    monkeypatch.setattr(main, 'run_text_pipeline', AsyncMock(return_value=dict(
+        answer='NOT_FOUND', sources=[], model='text-model', has_answer=False, pipeline='text',
+    )))
+    response = TestClient(main.app).post('/ask', headers={'x-ekip-service-key': key}, json={
+        'query': 'Which month had the maximum revenue?', 'token': 'test-token',
+        'request_id': 'visual-timeout',
+        'rbac': {'org_id': 'org-1', 'workspace_id': 'workspace-1',
+                 'department_id': 'department-1', 'role_id': 'role-admin'},
+    })
     assert response.status_code == 504
     assert 'Visual answering timed out' in response.json()['detail']
-
-
-def test_text_answer_is_returned_when_visual_pipeline_fails(monkeypatch):
-    monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', 'test-service-key-12345678901234567890')
-    monkeypatch.setattr(main, 'has_visual_docs', lambda rbac_dict: True)
-
-    async def fake_text_pipeline(*args):
-        return {
-            'answer': 'Revenue peaked in July.',
-            'sources': [{
-                'id': 'chunk-1',
-                'document_id': 'doc-1',
-                'filename': 'revenue.pdf',
-                'page': 1,
-                'source_num': 2,
-                'sheet_name': None,
-                'cell_range': None,
-                'coordinates': None,
-                'excerpt': 'July revenue was the highest.',
-                'type': 'text',
-            }],
-            'model': 'text-model',
-            'has_answer': True,
-            'pipeline': 'text',
-        }
-
-    async def failed_visual_pipeline(*args):
-        raise httpx.ReadTimeout('visual model is still loading')
-
-    monkeypatch.setattr(main, 'run_text_pipeline', fake_text_pipeline)
-    monkeypatch.setattr(main, 'run_visual_pipeline', failed_visual_pipeline)
-
-    response = TestClient(main.app).post(
-        '/ask',
-        json={
-            'query': 'Which month had the maximum revenue?',
-            'rbac': {
-                'org_id': 'org-1',
-                'workspace_id': 'workspace-1',
-                'department_id': 'department-1',
-                'role_id': 'role-admin',
-            },
-            'token': 'test-token',
-            'request_id': 'test-visual-timeout-with-text-evidence',
-        },
-        headers={'x-ekip-service-key': 'test-service-key-12345678901234567890'},
-    )
-
-    assert response.status_code == 200
-    assert response.json()['answer'] == 'Revenue peaked in July.'
-    assert response.json()['pipeline'] == 'text'
 
 
 def test_ask_rejects_requests_without_backend_service_key(monkeypatch):
@@ -1018,7 +872,7 @@ def test_ask_rejects_requests_without_backend_service_key(monkeypatch):
     ("See [SOURCE 2] and [SOURCE 4].", [2, 4]),
     ("See [SOURCE 1-3].", [1, 2, 3]),
 ])
-def test_ask_preserves_gapped_and_ranged_source_numbers(monkeypatch, answer, source_numbers):
+def test_ask_preserves_gapped_and_ranged_source_numbers(monkeypatch, answer, source_numbers, stub_ask_index):
     async def report_progress(*args, **kwargs):
         pass
 
@@ -1029,15 +883,17 @@ def test_ask_preserves_gapped_and_ranged_source_numbers(monkeypatch, answer, sou
     monkeypatch.setattr(main, "authorize_document_context", authorize_documents)
     token = "test-service-key-12345678901234567890"
     monkeypatch.setattr(main, "AI_SERVICE_API_KEY", token)
-    monkeypatch.setattr(main, "has_visual_docs", lambda rbac_dict: False)
+    monkeypatch.setattr(main, "has_visual_docs", lambda *_: False)
     chunks = [
-        SimpleNamespace(
+        RetrievedChunk(
             chunk_id=f"chunk-{i}", document_id=f"doc-{i}",
-            filename=f"source-{i}.pdf", page_num=i * 2, text=f"Evidence {i}.",
+            filename=f"source-{i}.pdf", page_num=i * 2, text=f"Evidence {i}.", score=1,
         )
         for i in range(1, 5)
     ]
-    monkeypatch.setattr(main, "hybrid_retrieve", lambda **kwargs: chunks)
+    stub_ask_index(*(chunk.document_id for chunk in chunks))
+    monkeypatch.setattr(main, "search", AsyncMock(return_value=chunks))
+    monkeypatch.setattr(main, "pack_context", lambda _rbac, chunks, _query: chunks)
     monkeypatch.setattr(main, "rerank", lambda **kwargs: chunks)
     monkeypatch.setattr(main, "generate_answer", lambda **kwargs: SimpleNamespace(
         answer=answer, context_chunks=chunks, model="test-model",
