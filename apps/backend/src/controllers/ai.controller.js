@@ -1003,6 +1003,9 @@ async function ingestDocument({
   allowedRoleIds,
   departmentId,
   folderPath,
+  existingDocumentId,
+  createOnly = false,
+  canvasPage,
 }) {
   const department = await validateDocumentDepartment(prisma, user, departmentId);
   if (department.error) {
@@ -1034,6 +1037,23 @@ async function ingestDocument({
 
   try {
     const result = await prisma.$transaction(async (db) => {
+      async function linkCanvas(result) {
+        if (canvasPage) {
+          result.page = await db.knowledgePage.update({
+            where: { id: canvasPage.id },
+            data: { document_id: result.document.id, published_revision: canvasPage.revision },
+          });
+        }
+        return result;
+      }
+      if (canvasPage) {
+        const [page] = await db.$queryRaw `SELECT id, revision, document_id FROM "KnowledgePage"
+          WHERE id = ${canvasPage.id} AND user_id = ${user.user_id}
+            AND org_id = ${user.org_id} AND workspace_id = ${user.workspace_id} FOR UPDATE`;
+        if (!page || page.revision !== canvasPage.revision || page.document_id !== (existingDocumentId || null)) {
+          return { error: 'Page changed. Reload before publishing.', status: 409 };
+        }
+      }
       if (folderPath) await lockDocumentFolders(db, targetDepartmentId);
       const folder = await resolveDocumentFolder(db, {
         workspaceId: user.workspace_id, departmentId: targetDepartmentId,
@@ -1052,22 +1072,25 @@ async function ingestDocument({
         where: {
           ...accessWhere,
           ...scope,
+          ...(existingDocumentId && { id: existingDocumentId }),
           allowed_roles: { every: { role_id: { in: effectiveRoleIds } } },
           AND: effectiveRoleIds.map((role_id) => ({ allowed_roles: { some: { role_id } } })),
         },
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
         include: { ingestion_job: true },
       });
+      if (createOnly && existing) return { error: 'A document with this page identifier already exists', status: 409 };
+      if (existingDocumentId && !existing) return { error: 'Page access changed. Refresh before publishing.', status: 409 };
       if (existing) {
         const job = existing.ingestion_job;
         const published = existing.status === 'Indexed' || job?.previous_status === 'Indexed';
         const activeHash = await activeSourceHash(existing);
         if (published && activeHash === hash) {
-          return { document: existing, disposition: 'unchanged' };
+          return linkCanvas({ document: existing, disposition: 'unchanged' });
         }
         if (existing.status === 'Processing') {
           if (job && hash === (job.replacement_sha256 || activeHash)) {
-            return { document: existing, disposition: 'already_queued' };
+            return linkCanvas({ document: existing, disposition: 'already_queued' });
           }
           return { conflict: true };
         }
@@ -1078,11 +1101,11 @@ async function ingestDocument({
         });
         if (!queued) return { conflict: true };
         await saveSource();
-        return {
+        return linkCanvas({
           document: { ...existing, status: 'Processing', stage, progress: 5 },
           disposition: published ? 'replacement_queued' : 'queued',
           discardedSource: job?.replacement_storage_key,
-        };
+        });
       }
 
       await saveSource();
@@ -1101,7 +1124,7 @@ async function ingestDocument({
           ingestion_job: { create: {} },
         },
       });
-      return { document, disposition: 'queued' };
+      return linkCanvas({ document, disposition: 'queued' });
     });
 
     if (result.error) return { status: result.status, body: { error: result.error } };
@@ -1125,6 +1148,7 @@ async function ingestDocument({
         stage: document.stage,
         progress: document.progress,
         preview_available: Boolean(DOCUMENT_MIME_TYPES[fileType]),
+        ...(result.page && { page: result.page }),
       },
     };
   } catch (err) {
