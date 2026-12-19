@@ -75,7 +75,7 @@ export default function AnswerResult({
   }
 
   function resolveSourceByNum(num) {
-    return sources.find((s) => s.source_num === num) || sources[num - 1] || null;
+    return sources.find((s) => s.source_num === num) || (sources.every((s) => s.source_num == null) ? sources[num - 1] : null);
   }
 
   const claimInfo = result.claim_status ? CLAIM_META[result.claim_status] : null;
@@ -100,7 +100,7 @@ export default function AnswerResult({
 
       {answer && (
         <div className="prose-response max-w-[68ch] whitespace-pre-line wrap-anywhere text-content">
-          {answer.split(/(\[SOURCE \d+\]|\[\d+\])/gi).map((part, index) => {
+          {answer.split(/(\[SOURCE \d+\]|\[S\d+\]|\[\d+\])/gi).map((part, index) => {
             if (index % 2 === 0) return part;
             const num = Number(part.match(/\d+/)?.[0]);
             const matched = resolveSourceByNum(num);

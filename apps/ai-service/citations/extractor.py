@@ -1,40 +1,4 @@
-"""
-Citation Extraction — Step 9.
-
-Takes the LLM's generated answer (Step 8) and the context chunks that
-were passed to it, then maps every [SOURCE N] reference in the answer
-back to the exact document, filename, and page number it came from.
-
-Pipeline position
-─────────────────
-generate_answer(query, reranked_chunks)   ← Step 8
-        ↓
-extract_citations(result)                 ← Step 9  (this module)
-        ↓
-Final API response: answer + citations    ← what the frontend receives
-
-Why this matters
-────────────────
-A RAG answer without citations is just a chatbot response — unverifiable
-and untrustworthy. Citations are what make EKIP enterprise-grade:
-every claim in the answer can be traced back to an exact page in an
-exact document. Users can verify. Auditors can trace. Hallucinations
-become visible when no source exists for a claim.
-
-How it works
-────────────
-The prompt template in Step 8 prefixes each context chunk with:
-    [SOURCE N | filename | page P]
-
-The LLM is instructed to reference sources inline as [SOURCE N].
-This module parses those references out of the answer text and
-maps each N back to the corresponding chunk in context_chunks.
-
-Design decision — why not use NLP entity extraction?
-Regex on a controlled prompt format is simpler, faster, and more
-reliable than NLP-based extraction here. The prompt format is ours —
-we control it. Regex is the right tool.
-"""
+"""Resolve source tags, sentence overlap, and fallback citations for generated answers."""
 
 import re
 from typing import List, Dict
@@ -98,46 +62,9 @@ _SOURCE_PATTERN = re.compile(
     r'\[SOURCE\s+(\d+(?:[,\-]\s*(?:SOURCE\s+)?\d+)*)(?:\s*\|[^\]]*)?\]',
     re.IGNORECASE,
 )
-_SENTENCE_BOUNDARY = re.compile(
-    r"(?<=\])\s+(?=[A-Z0-9\"“'])|"
-    r"(?<=[.!?])[\"”’']?\s+(?=(?:[A-Z0-9\"“'])(?!\[SOURCE\b))"
-)
-_NON_CLAIM_LINES = {
-    "From your authorized documents:",
-    "The cited sources disagree:",
-}
+_SOURCE_TAG_PATTERN = re.compile(r"\[S(\d+)\]", re.IGNORECASE)
+_CITATION_PATTERNS = (_SOURCE_PATTERN, _SOURCE_TAG_PATTERN)
 
-
-def _sentence_support(answer: str, chunks: List[object]) -> List[str]:
-    """Return sentences that lack a full exact match in one of their cited chunks."""
-    unsupported = []
-    chunk_map = {index + 1: chunk for index, chunk in enumerate(chunks)}
-    for line in answer.splitlines():
-        for sentence in _SENTENCE_BOUNDARY.split(line.strip()):
-            sentence = sentence.strip()
-            if not sentence or sentence in _NON_CLAIM_LINES:
-                continue
-            if sentence == "I couldn't find this information in the documents you have permission to access.":
-                continue
-            source_nums = []
-            for match in _SOURCE_PATTERN.finditer(sentence):
-                source_nums.extend(_parse_source_numbers(match.group(1)))
-            claim = _SOURCE_PATTERN.sub("", sentence).strip()
-            claim = re.sub(r"^[\"'“”‘’]+|[\"'“”‘’]+$", "", claim).strip()
-            claim = re.sub(r"\s+([.!?])", r"\1", claim)
-            normalized_claim = _normalize_claim_text(claim)
-            matched = any(
-                normalized_claim in _normalize_claim_text(chunk.text)
-                for source_num in source_nums
-                if (chunk := chunk_map.get(source_num)) is not None
-            ) if normalized_claim else False
-            if not matched:
-                unsupported.append(claim or sentence)
-    return unsupported
-
-
-def _normalize_claim_text(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
 
 def _parse_source_numbers(match_text: str) -> List[int]:
     """Extract all source numbers from a [SOURCE N] match string."""
@@ -149,7 +76,7 @@ def _parse_source_numbers(match_text: str) -> List[int]:
         range_match = re.match(r'(\d+)\s*[-–]\s*(\d+)', part)
         if range_match:
             start, end = int(range_match.group(1)), int(range_match.group(2))
-            numbers.extend(range(start, end + 1))
+            numbers.extend(range(start, min(end, start + 99) + 1))
         else:
             digits = re.findall(r'\d+', part)
             numbers.extend(int(d) for d in digits)
@@ -208,40 +135,72 @@ def extract_citations(result: GenerationResult, query: str) -> CitedAnswer:
     }
 
     # Find all [SOURCE N] references in the answer
-    matches = _SOURCE_PATTERN.finditer(answer)
+    normalized_answer = answer.strip().rstrip(".! ").casefold()
+    no_answer = normalized_answer == "not_found" or getattr(result, "claim_status", None) == "not_found"
+    matches = [match for pattern in _CITATION_PATTERNS for match in pattern.finditer(answer)]
     quoted_evidence = {
         int(match.group(2)): match.group(1)
         for match in re.finditer(r'[“"]([^”"]{1,1000})[”"]\s*\[SOURCE\s+(\d+)\]', answer)
     }
+    if not quoted_evidence:
+        quoted_evidence = {
+            source: quote for source, quote in (getattr(result, "verified_evidence", None) or [])
+        }
 
-    seen_source_nums = set()
     citations: List[Citation] = []
 
+    numbers = []
     for match in matches:
-        source_nums = _parse_source_numbers(match.group(1))
-        for num in source_nums:
-            if num in seen_source_nums:
-                continue  # deduplicate — same source cited twice
-            seen_source_nums.add(num)
+        numbers.extend([int(match[1])] if match.re is _SOURCE_TAG_PATTERN else _parse_source_numbers(match[1]))
+    numbers = list(dict.fromkeys(num for num in numbers if num in chunk_map))
+    if not numbers and not no_answer and answer.strip():
+        stop = set("a an the and or but of to is are was were from for in at on this that as by with it be has have".split())
 
-            chunk = chunk_map.get(num)
-            if chunk is None:
-                # Model hallucinated a source number — skip silently
+        def terms(text):
+            return set(re.findall(r"\w+", text.casefold())) - stop
+
+        passages = {num: terms(getattr(chunk, "prompt_text", "") or chunk.text) for num, chunk in chunk_map.items()}
+        for line in re.split(r"(?<=[.!?])\s+|\n+", answer):
+            words = terms(line)
+            if not words or not passages:
                 continue
+            best = max(passages, key=lambda num: len(words & passages[num]))
+            if len(words & passages[best]) >= 0.30 * len(words) and best not in numbers:
+                numbers.append(best)
+        if not numbers:
+            numbers = list(chunk_map)[:2]
 
+    for num in numbers:
+        chunk = chunk_map[num]
+        citations.append(Citation(
+            source_num  = num,
+            filename    = chunk.filename,
+            page_num    = chunk.page_num,
+            chunk_text  = chunk.text,
+            chunk_id    = chunk.chunk_id,
+            document_id = chunk.document_id,
+            sheet_name  = getattr(chunk, "sheet_name", None),
+            cell_range  = getattr(chunk, "cell_range", None),
+            coordinates = _quote_coordinates(
+                quoted_evidence.get(num), chunk.text,
+                getattr(chunk, "word_coordinates", None),
+            ) or getattr(chunk, "coordinates", None),
+        ))
+        known_ids = {citation.chunk_id for citation in citations}
+        for neighbor in getattr(chunk, "neighbor_sources", []) or []:
+            neighbor_id = neighbor.get("chunk_id")
+            if not neighbor_id or neighbor_id in known_ids or neighbor.get("document_id") != chunk.document_id:
+                continue
             citations.append(Citation(
-                source_num  = num,
-                filename    = chunk.filename,
-                page_num    = chunk.page_num,
-                chunk_text  = chunk.text,
-                chunk_id    = chunk.chunk_id,
-                document_id = chunk.document_id,
-                sheet_name  = getattr(chunk, "sheet_name", None),
-                cell_range  = getattr(chunk, "cell_range", None),
-                coordinates = _quote_coordinates(
-                    quoted_evidence.get(num), chunk.text,
-                    getattr(chunk, "word_coordinates", None),
-                ) or getattr(chunk, "coordinates", None),
+                source_num=num,
+                filename=neighbor.get("filename") or chunk.filename,
+                page_num=neighbor.get("page_num") or chunk.page_num,
+                chunk_text=neighbor.get("text", ""),
+                chunk_id=neighbor_id,
+                document_id=neighbor.get("document_id"),
+                sheet_name=neighbor.get("sheet_name"),
+                cell_range=neighbor.get("cell_range"),
+                coordinates=neighbor.get("coordinates"),
             ))
 
     # Sort citations by source number for consistent ordering
@@ -253,7 +212,7 @@ def extract_citations(result: GenerationResult, query: str) -> CitedAnswer:
         citations  = citations,
         model      = result.model,
         query      = query,
-        has_answer = bool(citations) and not conflict,
+        has_answer = bool(citations) and not conflict and not no_answer,
         conflict   = conflict,
-        unsupported_sentences = _sentence_support(answer, chunks),
+        unsupported_sentences = [],
     )

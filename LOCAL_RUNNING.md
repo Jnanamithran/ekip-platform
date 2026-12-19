@@ -20,8 +20,8 @@ commands.
    the working directory you use for its configuration and stored data, then
    run `.\qdrant.exe`. Check its collections at
    `http://127.0.0.1:6333/collections`.
-3. Start Ollama with `ollama serve` and pull `llama3.2:3b` and
-   `qwen2.5-coder:7b` in a second terminal.
+3. Start Ollama with `ollama serve` and pull `qwen3.5:4b`, `llama3.2:3b`
+   (fallback), and `qwen2.5-coder:7b` in a second terminal.
 
 ## Configure each application
 
@@ -35,7 +35,7 @@ backups so that restored data source and Drive credentials can be decrypted.
 | --- | --- |
 | Backend | `DATABASE_URL`, `JWT_SECRET`, `AI_SERVICE_API_KEY`, `TOKEN_ENCRYPTION_KEY`, `OAUTH_STATE_SECRET`, `FRONTEND_ORIGINS` |
 | Frontend | `VITE_API_URL=http://localhost:5000` |
-| Text AI | `AI_SERVICE_API_KEY`, `BACKEND_URL`, `QDRANT_URL`, `OLLAMA_URL` |
+| Text AI | `AI_SERVICE_API_KEY`, `BACKEND_URL`, `QDRANT_URL`, `OLLAMA_URL`, `LLM_MODEL`, `LLM_FALLBACK_MODEL`, `LLM_KEEP_ALIVE`, `LLM_THINKING` |
 | Optional visual AI | `AI_SERVICE_API_KEY`, `BACKEND_URL`, `QDRANT_URL`, `VISUAL_STORAGE` |
 
 ## Run the applications
@@ -56,8 +56,22 @@ npm run dev
 Set-Location .\apps\ai-service
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
+
+For an existing installation with legacy Qdrant vectors, pause ingestion and
+run the following command once from the AI service folder before serving Ask.
+The command copies published chunks into the separate hybrid collection and
+keeps old vectors. Set QDRANT_URL in the shell if using a nonlocal server.
+
+~~~powershell
+.\.venv\Scripts\python.exe -m embeddings.migrate_hybrid
+~~~
+
+Reindex original files in Documents to apply the new PDF layout extraction
+and table chunking. New uploads use these settings automatically. The service
+warms the CPU models and Ollama at startup. First use needs access to the model
+and tokenizer downloads unless the files are already cached.
 
 **Frontend**
 

@@ -14,8 +14,8 @@ from typing import List
 
 # ~200 words ≈ 260-300 tokens for English text (safe margin under 384 token
 # limits common to Sentence Transformer models like all-MiniLM/mpnet).
-DEFAULT_CHUNK_SIZE_WORDS = 200
-DEFAULT_OVERLAP_WORDS = 40  # 20% overlap — keeps context continuity across chunk edges
+DEFAULT_CHUNK_SIZE_WORDS = 300  # approximately 350–450 English model tokens
+DEFAULT_OVERLAP_WORDS = 45  # approximately 60 tokens; keeps boundary facts together
 
 
 def sliding_window_chunks(

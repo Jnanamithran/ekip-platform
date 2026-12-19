@@ -23,6 +23,7 @@ class ExtractedTable(BaseModel):
     rows: List[List[str]]
     markdown: str
     bbox: List[float]
+    normalized_bbox: Optional[List[float]] = None
 
 
 class PageContent(BaseModel):
@@ -53,9 +54,11 @@ class IngestResult(BaseModel):
     filename: str
     file_type: FileType
     pages: List[PageContent]
+    document_version: Optional[str] = None
     total_pages: int = 0
     is_scanned_or_empty: bool = False   # flag for near-zero extractable text
     has_scanned_pages: bool = False     # PDF exceeds the scanned-page ratio threshold
+    has_visual_pages: bool = False      # at least one page requires image-based retrieval
     warning: Optional[str] = None
 
     def model_post_init(self, __context) -> None:

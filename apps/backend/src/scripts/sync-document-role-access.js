@@ -6,7 +6,7 @@ const { aclRevisionConditions } = require('../services/documentIndexOperations')
 
 const prisma = new PrismaClient();
 const QDRANT_URL = (process.env.QDRANT_URL || 'http://localhost:6333').replace(/\/$/, '');
-const COLLECTIONS = ['ekip_documents', 'ekip_visual_documents', 'ekip_visual_documents_maxsim'];
+const COLLECTIONS = ['ekip_documents_hybrid', 'ekip_documents', 'ekip_visual_documents', 'ekip_visual_documents_maxsim'];
 
 async function collectionExists(collection) {
   try {

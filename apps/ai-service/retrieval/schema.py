@@ -4,7 +4,8 @@ to embeddings.RBACMetadata, which is attached to every vector at write time.
 """
 
 from typing import List
-from pydantic import BaseModel, Field
+import re
+from pydantic import BaseModel, Field, field_validator
 from qdrant_client.models import Filter
 
 
@@ -17,6 +18,8 @@ class IndexScope(BaseModel):
     exclude: list[Filter]
     revisions: dict[str, int]
     editions: dict[str, int] = Field(default_factory=dict)
+    filenames: dict[str, str] = Field(default_factory=dict)
+    created_at: dict[str, str | None] = Field(default_factory=dict)
     supersession: dict[str, str] = Field(default_factory=dict)
     grants: dict[str, DocumentGrant] | None = None
 
@@ -49,8 +52,11 @@ class RetrievedChunk(BaseModel):
     chunk_id: str
     document_id: str
     filename: str
+    version: str | None = None
     page_num: int
+    chunk_index: int = 0
     text: str
+    retrieval_text: str = ""
     parent_id: str | None = None
     parent_text: str = ""
     section_title: str | None = None
@@ -61,4 +67,17 @@ class RetrievedChunk(BaseModel):
     cell_range: str | None = None
     coordinates: list[float] | None = None
     word_coordinates: list[list[float]] | None = None
+    prompt_text: str = ""
+    neighbor_sources: list[dict] = Field(default_factory=list)
     source: str = "sparse"       # will matter once Step 6 fuses with "dense"
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def normalize_version(cls, value):
+        if value is None:
+            return None
+        normalized = re.sub(r"^(?:version|rev|v)\s*", "", str(value).strip(), flags=re.I)
+        parts = normalized.split(".")
+        while len(parts) > 1 and parts[-1] == "0":
+            parts.pop()
+        return ".".join(parts)

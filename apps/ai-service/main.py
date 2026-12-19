@@ -15,30 +15,39 @@ if os.path.exists(_env_file):
                 os.environ[_key] = _val
 
 import json
+import hashlib
+from collections import OrderedDict
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 import logging
+import re
 import secrets
 import tempfile
 import uuid
 import asyncio
 import httpx
 import psycopg
+from time import perf_counter
 from itertools import islice
 from pathlib import Path
 from typing import Annotated, List, Literal, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, JsonValue, SecretStr, StringConstraints, ValidationError, computed_field, model_serializer
 
-from retrieval.schema import IndexScope, RBACContext
+from retrieval.schema import IndexScope, RBACContext, RetrievedChunk
+from retrieval.rbac_filter import fetch_authorized_chunks
 from retrieval.playground import PlaygroundSettings, run_playground
-from retrieval.confidence import assess_retrieval_confidence
 from retrieval.service import hybrid_retrieve
+from retrieval.ask import Plan, best_five, make_plan, pack_context, query_vectors, resolve_version_filter, search
+from embeddings.versions import VERSION, family_id, latest_ids, refresh_latest, version_number
 from reranking.reranker import rerank
 from generation.generator import (
-    DEFAULT_MODEL, NO_DOCUMENT_ANSWER, generate_answer, generate_comparison, rewrite_query,
-    classify_query_route, rewrite_followup_query,
+    DEFAULT_MODEL, LLMModelUnavailable, NO_DOCUMENT_ANSWER, OLLAMA_URL, generate_answer, generate_comparison, rewrite_query,
+    classify_query_route,
 )
+from generation.structured_comparison import compare_spreadsheet_rows
 from generation.schema_prompt import filter_schema_by_grants
 from generation.sql_intent import (
     ConversationTurn,
@@ -59,7 +68,58 @@ from embeddings.qdrant_client import get_client
 from qdrant_client.models import Filter, FieldCondition, MatchAny, MatchValue
 from qdrant_client.http.exceptions import UnexpectedResponse
 
-app = FastAPI(title='EKIP AI Service', version='0.1.0')
+async def warm_models():
+    from embeddings.embedder import get_model, sparse_model
+    from reranking.reranker import _get_reranker
+    from chunking.tokens import encoding
+    from embeddings.qdrant_client import ensure_collection
+
+    def load_cpu_models():
+        import torch
+        torch.set_num_threads(max(1, min(6, (os.cpu_count() or 2) // 2)))
+        get_model()
+        _get_reranker()
+        sparse_model()
+        encoding()
+
+    async def load_ollama():
+        async with httpx.AsyncClient(timeout=None) as client:
+            response = await client.post(OLLAMA_URL.rstrip("/") + "/api/chat", json={
+                "model": DEFAULT_MODEL, "messages": [], "stream": False, "think": False,
+                "keep_alive": "30m", "options": {"num_ctx": 4096},
+            })
+            response.raise_for_status()
+
+    results = await asyncio.gather(asyncio.to_thread(load_cpu_models), load_ollama(),
+                                   asyncio.to_thread(ensure_collection), return_exceptions=True)
+    for component, result in zip(("CPU models", "Ollama", "Qdrant"), results):
+        if isinstance(result, Exception):
+            logger.warning("Could not preload %s (%s)", component, type(result).__name__)
+
+
+@asynccontextmanager
+async def lifespan(application):
+    async with httpx.AsyncClient(timeout=10) as client:
+        application.state.backend = client
+        warmup = asyncio.create_task(warm_models())
+        try:
+            yield
+        finally:
+            warmup.cancel()
+            await asyncio.gather(warmup, return_exceptions=True)
+
+
+@asynccontextmanager
+async def backend_connection():
+    client = getattr(app.state, "backend", None)
+    if client and not client.is_closed:
+        yield client
+    else:
+        async with httpx.AsyncClient(timeout=10) as temporary:
+            yield temporary
+
+
+app = FastAPI(title='EKIP AI Service', version='0.1.0', lifespan=lifespan)
 logger = logging.getLogger(__name__)
 CHUNKING_STRATEGY = os.getenv("CHUNKING_STRATEGY", "structure")
 CONTEXTUAL_RETRIEVAL_ENABLED = (
@@ -79,16 +139,69 @@ def health():
 VISUAL_COLLECTIONS = ("ekip_visual_documents_maxsim", "ekip_visual_documents")
 VISUAL_SERVICE_URL = os.getenv("VISUAL_SERVICE_URL", "http://ai-service-visual:8001")
 AI_SERVICE_API_KEY = os.getenv("AI_SERVICE_API_KEY", "")
-VISUAL_ASK_TIMEOUT = float(os.getenv("VISUAL_ASK_TIMEOUT", "1800"))
-MAX_QUERY_RETRIES = 1
+# A visual request must not hold a normal Ask request for 30 minutes. Keep a
+# short local default and cap overrides so a stale .env cannot disable fallback.
+VISUAL_ASK_TIMEOUT = max(float(os.getenv("VISUAL_ASK_TIMEOUT", "1800")), 1)
+DOCUMENT_VERSION = re.compile(r"(?<![a-z0-9])(?:version|rev|v)\s*\.?\s*(\d+(?:\.\d+)*)(?![a-z0-9])", re.I)
+VERSION_TOPIC_STOP_WORDS = {
+    "what", "which", "when", "where", "who", "how", "many", "much", "is", "are", "was",
+    "were", "the", "a", "an", "in", "of", "for", "to", "did", "does", "do", "give",
+    "get", "tell", "me", "please", "original", "version", "latest", "most", "recent",
+    "current", "active", "january", "february", "march", "april", "may", "june", "july",
+    "august", "september", "october", "november", "december", "monthly", "annual", "days",
+    "amount", "policy", "stipend", "home", "office",
+}
 SQL_RESULT_ROW_LIMIT = 100
 # Qwen's instructed no-answer reply and the visual service's fallback replies.
 VISUAL_NO_ANSWER_MESSAGES = {
+    "information not found",
     "i couldn't find this information in the provided pages",
     "no relevant visual content found in your accessible documents",
     "found matching pages but could not load their images",
     "not found",
+    "not_found",
 }
+
+
+def _version_key(value: str) -> tuple[int, ...]:
+    parts = [int(part) for part in value.split('.')]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def _requested_version(query: str) -> tuple[int, ...] | None:
+    match = DOCUMENT_VERSION.search(query)
+    return _version_key(match.group(1)) if match else None
+
+
+def _version_text(value: str) -> str:
+    parts = value.split(".")
+    while len(parts) > 1 and parts[-1] == "0":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _topic_tokens(value: str, *, filename: bool = False) -> set[str]:
+    if filename:
+        value = Path(value).stem
+    value = DOCUMENT_VERSION.sub(" ", value.casefold())
+    words = set(re.findall(r"[a-z0-9]+", value)) - VERSION_TOPIC_STOP_WORDS
+    return words
+
+
+def _matching_document_topic(query: str, filename: str) -> bool:
+    topic = _topic_tokens(filename, filename=True)
+    query_terms = _topic_tokens(query)
+    overlap = topic & query_terms
+    required = min(2, len(topic))
+    return bool(required and len(overlap) >= required and len(overlap) / len(topic) >= 0.5)
+
+
+def topic_ids(query, scope):
+    matching = [doc for doc, name in scope.filenames.items()
+                if doc in scope.revisions and _matching_document_topic(query, name)]
+    return matching or list(scope.revisions)
 
 
 async def require_backend_service_key(x_ekip_service_key: str | None = Header(default=None)):
@@ -153,11 +266,12 @@ class RBACInfo(BaseModel):
 
 
 class AskRequest(BaseModel):
-    query: str
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     rbac: RBACInfo
     token: Optional[str] = None
     request_id: str
-    versioned_search: bool = False
+    stream: bool = False
+    versioned_search: bool = True
     conversation_context: List[Annotated[str, StringConstraints(max_length=500)]] = Field(default_factory=list, max_length=6)
     verify_claim: bool = False
 
@@ -198,6 +312,8 @@ class CitationOut(BaseModel):
     sheet_name: str | None = None
     cell_range: str | None = None
     coordinates: list[float] | None = None
+    bbox: list[float] | None = None
+    version_num: int | None = None
     excerpt: str
     type: str = "text"  # "text" | "visual" — visual = ColPali + Qwen2-VL page
 
@@ -207,6 +323,7 @@ class AskResponse(BaseModel):
     sources: list[CitationOut]
     model: str
     has_answer: bool
+    unsupported_reason: str | None = None
     conflict: bool = False
     claim_status: str | None = None
     unsupported_sentences: list[str] = Field(default_factory=list)
@@ -225,6 +342,7 @@ class CompareResponse(BaseModel):
     shared_points: list[ComparisonPairOut]
     differences: list[ComparisonPairOut]
     conflicting_claims: list[ComparisonPairOut]
+    review_pairs: list[ComparisonPairOut] = Field(default_factory=list)
     sources: list[CitationOut]
     model: str
     context_document_versions: dict[str, int] = Field(default_factory=dict)
@@ -347,7 +465,7 @@ async def authorize_document_context(
         endpoint = '/ai/playground/authorize-context'
         payload.update(playground)
         headers['x-ekip-service-key'] = AI_SERVICE_API_KEY
-    async with httpx.AsyncClient(timeout=10) as client:
+    async with backend_connection() as client:
         response = await client.post(
             f'{backend_url}{endpoint}', json=payload, headers=headers,
         )
@@ -368,7 +486,7 @@ async def authorize_document_context(
 async def load_index_scope(token: str, *, for_selection: bool = False) -> IndexScope:
     backend_url = os.getenv('BACKEND_URL', 'http://localhost:5000').rstrip('/')
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with backend_connection() as client:
             response = await client.get(
                 f'{backend_url}/ai/index-scope',
                 headers={'Authorization': f'Bearer {token}', 'x-ekip-service-key': AI_SERVICE_API_KEY},
@@ -456,7 +574,7 @@ def report_progress_sync(token: str, endpoint: str, **details):
 # Visual-document detection + pipeline helpers
 # ---------------------------------------------------------------------------
 
-def has_visual_docs(rbac_dict: dict) -> bool:
+def has_visual_docs(rbac_dict: dict, document_ids: list[str] | None = None) -> bool:
     """Check if this user has any visual-indexed documents in scope."""
     client = get_client()
     conditions = [
@@ -464,8 +582,18 @@ def has_visual_docs(rbac_dict: dict) -> bool:
         FieldCondition(key="workspace_id", match=MatchValue(value=rbac_dict["workspace_id"])),
     ]
     scope = rbac_dict.get("index_scope")
+    selected_ids = set(document_ids) if document_ids is not None else None
     if scope is not None:
-        conditions.append(FieldCondition(key="document_id", match=MatchAny(any=list(scope.revisions))))
+        scoped_ids = set(scope.revisions)
+        if selected_ids is not None:
+            scoped_ids &= selected_ids
+        if not scoped_ids:
+            return False
+        conditions.append(FieldCondition(key="document_id", match=MatchAny(any=sorted(scoped_ids))))
+    elif selected_ids is not None:
+        if not selected_ids:
+            return False
+        conditions.append(FieldCondition(key="document_id", match=MatchAny(any=sorted(selected_ids))))
     elif not rbac_dict["is_owner"]:
         department_ids = rbac_dict.get("department_ids") or [rbac_dict["department_id"]]
         if not department_ids:
@@ -508,127 +636,87 @@ def has_visual_docs(rbac_dict: dict) -> bool:
 
 
 async def run_text_pipeline(
-    query: str, rbac: RBACContext, token: str, request_id: str, verify_claim: bool = False,
-) -> dict:
-    """Run the text RAG pipeline and return a normalized result dict."""
-
-    async def update_search(stage: str):
-        await report_progress(
-            token,
-            '/ai/ask/progress',
-            request_id=request_id,
-            stage=stage,
-        )
-
-    async def authorize_chunks(candidates):
-        ids = sorted({chunk.document_id for chunk in candidates if chunk.document_id})
+    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False,
+):
+    async def authorize(chunks):
+        ids = sorted({c.document_id for c in chunks})
+        if not ids:
+            return {}
         try:
-            documents = await authorize_document_context(token, ids)
-            return rbac.index_scope.current(documents) if rbac.index_scope else documents
+            return rbac.index_scope.current(await authorize_document_context(token, ids))
         except (httpx.HTTPError, ValueError) as error:
-            raise HTTPException(503, 'Document authorization is unavailable') from error
+            raise HTTPException(503, "Document authorization is unavailable") from error
 
-    # --- Step 6: hybrid retrieval (dense + sparse + RRF fusion) ---
-    # Runs in a thread: Qdrant network calls + embedding encode are blocking.
-    async def retrieve_ranked(search_query: str):
-        await update_search('Searching your authorized documents')
-        candidates = await asyncio.to_thread(
-            hybrid_retrieve, query=search_query, rbac=rbac, top_k=12
-        )
-        await update_search('Ranking relevant passages')
-        initial_versions = await authorize_chunks(candidates)
-        candidates = [chunk for chunk in candidates if chunk.document_id in initial_versions]
-        supersession = rbac.index_scope.matched_supersession(initial_versions) if rbac.index_scope else {}
-        dependencies = {chunk.document_id: chunk for chunk in candidates if chunk.document_id in supersession}
-        if supersession:
-            replaced = set(supersession.values())
-            candidates = [chunk for chunk in candidates if chunk.document_id not in replaced]
+    async def ranked_search(text, selection, prepared):
+        candidates = await search(text, rbac, selection, prepared)
+        metrics["retrieved_count"] += len(candidates)
+        emit("progress", "reranking")
+        access = await authorize(candidates)
+        candidates = [c for c in candidates if c.document_id in access]
+        return await asyncio.to_thread(rerank, query=query, chunks=candidates, top_n=30)
 
-        ranked = await asyncio.to_thread(
-            rerank, query=search_query, chunks=candidates, top_n=8 if verify_claim else 4,
-        )
-        await update_search('Checking the submitted claim' if verify_claim else 'Drafting an answer from the selected passages')
-        latest_versions = await authorize_chunks(ranked + list(dependencies.values()))
-        if any(initial_versions[doc_id] != latest_versions.get(doc_id) for doc_id in dependencies):
-            raise HTTPException(409, 'Document supersession changed. Run the query again.')
-        versions = {
-            document_id: latest_versions[document_id]
-            for document_id in {chunk.document_id for chunk in ranked}
-            if document_id in latest_versions
-            and initial_versions.get(document_id) == latest_versions[document_id]
-        }
-        ranked = [chunk for chunk in ranked if chunk.document_id in versions]
-        versions.update({doc_id: latest_versions[doc_id] for doc_id in dependencies})
-        return ranked, versions
-
-    async def rewrite_once(search_query: str) -> str:
+    ranked = await ranked_search(query, plan, vectors)
+    if ranked and ranked[0].score < -2.5:
         try:
-            rewritten = await asyncio.to_thread(rewrite_query, search_query)
+            rewrite = await asyncio.to_thread(rewrite_query, query)
         except Exception as error:
-            logger.warning('Query rewrite failed (%s)', type(error).__name__)
-            return search_query
-        return rewritten if rewritten != search_query else search_query
+            logger.warning("Search rewrite unavailable (%s)", type(error).__name__)
+            rewrite = query
+        if rewrite != query:
+            extra = await ranked_search(rewrite, plan, await query_vectors(rewrite))
+            unique = {chunk.chunk_id: chunk for chunk in ranked + extra}
+            ranked = sorted(unique.values(), key=lambda c: -c.score)
 
-    async def generate_and_check(search_query: str, selected_chunks):
-        generated = await asyncio.to_thread(
-            generate_answer,
-            query=query if verify_claim else search_query,
-            chunks=selected_chunks,
-            **({'verify_claim': True} if verify_claim else {}),
+    note = ""
+    if (not ranked or ranked[0].score < -6) and plan.ids and any(plan.filters) and not verify_claim:
+        # Keep the same topic, workspace, revision exclusions and grants.
+        relaxed = Plan(topic_ids(query, rbac.index_scope), [None], "any", False)
+        ranked = await ranked_search(query, relaxed, vectors)
+        if ranked and ranked[0].score >= -6:
+            found = ranked[0].version
+            ranked = [c for c in ranked if c.version == found]
+            label = f"v{found}" if found is not None else "an unversioned document"
+            note = f"[System Note: Not found in requested version; showing matches from {label}]\n"
+            metrics["resolved_version"] = label
+
+    top_rerank_score = ranked[0].score if ranked else None
+    metrics["top_rerank_score"] = top_rerank_score
+    selected = best_five([c for c in ranked if c.score >= -6], plan.deep)
+    context_versions, reranked = await asyncio.gather(
+        authorize(selected), asyncio.to_thread(pack_context, rbac, selected, query),
+    )
+    reranked = [c for c in reranked if c.document_id in context_versions]
+    if not reranked:
+        return dict(answer=NO_DOCUMENT_ANSWER, sources=[], model=DEFAULT_MODEL, has_answer=False,
+                    unsupported_reason="no_authorized_passages", pipeline="text",
+                    context_document_versions={}, _top_rerank_score=top_rerank_score, _context_chunks=[])
+
+    emit("context", context_versions)
+    emit("progress", "generating")
+    deep = plan.deep and len({c.version for c in reranked}) > 1
+    first = True
+
+    def stream_answer(text):
+        nonlocal first
+        emit("token", note + text if first else text)
+        first = False
+
+    try:
+        generation_result = await asyncio.to_thread(
+            generate_answer, query=query, chunks=reranked, verify_claim=verify_claim,
+            think=deep, fallback_note=note,
+            on_token=stream_answer,
         )
-        await update_search('Checking the claim and its source citations' if verify_claim else 'Checking the answer and its source citations')
-        return extract_citations(generated, query if verify_claim else search_query), generated
+    except LLMModelUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    cited = extract_citations(generation_result, query)
+    if not verify_claim:
+        cited.has_answer = bool(cited.answer.strip()) and cited.answer.strip() != NO_DOCUMENT_ANSWER
+    if note and cited.has_answer:
+        cited.answer = note + cited.answer
 
-    active_query = query
-    retry_count = 0
-    reranked, context_versions = await retrieve_ranked(active_query)
-    retrieval_confidence = assess_retrieval_confidence(reranked)
-    if not retrieval_confidence.confident:
-        rewritten = await rewrite_once(active_query)
-        if rewritten != active_query:
-            retry_count += 1
-            active_query = rewritten
-            await update_search('Retrying with a rewritten query')
-            reranked, context_versions = await retrieve_ranked(active_query)
-            retrieval_confidence = assess_retrieval_confidence(reranked)
-
-    if not retrieval_confidence.confident:
-        return {
-            'answer': NO_DOCUMENT_ANSWER,
-            'sources': [],
-            'model': DEFAULT_MODEL,
-            'has_answer': False,
-            'conflict': False,
-            **({'claim_status': 'not_found'} if verify_claim else {}),
-            'pipeline': 'text',
-            'context_document_versions': context_versions,
-        }
-
-    cited, generation_result = await generate_and_check(active_query, reranked)
-    if not (cited.has_answer or getattr(cited, 'conflict', False)) and retry_count < MAX_QUERY_RETRIES:
-        rewritten = await rewrite_once(active_query)
-        if rewritten != active_query:
-            retry_count += 1
-            active_query = rewritten
-            await update_search('Retrying after the answer failed its support check')
-            reranked, context_versions = await retrieve_ranked(active_query)
-            retrieval_confidence = assess_retrieval_confidence(reranked)
-            if retrieval_confidence.confident:
-                cited, generation_result = await generate_and_check(active_query, reranked)
-
-    if not retrieval_confidence.confident or not (cited.has_answer or getattr(cited, 'conflict', False)):
-        return {
-            'answer': NO_DOCUMENT_ANSWER,
-            'sources': [],
-            'model': cited.model,
-            'has_answer': False,
-            'conflict': False,
-            **({'claim_status': 'not_found'} if verify_claim else {}),
-            'pipeline': 'text',
-            'context_document_versions': context_versions,
-        }
-
-    # Map citations to the frontend shape (AnswerResult.jsx / CitationTab.jsx)
+    semantic_versions = {c.document_id: version_number(c.version) for c in reranked}
+    # Keep the semantic version distinct from the backend's file edition for previews.
     sources = [
         {
             'id': c.chunk_id,
@@ -641,7 +729,8 @@ async def run_text_pipeline(
             'coordinates': getattr(c, 'coordinates', None),
             'excerpt': c.chunk_text,
             'type': 'text',
-            **({'version_number': rbac.index_scope.editions.get(c.document_id)} if rbac.index_scope else {}),
+            'version_num': semantic_versions.get(c.document_id),
+            'bbox': c.coordinates,
         }
         for c in cited.citations
     ]
@@ -656,10 +745,15 @@ async def run_text_pipeline(
         'unsupported_sentences': cited.unsupported_sentences,
         'pipeline': 'text',
         'context_document_versions': context_versions,
+        '_top_rerank_score': top_rerank_score,
+        **({"unsupported_reason": "model_returned_not_found"} if not cited.has_answer else {}),
+        '_context_chunks': [chunk.model_dump() for chunk in reranked],
     }
 
 
-async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dict:
+async def run_visual_pipeline(
+    question: str, rbac_dict: dict, token: str, version_hint: str | None = None,
+) -> dict:
     """Ask the visual service and normalize its citations to CitationOut shape."""
 
     async with httpx.AsyncClient(timeout=VISUAL_ASK_TIMEOUT) as client:
@@ -676,6 +770,8 @@ async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dic
                 'is_owner': rbac_dict['is_owner'],
                 'allowed_role_ids': rbac_dict.get('allowed_role_ids') or [rbac_dict['role_id']],
                 'token': token,
+                **({'version_hint': version_hint}
+                   if version_hint and _requested_version(version_hint) is not None else {}),
                 **({'index_scope': rbac_dict['index_scope'].model_dump(mode='json', exclude_none=True)}
                    if rbac_dict.get('index_scope') else {}),
             },
@@ -688,6 +784,21 @@ async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dic
     conflict = payload.get('conflict') is True
     has_answer = not conflict and bool(normalized_answer) and normalized_answer not in VISUAL_NO_ANSWER_MESSAGES
     visual_citations = payload.get('citations', []) if has_answer or conflict else []
+    requested_version = _requested_version(version_hint or '')
+    if requested_version is not None and (
+        not visual_citations
+        or any(
+            not (match := DOCUMENT_VERSION.search(citation.get('filename', '')))
+            or _version_key(match.group(1)) != requested_version
+            for citation in visual_citations
+        )
+    ):
+        # Older visual workers may not understand version hints. Never let
+        # their answer cite a different edition than the one the user asked for.
+        answer = NO_DOCUMENT_ANSWER
+        has_answer = False
+        conflict = False
+        visual_citations = []
 
     citations = [
         {
@@ -710,6 +821,90 @@ async def run_visual_pipeline(question: str, rbac_dict: dict, token: str) -> dic
         'conflict': conflict,
         'pipeline': 'visual',
         'context_document_versions': payload.get('context_document_versions', {}),
+    }
+
+
+async def unload_ollama_model(model: str) -> None:
+    """Release Ollama's resident model before a visual model claims the GPU."""
+    if not model:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.post(
+                f"{OLLAMA_URL.rstrip('/')}/api/generate",
+                json={"model": model, "prompt": "", "stream": False, "keep_alive": 0},
+            )
+            response.raise_for_status()
+    except httpx.HTTPError as error:
+        logger.warning('Could not unload Ollama model before visual fallback (%s)', type(error).__name__)
+
+
+async def synthesize_visual_findings(question: str, text_result: dict, visual_result: dict) -> dict | None:
+    """Combine authorized text passages and visual page findings into one cited answer."""
+    text_chunks = []
+    for payload in text_result.get('_context_chunks', [])[:4]:
+        try:
+            text_chunks.append(RetrievedChunk.model_validate(payload))
+        except (TypeError, ValueError):
+            continue
+
+    visual_chunks = []
+    visual_sources = visual_result.get('sources', [])
+    for index, source in enumerate(visual_sources[:2], start=1):
+        filename = source.get('filename', 'visual document')
+        version_match = DOCUMENT_VERSION.search(filename)
+        visual_chunks.append(RetrievedChunk(
+            chunk_id=source.get('id') or f"visual-{index}",
+            document_id=source.get('document_id', ''),
+            filename=filename,
+            version=_version_text(version_match.group(1)) if version_match else None,
+            page_num=source.get('page', 0),
+            chunk_index=0,
+            text=f"Visual page finding from {filename}, page {source.get('page')}: {visual_result['answer']}",
+            retrieval_text=f"[Document: {filename} | Version: {_version_text(version_match.group(1)) if version_match else 'Unversioned'} | Page: {source.get('page')}]\n{visual_result['answer']}",
+            score=0.0,
+            coordinates=source.get('coordinates'),
+            source='visual',
+        ))
+
+    chunks = [*text_chunks[:3], *visual_chunks][:5]
+    if not chunks:
+        return None
+    try:
+        generated = await asyncio.to_thread(generate_answer, query=question, chunks=chunks)
+        cited = extract_citations(generated, question)
+    except Exception as error:
+        logger.warning('Unified text and visual synthesis failed (%s)', type(error).__name__)
+        return None
+    if not (cited.has_answer or cited.conflict):
+        return None
+
+    sources = [
+        {
+            'id': citation.chunk_id,
+            'document_id': citation.document_id,
+            'filename': citation.filename,
+            'page': citation.page_num,
+            'source_num': citation.source_num,
+            'sheet_name': citation.sheet_name,
+            'cell_range': citation.cell_range,
+            'coordinates': citation.coordinates,
+            'excerpt': citation.chunk_text,
+            'type': 'visual' if citation.chunk_id.startswith('visual-') else 'text',
+        }
+        for citation in cited.citations
+    ]
+    return {
+        'answer': cited.answer,
+        'sources': sources,
+        'model': cited.model,
+        'has_answer': cited.has_answer,
+        'conflict': cited.conflict,
+        'pipeline': 'hybrid',
+        'context_document_versions': {
+            **text_result.get('context_document_versions', {}),
+            **visual_result.get('context_document_versions', {}),
+        },
     }
 
 
@@ -843,148 +1038,204 @@ async def classify_route(req: RouteRequest, _service_key: None = Depends(require
     return RouteResponse(route=route)
 
 
+class FamilyUpdate(BaseModel):
+    org_id: str
+    workspace_id: str
+    filename: str
+
+
+@app.post("/index/refresh-latest", dependencies=[Depends(require_backend_service_key)])
+def update_latest(req: FamilyUpdate):
+    refresh_latest({**req.model_dump(), "doc_family_id": family_id(req.filename)})
+    return {"ok": True}
+
+
+# Cache only completed answers, keyed by the complete authorized index snapshot.
+# A permission revision, newly accessible document or replacement changes the key.
+@dataclass
+class CachedAnswer:
+    created: float
+    response: AskResponse
+    version: str
+    score: float | None
+    fingerprint: bytes
+
+
+_answers: OrderedDict[bytes, CachedAnswer] = OrderedDict()
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).digest()
+
+
+async def answer_request(req, emit, metrics):
+    emit("progress", "searching")
+    query = req.query
+    key = digest([" ".join(query.casefold().split()), req.rbac.model_dump(), req.verify_claim])
+    cached = _answers.get(key)
+    if cached and perf_counter() - cached.created >= 300:
+        _answers.pop(key)
+        cached = None
+
+    if cached:
+        scope = await load_index_scope(req.token)
+        if cached.fingerprint == digest([key.hex(), cached.version, scope.model_dump(mode="json")]):
+            versions = cached.response.context_document_versions
+            if await authorize_document_context(req.token, sorted(versions)) == versions:
+                metrics.update(resolved_version=cached.version, top_rerank_score=cached.score, cache_hit=True)
+                emit("context", versions)
+                emit("token", cached.response.answer)
+                return cached.response
+        intent, vectors = await asyncio.gather(asyncio.to_thread(resolve_version_filter, query), query_vectors(query))
+    else:
+        scope, intent, vectors = await asyncio.gather(
+            load_index_scope(req.token), asyncio.to_thread(resolve_version_filter, query), query_vectors(query),
+        )
+    rbac = RBACContext(
+        org_id=req.rbac.org_id, workspace_id=req.rbac.workspace_id,
+        department_id=req.rbac.department_id, department_ids=req.rbac.department_ids or [req.rbac.department_id],
+        role_id=req.rbac.role_id, is_owner=req.rbac.is_owner,
+        allowed_role_ids=req.rbac.allowed_role_ids or [req.rbac.role_id], index_scope=scope,
+    )
+    ids = topic_ids(query, scope)
+    plan = await asyncio.to_thread(make_plan, rbac, intent, ids)
+    metrics["resolved_version"] = plan.resolved
+    result = await run_text_pipeline(
+        query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
+        metrics=metrics, verify_claim=req.verify_claim,
+    )
+    if not req.verify_claim and not result.get("has_answer"):
+        # Scans may have no text points. Apply the same version intent to
+        # authorized filenames before the visual service scores any pages.
+        rows = []
+        for doc_id in ids:
+            name = scope.filenames.get(doc_id) or doc_id
+            match = VERSION.search(name)
+            rows.append(dict(document_id=doc_id, doc_family_id=family_id(name),
+                             version_num=version_number(match[1]) if match else None,
+                             created_at=scope.created_at.get(doc_id)))
+        if intent.versions:
+            ids = [row["document_id"] for row in rows if row["version_num"] in intent.versions]
+        elif not intent.compare:
+            ids = sorted(latest_ids(row for row in rows if row["document_id"] not in scope.supersession.values()))
+        answer = await visual_fallback(req, rbac, ids, result, intent.compare)
+    else:
+        answer = AskResponse(**result)
+    if answer.has_answer and answer.context_document_versions:
+        version = metrics["resolved_version"]
+        _answers[key] = CachedAnswer(
+            perf_counter(), answer, version, metrics["top_rerank_score"],
+            digest([key.hex(), version, scope.model_dump(mode="json")]),
+        )
+        if len(_answers) > 256:
+            _answers.popitem(last=False)
+    return answer
+
+
 @app.post('/ask', response_model=AskResponse)
 async def ask(req: AskRequest, _service_key: None = Depends(require_backend_service_key)):
-    '''
-    Full RAG pipeline for one query:
-
-      hybrid_retrieve  ->  rerank  ->  generate_answer  ->  extract_citations
-
-    RBAC context is injected by the backend from the verified JWT token.
-    The token is also forwarded so the AI service can log who asked what.
-
-    When the user's accessible documents include visual-indexed pages, the
-    text and visual pipelines run in parallel. The response uses the selected
-    pipeline's answer and citations.
-    '''
     if not req.token:
-        raise HTTPException(status_code=401, detail='Authentication token is required')
+        raise HTTPException(401, "Authentication token is required")
+    started = perf_counter()
+    metrics = dict(request_id=req.request_id, resolved_version=None, retrieved_count=0,
+                   top_rerank_score=None, ttft_ms=None, cache_hit=False)
+    loop = asyncio.get_running_loop()
+    events = asyncio.Queue()
+    closed = False
+
+    def emit(kind, data):
+        if closed:
+            raise asyncio.CancelledError()
+        if kind == "token" and metrics["ttft_ms"] is None:
+            metrics["ttft_ms"] = round((perf_counter() - started) * 1000)
+        if req.stream:
+            loop.call_soon_threadsafe(events.put_nowait, (kind, data))
+
+    async def execute():
+        try:
+            result = await answer_request(req, emit, metrics)
+            if result.has_answer and metrics["ttft_ms"] is None:
+                emit("context", result.context_document_versions)
+                emit("token", result.answer)
+            return result
+        finally:
+            metrics["total_latency_ms"] = round((perf_counter() - started) * 1000)
+            logging.getLogger("uvicorn.error").info("RAG %s", json.dumps(metrics))
+
+    if not req.stream:
+        return await execute()
+
+    async def produce():
+        try:
+            result = await execute()
+            emit("citations", result.model_dump(mode="json"))
+        except Exception as exc:
+            logger.exception("Ask stream failed request_id=%s", req.request_id)
+            emit("error", exc.detail if isinstance(exc, HTTPException) else "Document search failed.")
+
+    async def stream():
+        nonlocal closed
+        task = asyncio.create_task(produce())
+        try:
+            while True:
+                kind, data = await events.get()
+                yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
+                if kind in {"citations", "error"}:
+                    break
+        finally:
+            closed = True
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+async def visual_fallback(req, rbac, selected_ids, text_result, compare):
     query = req.query
-    if req.conversation_context:
-        query = await asyncio.to_thread(
-            rewrite_followup_query, req.query, req.conversation_context,
-        )
-    index_scope = await load_index_scope(req.token) if req.versioned_search else None
-
-    # Normalize the incoming RBAC shape into the retrieval-layer contract
-    allowed_role_ids = req.rbac.allowed_role_ids or [req.rbac.role_id]
-    department_ids = req.rbac.department_ids or [req.rbac.department_id]
-    rbac = RBACContext(
-        org_id        = req.rbac.org_id,
-        workspace_id  = req.rbac.workspace_id,
-        department_id = req.rbac.department_id,
-        department_ids = department_ids,
-        role_id       = req.rbac.role_id,
-        is_owner      = req.rbac.is_owner,
-        allowed_role_ids = allowed_role_ids,
-        index_scope = index_scope,
-    )
-
-    rbac_dict = {
-        'org_id':        req.rbac.org_id,
-        'workspace_id':  req.rbac.workspace_id,
-        'department_id': req.rbac.department_id,
-        'department_ids': department_ids,
-        'role_id':       req.rbac.role_id,
-        'is_owner':      req.rbac.is_owner,
-        'allowed_role_ids': allowed_role_ids,
-        **({'index_scope': index_scope} if index_scope else {}),
-    }
-
-    if req.verify_claim:
-        result = await run_text_pipeline(req.query, rbac, req.token, req.request_id, verify_claim=True)
-        return AskResponse(**result)
-
-    visual_available = await asyncio.to_thread(has_visual_docs, rbac_dict)
-    if visual_available:
-        print('[ai-service] visual QA enabled: accessible visual pages found')
-    else:
-        print(
-            '[ai-service] visual QA skipped: no visual pages match this '
-            "requester's organization, workspace, department, and role"
-        )
-
-    if visual_available:
-        text_result, visual_result = await asyncio.gather(
-            run_text_pipeline(query, rbac, req.token, req.request_id),
-            run_visual_pipeline(query, rbac_dict, req.token),
-            return_exceptions=True,
-        )
-
-        if isinstance(text_result, Exception):
-            if isinstance(visual_result, Exception):
-                logger.error(
-                    'Text and visual answer pipelines failed (%s, %s)',
-                    type(text_result).__name__, type(visual_result).__name__,
+    index_scope = rbac.index_scope
+    rbac_dict = {**rbac.model_dump(), "index_scope": index_scope}
+    score = text_result.get('_top_rerank_score')
+    low_text_confidence = (
+        not text_result.get('has_answer') and not text_result.get('conflict')
+    ) or (score is not None and score < -6.0)
+    if low_text_confidence:
+        visual_available = await asyncio.to_thread(has_visual_docs, rbac_dict, selected_ids)
+        if visual_available:
+            visual_scope = rbac_dict.copy()
+            if index_scope is not None:
+                visual_scope['index_scope'] = index_scope.model_copy(update={
+                    'revisions': {key: value for key, value in index_scope.revisions.items() if key in selected_ids},
+                    'editions': {key: value for key, value in index_scope.editions.items() if key in selected_ids},
+                    'filenames': {key: value for key, value in index_scope.filenames.items() if key in selected_ids},
+                })
+            try:
+                await unload_ollama_model(text_result.get('model') or DEFAULT_MODEL)
+                visual_result = await run_visual_pipeline(
+                    query, visual_scope, req.token, version_hint=None if compare else req.query,
                 )
-                raise HTTPException(
-                    status_code=502,
-                    detail='Both text and visual answer services failed.',
-                )
-            logger.warning('Text answer pipeline failed (%s)', type(text_result).__name__)
-            return AskResponse(
-                answer=visual_result['answer'],
-                sources=visual_result['sources'],
-                model=visual_result['model'],
-                has_answer=visual_result['has_answer'],
-                conflict=visual_result.get('conflict', False),
-                pipeline='visual',
-                context_document_versions=visual_result.get('context_document_versions', {}),
-            )
+                if visual_result.get('has_answer') or visual_result.get('conflict'):
+                    unified = await synthesize_visual_findings(query, text_result, visual_result)
+                    if unified is not None:
+                        return AskResponse(**unified)
+                    return AskResponse(
+                        answer=visual_result['answer'],
+                        sources=visual_result['sources'],
+                        model=visual_result['model'],
+                        has_answer=visual_result['has_answer'],
+                        conflict=visual_result.get('conflict', False),
+                        pipeline='visual',
+                        context_document_versions=visual_result.get('context_document_versions', {}),
+                    )
+            except (httpx.HTTPError, HTTPException) as error:
+                logger.warning('Visual fallback failed (%s)', type(error).__name__)
 
-        if isinstance(visual_result, Exception):
-            logger.warning('Visual answer pipeline failed (%s)', type(visual_result).__name__)
-            if text_result['sources']:
-                return AskResponse(
-                    answer=text_result['answer'],
-                    sources=text_result['sources'],
-                    model=text_result['model'],
-                    has_answer=text_result['has_answer'],
-                    conflict=text_result.get('conflict', False),
-                    pipeline='text',
-                    context_document_versions=text_result.get('context_document_versions', {}),
-                )
-
-            if isinstance(visual_result, httpx.TimeoutException):
-                raise HTTPException(
-                    status_code=504,
-                    detail=(
-                        'Visual answering timed out while loading or running '
-                        'Qwen2-VL, and the text pipeline found no supporting '
-                        'passages. Retry after the visual model finishes loading.'
-                    ),
-                ) from visual_result
-            raise HTTPException(
-                status_code=502,
-                detail=(
-                    'Visual answering failed, and the text pipeline found no '
-                    'supporting passages.'
-                ),
-            ) from visual_result
-
-        # Prefer an answer, using citation count to rank results with the same status.
-        primary = max(
-            (text_result, visual_result),
-            key=lambda result: (result.get('conflict', False), result['has_answer'], len(result['sources'])),
-        )
-
-        return AskResponse(
-            answer=primary['answer'],
-            sources=primary['sources'],
-            model=primary['model'],
-            has_answer=primary['has_answer'],
-            conflict=primary.get('conflict', False),
-            pipeline='hybrid',
-            context_document_versions=primary.get('context_document_versions', {}),
-        )
-
-    # Text only (existing behavior)
-    text_result = await run_text_pipeline(query, rbac, req.token, req.request_id)
     return AskResponse(
         answer=text_result['answer'],
         sources=text_result['sources'],
         model=text_result['model'],
         has_answer=text_result['has_answer'],
+        unsupported_reason=text_result.get('unsupported_reason'),
         conflict=text_result.get('conflict', False),
         pipeline=text_result['pipeline'],
         context_document_versions=text_result.get('context_document_versions', {}),
@@ -1015,24 +1266,87 @@ async def compare_files(req: CompareRequest, _service_key: None = Depends(requir
         allowed_role_ids=allowed_role_ids,
         index_scope=index_scope,
     )
-    candidates = await asyncio.to_thread(
-        hybrid_retrieve,
-        query=req.query,
-        rbac=rbac,
-        top_k=40,
-        rrf_candidate_k=80,
-        document_ids=req.document_ids,
-    )
     selected = []
-    for document_id in req.document_ids:
-        document_chunks = [chunk for chunk in candidates if chunk.document_id == document_id]
-        if not document_chunks:
-            continue
-        ranked = await asyncio.to_thread(rerank, query=req.query, chunks=document_chunks, top_n=2)
-        selected.extend(ranked[:2])
+    candidates_by_document = await asyncio.gather(*(
+        asyncio.to_thread(
+            hybrid_retrieve,
+            query=req.query,
+            rbac=rbac,
+            top_k=40,
+            rrf_candidate_k=80,
+            document_ids=[document_id],
+        )
+        for document_id in req.document_ids
+    ))
+    if any(not chunks for chunks in candidates_by_document):
+        raise HTTPException(
+            status_code=422,
+            detail='Searchable text was not found in both documents. Scanned or image-only PDFs need OCR before they can be compared.',
+        )
+    structured_rows = all(
+        all(chunk.structure_type == 'table' and chunk.sheet_name for chunk in document_chunks)
+        for document_chunks in candidates_by_document
+    )
+    generated = None
+    if structured_rows:
+        payloads = await asyncio.to_thread(
+            fetch_authorized_chunks, rbac, document_ids=req.document_ids,
+        )
+        tabular_payloads = [payload for payload in payloads if payload.get('file_type') in {'xlsx', 'csv'}]
+        if tabular_payloads and all(
+            any(payload.get('document_id') == document_id for payload in tabular_payloads)
+            for document_id in req.document_ids
+        ):
+            spreadsheet_chunks = [RetrievedChunk(
+                chunk_id=str(payload.get('chunk_id', '')),
+                document_id=payload.get('document_id', ''),
+                filename=payload.get('filename', ''),
+                page_num=payload.get('page_num', 0),
+                text=payload.get('text', ''),
+                parent_id=payload.get('parent_id'),
+                parent_text=payload.get('parent_text', ''),
+                section_title=payload.get('section_title'),
+                structure_type=payload.get('structure_type', 'table'),
+                context=payload.get('context', ''),
+                score=0.0,
+                sheet_name=payload.get('sheet_name'),
+                cell_range=payload.get('cell_range'),
+                coordinates=payload.get('coordinates'),
+                word_coordinates=payload.get('word_coordinates'),
+                source='structured',
+            ) for payload in tabular_payloads]
+            generated = await asyncio.to_thread(
+                compare_spreadsheet_rows, req.document_ids, spreadsheet_chunks,
+            )
+            if not (generated['shared_points'] or generated['differences']):
+                generated = None
 
-    generated = await asyncio.to_thread(generate_comparison, req.query, selected)
+    if generated is None:
+        for document_chunks in candidates_by_document:
+            ranked = await asyncio.to_thread(rerank, query=req.query, chunks=document_chunks, top_n=4)
+            selected.extend(ranked[:4])
+        generated = await asyncio.to_thread(generate_comparison, req.query, selected)
+    generated.setdefault('review_pairs', [])
+    if not any(generated[key] for key in ('shared_points', 'differences', 'conflicting_claims')):
+        context_chunks = generated.get('context_chunks', [])
+        document_chunks = {
+            document_id: [
+                (index, chunk) for index, chunk in enumerate(context_chunks, start=1)
+                if chunk.document_id == document_id
+            ]
+            for document_id in req.document_ids
+        }
+        if all(document_chunks[document_id] for document_id in req.document_ids):
+            left_source, left_chunk = document_chunks[req.document_ids[0]][0]
+            right_source, right_chunk = document_chunks[req.document_ids[1]][0]
+            generated['review_pairs'] = [{
+                'left_source': left_source,
+                'left_quote': left_chunk.text,
+                'right_source': right_source,
+                'right_quote': right_chunk.text,
+            }]
     pairs = generated['shared_points'] + generated['differences'] + generated['conflicting_claims']
+    pairs.extend(generated['review_pairs'])
     used_sources = sorted({
         source_num for pair in pairs for source_num in (pair['left_source'], pair['right_source'])
     })
@@ -1057,6 +1371,7 @@ async def compare_files(req: CompareRequest, _service_key: None = Depends(requir
         shared_points=generated['shared_points'],
         differences=generated['differences'],
         conflicting_claims=generated['conflicting_claims'],
+        review_pairs=generated['review_pairs'],
         sources=sources,
         model=generated['model'],
         context_document_versions=latest_access,
@@ -1073,6 +1388,7 @@ async def ingest(
     index_version: uuid.UUID | None = Form(None),
     staged: bool = Form(False),
     allow_visual_fallback: bool = Form(False),
+    created_at: str | None = Form(None),
 ):
     '''
     Document ingestion pipeline:
@@ -1312,6 +1628,7 @@ async def ingest(
                     **attempt,
                 ),
                 **({'index_version': str(index_version)} if index_version else {}),
+                created_at=created_at,
                 **({'index_pending': True} if staged else {}),
             )
 

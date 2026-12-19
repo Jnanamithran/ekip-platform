@@ -105,6 +105,9 @@ export async function apiFetch(path, options = {}) {
         res = await doFetch(newToken);
     }
 
+    if (res.ok && options.onEvent && res.headers.get('content-type')?.includes('text/event-stream')) {
+        return readAnswerEvents(res, options.onEvent);
+    }
     const data = await parseJsonSafe(res);
     if (!res.ok) {
         throw Object.assign(new Error(data?.error ?? 'Request failed (' + res.status + ')'), {
@@ -195,9 +198,34 @@ export async function registerOrganization(payload) {
  * Backend route: POST /ai/ask
  * Response: { answer, sources: [{ id, filename, page, excerpt }], model, has_answer }
  */
+async function readAnswerEvents(res, onEvent) {
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    try {
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) throw new Error('The answer stream ended early. Please retry.');
+            buffer += value;
+            let end;
+            while ((end = buffer.indexOf('\n\n')) >= 0) {
+                const [event, body] = buffer.slice(0, end).split('\n');
+                buffer = buffer.slice(end + 2);
+                const kind = event.slice(7);
+                const data = JSON.parse(body.slice(6));
+                if (kind === 'error') throw new Error(data);
+                if (kind === 'citations') return data;
+                onEvent(kind, data);
+            }
+        }
+    } finally {
+        reader.releaseLock();
+    }
+}
+
 export async function askQuestion(query, requestId, conversationId, verifyClaim = false, options = {}) {
     return apiFetch('/ai/ask', {
         ...options,
+        ...(options.onEvent && { headers: { ...options.headers, Accept: 'text/event-stream' } }),
         method: 'POST',
         body: JSON.stringify({ query, request_id: requestId, conversation_id: conversationId, verify_claim: verifyClaim }),
     });

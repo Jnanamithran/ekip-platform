@@ -7,14 +7,46 @@ Extracts text per page and flags documents that are likely scanned
 import os
 import logging
 import re
+from collections import defaultdict
 
 import pymupdf  # PyMuPDF
 import numpy as np
 from ..schema import ExtractedTable, IngestResult, PageContent, FileType
 
 # A page with fewer native text characters may be a scan.
-SCANNED_DOC_CHAR_THRESHOLD = 20
+SCANNED_DOC_CHAR_THRESHOLD = 50
 logger = logging.getLogger(__name__)
+MARGIN_REPEAT_RATIO = 0.40
+MARGIN_HEIGHT_RATIO = 0.08
+DOCUMENT_VERSION = re.compile(r"(?<![a-z0-9])(?:version|rev|v)\s*[._-]?\s*(\d+(?:\.\d+)*)(?![a-z0-9])", re.I)
+
+
+def _repeating_margin_regions(doc) -> dict[int, list[tuple[float, float, float, float]]]:
+    """Find repeated top/bottom text blocks and return their page-local boxes."""
+    occurrences: dict[str, set[int]] = defaultdict(set)
+    blocks_by_page: dict[int, list[tuple[str, tuple[float, float, float, float]]]] = {}
+    for page_index, page in enumerate(doc):
+        page_blocks = []
+        margin_height = page.cropbox.height * MARGIN_HEIGHT_RATIO
+        for block in page.get_text("blocks"):
+            if len(block) < 5 or not isinstance(block[4], str):
+                continue
+            x0, y0, x1, y1, raw_text = block[:5]
+            text = " ".join(raw_text.split())
+            if not text or not (y0 < margin_height or y1 > page.cropbox.height - margin_height):
+                continue
+            normalized = re.sub(r"\d+", "#", text.casefold())
+            normalized = re.sub(r"\s+", " ", normalized).strip()
+            occurrences[normalized].add(page_index)
+            page_blocks.append((normalized, (x0, y0, x1, y1)))
+        blocks_by_page[page_index] = page_blocks
+
+    repeating = {text for text, pages in occurrences.items()
+                 if len(pages) >= max(2, len(doc) * MARGIN_REPEAT_RATIO)}
+    return {
+        page_index: [bbox for text, bbox in blocks if text in repeating]
+        for page_index, blocks in blocks_by_page.items()
+    }
 
 # ── EasyOCR fallback (lazy singleton) ────────────────────────────────────────
 # easyocr.Reader loads ~100MB of detection + recognition model weights, so it
@@ -27,14 +59,7 @@ def _get_ocr_reader(gpu: bool | None = None):
     global _ocr_reader
     if _ocr_reader is None:
         import easyocr
-        # Auto-detect GPU; fall back to CPU when CUDA is unavailable.
-        if gpu is None:
-            try:
-                import torch
-
-                gpu = bool(torch.cuda.is_available())
-            except Exception:
-                gpu = False
+        gpu = False if gpu is None else gpu
         _ocr_reader = easyocr.Reader(["en"], gpu=gpu, verbose=False)
     return _ocr_reader
 
@@ -91,7 +116,13 @@ def try_ocr_page(pdf_path: str, page_num: int, doc=None) -> str:
         return ""
 
 
-def _visible_page_text(page, excluded_regions=()) -> tuple[str, bool]:
+def _normalized_box(page, raw_box):
+    rect = pymupdf.Rect(raw_box) * page.rotation_matrix
+    return [round(max(0.0, min(1.0, coord / size)), 5)
+            for coord, size in zip(rect, (page.rect.width, page.rect.height) * 2)]
+
+
+def _visible_page_text(page, excluded_regions=(), boxes=None) -> tuple[str, bool]:
     text = page.get_text("text").strip()
     if not text:
         return text, False
@@ -101,25 +132,38 @@ def _visible_page_text(page, excluded_regions=()) -> tuple[str, bool]:
         glyphs = hidden if span["type"] == 3 or span["opacity"] == 0 else visible
         glyphs.update((round(x, 2), round(y, 2), code) for code, _, (x, y), _ in span["chars"])
     invisible = hidden - visible
-    if not invisible and not excluded_regions:
+    if not invisible and not excluded_regions and boxes is None:
         return text, False
 
     # Match native text to the paint trace by glyph and origin. Keep glyphs
     # painted at an overlapping position and avoid processing embedded images.
     flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    regions = [pymupdf.Rect(region) for region in excluded_regions]
     lines = []
     for block in page.get_text("rawdict", flags=flags)["blocks"]:
         for line in block.get("lines", []):
             kept = []
+            word_box = None
             for span in line["spans"]:
                 for glyph in span["chars"]:
                     char = glyph["c"]
                     x, y = glyph["origin"]
                     point = pymupdf.Point(x, y)
-                    in_excluded_region = any(pymupdf.Rect(region).contains(point) for region in excluded_regions)
+                    in_excluded_region = any(region.contains(point) for region in regions)
                     is_invisible = len(char) == 1 and (round(x, 2), round(y, 2), ord(char)) in invisible
                     if not in_excluded_region and not is_invisible:
                         kept.append(char)
+                        if boxes is not None:
+                            if char.isspace():
+                                if word_box is not None:
+                                    boxes.append(_normalized_box(page, word_box))
+                                    word_box = None
+                            elif word_box is None:
+                                word_box = pymupdf.Rect(glyph["bbox"])
+                            else:
+                                word_box.include_rect(glyph["bbox"])
+            if word_box is not None:
+                boxes.append(_normalized_box(page, word_box))
             if kept:
                 lines.append("".join(kept))
     return "\n".join(lines).strip(), bool(invisible)
@@ -165,6 +209,7 @@ def _extract_tables(page, page_num: int, visible_text: str) -> list[ExtractedTab
                     rows=rows,
                     markdown=markdown,
                     bbox=[round(float(value), 2) for value in table.bbox],
+                    normalized_bbox=_normalized_box(page, table.bbox),
                 ))
         except Exception as exc:
             logger.warning("Table extraction failed on PDF page %s (%s)", page_num, type(exc).__name__)
@@ -182,49 +227,50 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
 
     doc = pymupdf.open(file_path)
     try:
+        try:
+            raw_first_page = _visible_page_text(doc[0])[0] if len(doc) else ""
+        except Exception:
+            raw_first_page = ""
+        version_match = DOCUMENT_VERSION.search(filename) or DOCUMENT_VERSION.search(raw_first_page[:2500])
+        document_version = version_match.group(1) if version_match else None
+        if document_version:
+            parts = document_version.split(".")
+            while len(parts) > 1 and parts[-1] == "0":
+                parts.pop()
+            document_version = ".".join(parts)
+        repeating_regions = _repeating_margin_regions(doc)
         for page_num, page in enumerate(doc, start=1):
             routing_method = "text"
             routing_warning = None
             tables = []
-            hidden_on_page = False
+            margin_regions = repeating_regions.get(page_num - 1, [])
+            word_boxes = []
             try:
-                visible_text, hidden_on_page = _visible_page_text(page)
+                visible_text, hidden_on_page = _visible_page_text(page, margin_regions, word_boxes)
                 tables = _extract_tables(page, page_num, visible_text)
-                text = (
-                    _visible_page_text(page, [table.bbox for table in tables])[0]
-                    if tables else visible_text
-                )
+                text = visible_text
+                if tables:
+                    word_boxes.clear()
+                    excluded = [*margin_regions, *(table.bbox for table in tables)]
+                    text = _visible_page_text(page, excluded, word_boxes)[0]
+                    for table in tables:
+                        word_boxes.extend([table.normalized_bbox] * len(table.markdown.split()))
                 hidden_text |= hidden_on_page
                 has_page_content = bool(page.get_bboxlog())
                 if tables:
-                    table_text = "\n\n".join(
-                        f"Table {table.table_index} (page {page_num}, bbox: {', '.join(map(str, table.bbox))})\n{table.markdown}"
-                        for table in tables
-                    )
+                    table_text = "\n\n".join(table.markdown for table in tables)
                     text = "\n\n".join(part for part in (text, table_text) if part)
-            except Exception:
+            except Exception as error:
+                logger.warning("PDF extraction failed page=%d error=%s", page_num, type(error).__name__)
                 text = ""
                 tables = []
                 has_page_content = True
                 routing_method = "visual"
                 routing_warning = "Page text extraction failed; visual indexing selected."
 
-            word_boxes = None
-            if page.rotation == 0 and not hidden_on_page and len(text) >= SCANNED_DOC_CHAR_THRESHOLD:
-                words = page.get_text("words")
-                rect = page.rect
-                word_boxes = [
-                    [
-                        max(0.0, (word[0] - rect.x0) / rect.width),
-                        max(0.0, (word[1] - rect.y0) / rect.height),
-                        min(1.0, (word[2] - rect.x0) / rect.width),
-                        min(1.0, (word[3] - rect.y0) / rect.height),
-                    ]
-                    for word in words
-                ] or None
-                if word_boxes and len(word_boxes) != len(text.split()):
-                    word_boxes = None
-            if len(text) < SCANNED_DOC_CHAR_THRESHOLD:
+            if not word_boxes or len(word_boxes) != len(text.split()):
+                word_boxes = None
+            if len(text.strip()) < SCANNED_DOC_CHAR_THRESHOLD and not tables:
                 if has_page_content:
                     scanned_page_count += 1
                     # OCR sparse pages before routing unresolved content to ColPali.
@@ -232,7 +278,8 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
                         ocr_text = try_ocr_page(file_path, page_num, doc=doc)
                     except Exception:
                         ocr_text = ""
-                    if len(ocr_text) > SCANNED_DOC_CHAR_THRESHOLD:
+                    if len(ocr_text.strip()) >= SCANNED_DOC_CHAR_THRESHOLD:
+                        word_boxes = None
                         text = ocr_text
                         routing_method = "ocr"
                         routing_warning = None
@@ -255,7 +302,7 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
 
     scanned_page_ratio = scanned_page_count / len(pages) if pages else 0
     has_scanned_pages = scanned_page_ratio > scan_ratio_threshold
-    has_usable_text = any(page.char_count >= SCANNED_DOC_CHAR_THRESHOLD for page in pages)
+    has_usable_text = any(page.text.strip() for page in pages)
     warning = None
     if not has_usable_text:
         warning = (
@@ -270,7 +317,9 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
         filename=filename,
         file_type=FileType.PDF,
         pages=pages,
+        document_version=document_version,
         is_scanned_or_empty=not has_usable_text,
         has_scanned_pages=has_scanned_pages,
+        has_visual_pages=any(page.routing_method == "visual" for page in pages),
         warning=warning,
     )

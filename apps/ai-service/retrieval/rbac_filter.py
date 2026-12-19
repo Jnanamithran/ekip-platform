@@ -12,8 +12,11 @@ of sync on what "authorized" means.
 """
 
 import logging
+import re
 from typing import List, Dict, Any
-from qdrant_client.models import Filter, FieldCondition, MatchAny, MatchValue
+from qdrant_client.models import (
+    Filter, FieldCondition, IsEmptyCondition, MatchAny, MatchValue, PayloadField,
+)
 
 from embeddings.qdrant_client import get_client, COLLECTION_NAME
 from .schema import RBACContext
@@ -22,6 +25,32 @@ logger = logging.getLogger(__name__)
 
 SCROLL_PAGE_SIZE = 1000
 MAX_AUTHORIZED_CHUNKS = 10_000
+
+
+def _version_payload_variants(versions: list[str]) -> tuple[list[str], list[int]]:
+    """Match legacy Qdrant spellings while keeping numeric versions equivalent."""
+    strings: list[str] = []
+    integers: list[int] = []
+    for requested in versions:
+        raw = str(requested).strip()
+        number = re.sub(r"^(?:version|rev|v)\s*", "", raw, flags=re.I)
+        parts = number.split(".")
+        while len(parts) > 1 and parts[-1] == "0":
+            parts.pop()
+        normalized = ".".join(parts)
+        spellings = list(dict.fromkeys([normalized, f"{normalized}.0", raw, number]))
+        candidates = [spelling for value in spellings for spelling in (
+            value, f"v{value}", f"v {value}", f"version {value}", f"rev {value}",
+        )]
+        for candidate in candidates:
+            for variant in (candidate, candidate.upper(), candidate.title()):
+                if variant not in strings:
+                    strings.append(variant)
+        if normalized.isdigit():
+            numeric = int(normalized)
+            if numeric not in integers:
+                integers.append(numeric)
+    return strings, integers
 
 
 def _scope_conditions(rbac: RBACContext, *, check_grants: bool = True) -> list[FieldCondition]:
@@ -45,11 +74,15 @@ def _scope_conditions(rbac: RBACContext, *, check_grants: bool = True) -> list[F
 
 
 def build_access_filter(
-    rbac: RBACContext, within: RBACContext | None = None, document_ids: list[str] | None = None,
+    rbac: RBACContext,
+    within: RBACContext | None = None,
+    document_ids: list[str] | None = None,
+    versions: list[str] | None = None,
+    include_unversioned: bool = False,
 ) -> Filter:
     scope = rbac.index_scope
     have_grants = scope is not None and (within is None or scope.grants is not None)
-    conditions = _scope_conditions(rbac, check_grants=not have_grants)
+    conditions = _scope_conditions(rbac, check_grants=within is None or not have_grants)
     if within is not None and not have_grants:
         conditions.extend(_scope_conditions(within))
     if scope is not None:
@@ -63,8 +96,28 @@ def build_access_filter(
         conditions.append(FieldCondition(key="document_id", match=MatchAny(any=ids)))
     if document_ids is not None:
         conditions.append(FieldCondition(key="document_id", match=MatchAny(any=document_ids)))
+    version_conditions = None
+    if versions:
+        string_versions, integer_versions = _version_payload_variants(versions)
+        version_conditions = []
+        if integer_versions:
+            version_conditions.append(FieldCondition(key="version_num", match=MatchAny(any=integer_versions)))
+        if string_versions:
+            version_conditions.append(
+                FieldCondition(key="version", match=MatchAny(any=string_versions)),
+            )
+        if integer_versions:
+            version_conditions.append(
+                FieldCondition(key="version", match=MatchAny(any=integer_versions)),
+            )
+        if include_unversioned:
+            # Legacy points have no semantic-version payload. This OR is safe
+            # only when document_ids already restricts the search to the
+            # selected, authorized document records.
+            version_conditions.append(IsEmptyCondition(is_empty=PayloadField(key="version")))
     return Filter(
         must=conditions,
+        should=version_conditions,
         must_not=[
             FieldCondition(key="index_pending", match=MatchValue(value=True)),
             *(scope.exclude if scope is not None else []),
@@ -73,11 +126,18 @@ def build_access_filter(
 
 
 def fetch_authorized_chunks(
-    rbac: RBACContext, *, within: RBACContext | None = None, document_ids: list[str] | None = None,
+    rbac: RBACContext,
+    *,
+    within: RBACContext | None = None,
+    document_ids: list[str] | None = None,
+    versions: list[str] | None = None,
+    include_unversioned: bool = False,
 ) -> List[Dict[str, Any]]:
     """Return chunk payloads inside every supplied access scope."""
     client = get_client()
-    query_filter = build_access_filter(rbac, within, document_ids)
+    query_filter = build_access_filter(
+        rbac, within, document_ids, versions, include_unversioned,
+    )
 
     authorized = []
     next_page_offset = None

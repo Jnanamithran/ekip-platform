@@ -11,6 +11,7 @@ const sections = [
   ["shared_points", "Shared points"],
   ["differences", "Differences"],
   ["conflicting_claims", "Conflicting claims"],
+  ["review_pairs", "Relevant passages to review"],
 ];
 
 export default function CompareFiles() {
@@ -18,7 +19,9 @@ export default function CompareFiles() {
   const [cursor, setCursor] = useState(null);
   const [leftId, setLeftId] = useState("");
   const [rightId, setRightId] = useState("");
-  const [query, setQuery] = useState("Compare the key points and conflicting claims.");
+  const [query, setQuery] = useState(
+    "What changed between these documents? Compare shared points, dates, amounts, commitments, and conflicting claims."
+  );
   const [comparison, setComparison] = useState(null);
   const [loading, setLoading] = useState(true);
   const [comparing, setComparing] = useState(false);
@@ -65,6 +68,10 @@ export default function CompareFiles() {
     () => new Map((comparison?.sources || []).map((source) => [source.source_num, source])),
     [comparison]
   );
+  const comparisonCount = comparison
+    ? sections.filter(([key]) => key !== "review_pairs")
+        .reduce((count, [key]) => count + comparison[key].length, 0)
+    : 0;
 
   return (
     <PageTransition className="page-stack max-w-5xl">
@@ -160,6 +167,15 @@ export default function CompareFiles() {
 
       {comparison && (
         <>
+          {comparisonCount === 0 && (
+            <StatusBanner
+              tone="warning"
+              title="No evidence-backed comparison was found"
+              message={comparison.review_pairs?.length
+                ? "Here are the most relevant passages from both documents. Review them side by side; no comparison claim could be verified."
+                : "Try a more specific focus, such as changes in dates, figures, commitments, or forecasts."}
+            />
+          )}
           {sections.map(([key, title]) => (
             <section key={key} className="page-stack">
               <h2 className="text-base font-semibold text-content">{title}</h2>
@@ -191,7 +207,7 @@ export default function CompareFiles() {
                   );
                 })
               ) : (
-                <p className="text-sm text-muted">No supported comparison found.</p>
+                <p className="text-sm text-muted">No evidence-backed pairs in this category.</p>
               )}
             </section>
           ))}
