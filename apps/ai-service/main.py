@@ -1248,6 +1248,31 @@ async def visual_fallback(req, rbac, selected_ids, text_result, compare):
     )
 
 
+class RelatedDocumentsRequest(BaseModel):
+    document_id: str
+    rbac: RBACInfo
+    token: str
+
+
+@app.post('/related-documents', dependencies=[Depends(require_backend_service_key)])
+async def related_documents(req: RelatedDocumentsRequest):
+    from retrieval.related import related_document_ids
+
+    scope = await load_index_scope(req.token)
+    if req.document_id not in scope.revisions:
+        raise HTTPException(404, "Document not found")
+    rbac = RBACContext(
+        **req.rbac.model_dump(exclude_none=True), index_scope=scope,
+    )
+    ids = await asyncio.to_thread(related_document_ids, rbac, req.document_id)
+    latest = await authorize_document_context(req.token, [req.document_id, *ids])
+    current = scope.current(latest)
+    if req.document_id not in current:
+        raise HTTPException(404, "Document not found")
+    return {"document_ids": [doc for doc in ids if doc in current],
+            "context_document_versions": current}
+
+
 @app.post('/compare', response_model=CompareResponse)
 async def compare_files(req: CompareRequest, _service_key: None = Depends(require_backend_service_key)):
     if len(set(req.document_ids)) != 2 or any(not document_id for document_id in req.document_ids):

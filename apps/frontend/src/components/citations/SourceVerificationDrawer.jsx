@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { getPageImage } from "../../lib/apiClient";
+import RelatedDocuments from "./RelatedDocuments";
 import Badge from "../ui/Badge";
 import Button from "../ui/Button";
 
@@ -143,6 +144,7 @@ export default function SourceVerificationDrawer({
 
       {/* Body */}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        {source.document_id && <RelatedDocuments key={source.document_id} documentId={source.document_id} />}
         {/* Document Metadata */}
         <div className="rounded-xl border border-line bg-surface p-3.5">
           <div className="flex items-start gap-2.5">
