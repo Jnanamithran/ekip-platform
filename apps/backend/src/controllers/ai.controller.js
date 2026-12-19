@@ -385,6 +385,46 @@ async function currentAskDocumentAccess(user, documentIds) {
   }, { isolationLevel: 'RepeatableRead' });
 }
 
+async function extractTable(req, res) {
+  const { document_ids: ids, fields } = req.body || {};
+  if (!Array.isArray(ids) || ids.length < 2 || ids.length > 6 ||
+      new Set(ids).size !== ids.length || ids.some((id) => typeof id !== 'string' || !id || id.length > 100) ||
+      !Array.isArray(fields) || !fields.length || fields.length > 6 ||
+      fields.some((field) => typeof field !== 'string' || !field.trim() || field.trim().length > 80) ||
+      new Set(fields.map((field) => field.trim().toLowerCase())).size !== fields.length) {
+    return res.status(400).json({ error: 'Choose two to six distinct documents and one to six distinct fields.' });
+  }
+  try {
+    const initial = await currentAskDocumentAccess(req.user, ids);
+    if (initial.length !== ids.length) return res.status(404).json({ error: 'A selected document is unavailable' });
+    const { data } = await axios.post(AI_SERVICE_URL + '/extract-table', {
+      document_ids: ids, fields: fields.map((field) => field.trim()),
+      token: req.headers['x-ai-token'], rbac: rbacFromReq(req),
+    }, { headers: AI_SERVICE_HEADERS, timeout: 180_000 });
+    const current = await currentAskDocumentAccess(req.user, ids);
+    const versions = new Map(initial.map((doc) => [doc.id, doc.access_version]));
+    if (current.length !== ids.length || current.some((doc) =>
+      versions.get(doc.id) !== doc.access_version ||
+      data.context_document_versions?.[doc.id] !== doc.access_version
+    )) return res.status(409).json({ error: 'Document access or editions changed. Run extraction again.' });
+    if (!Array.isArray(data.rows) || data.rows.length !== ids.length ||
+        data.rows.some((row, index) => row.document_id !== ids[index] || !isJsonObject(row.cells) ||
+          Object.entries(row.cells).some(([column, cell]) =>
+            !/^\d+$/.test(column) || Number(column) >= fields.length ||
+            typeof cell?.value !== 'string' || cell.source?.document_id !== row.document_id))) {
+      return res.status(502).json({ error: 'Invalid extraction response' });
+    }
+    await audit.log(req, 'document.extract_table', { type: 'search' }, { document_ids: ids, field_count: fields.length });
+    return res.set('Cache-Control', 'private, no-store').json({ rows: data.rows });
+  } catch (error) {
+    if ([404, 409].includes(error.response?.status)) {
+      return res.status(error.response.status).json({ error: 'A selected document changed or is unavailable' });
+    }
+    logInternalError('[ai] extraction failed', error);
+    return res.status(502).json({ error: 'Could not extract fields from the selected documents' });
+  }
+}
+
 async function compareFiles(req, res) {
   const documentIds = req.body?.document_ids;
   const query = req.body?.query;
@@ -2366,6 +2406,7 @@ async function updateIngestionProgress(req, res) {
 }
 
 module.exports = {
+  extractTable,
   health,
   compareFiles,
   ask,
