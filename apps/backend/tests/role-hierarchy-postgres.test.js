@@ -227,6 +227,7 @@ integration('organization role hierarchy over the HTTP API', () => {
     const owner = org.users.owner;
     const created = await call('post', '/roles', owner)
       .send({ name: 'Owner delegate', permissions: ['documents:delete'] }).expect(201);
+    expect(created.body.role.position).toBe(0);
     const id = created.body.role.id;
     const path = `/roles/${id}`;
     await call('patch', `${path}/reorder`, owner).send({ target_role_id: org.roles.Administrator.id }).expect(200);
@@ -280,7 +281,7 @@ integration('organization role hierarchy over the HTTP API', () => {
   test('allows delegated create, edit, assign and delete below the actor with success audits', async () => {
     const { body: { role } } = await call('post', '/roles')
       .send({ name: 'Reviewer', permissions: ['documents:search'] }).expect(201);
-    expect(role.position).toBe(3);
+    expect(role.position).toBe(0);
     await call('patch', `/roles/${role.id}`).send({ name: 'Review lead' }).expect(200);
     const path = `/admin/users/${org.users.junior.id}`;
     await call('patch', path).send({ role_id: role.id }).expect(200);
@@ -291,16 +292,16 @@ integration('organization role hierarchy over the HTTP API', () => {
     const events = await db.auditLog.findMany({ where: { org_id: org.id, status: 'success' } });
     expect(events).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        action: 'role.create', metadata: expect.objectContaining({ before: null, after: expect.objectContaining({ position: 3 }) }),
+        action: 'role.create', metadata: expect.objectContaining({ before: null, after: expect.objectContaining({ position: 0 }) }),
       }),
       expect.objectContaining({
         action: 'role.assign', metadata: {
-          before: { role_id: org.roles.Junior.id, position: 1 },
-          after: { role_id: role.id, position: 3 },
+          before: { role_id: org.roles.Junior.id, position: 2 },
+          after: { role_id: role.id, position: 0 },
         },
       }),
       expect.objectContaining({
-        action: 'role.delete', metadata: expect.objectContaining({ before: expect.objectContaining({ position: 3 }), after: null }),
+        action: 'role.delete', metadata: expect.objectContaining({ before: expect.objectContaining({ position: 0 }), after: null }),
       }),
     ]));
   });

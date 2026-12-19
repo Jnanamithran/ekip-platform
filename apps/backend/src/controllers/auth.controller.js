@@ -173,7 +173,7 @@ async function changePassword(req, res) {
 
     const passwordErrors = validatePassword(newPassword);
     if (passwordErrors.length) {
-      return res.status(400).json({ error: passwordErrors.join(' '), code: 'WEAK_PASSWORD' });
+      return res.status(400).json({ error: `Password: ${passwordErrors.join(' ')}`, code: 'WEAK_PASSWORD' });
     }
 
     const password_hash = await bcrypt.hash(newPassword, 10);

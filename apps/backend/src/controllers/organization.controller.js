@@ -35,11 +35,11 @@ async function createOrganization(req, res) {
       return res.status(400).json({ error: 'Organization, workspace and department names must be 120 characters or fewer' });
     }
     if (!EMAIL_RE.test(admin_email)) {
-      return res.status(400).json({ error: 'Invalid email address' });
+      return res.status(400).json({ error: 'Email: invalid email address.' });
     }
     const passwordErrors = validatePassword(admin_password);
     if (passwordErrors.length) {
-      return res.status(400).json({ error: passwordErrors.join(' '), code: 'WEAK_PASSWORD' });
+      return res.status(400).json({ error: `Password: ${passwordErrors.join(' ')}`, code: 'WEAK_PASSWORD' });
     }
 
     const organization = await bootstrapOrganization(prisma, {
