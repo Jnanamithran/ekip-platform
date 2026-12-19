@@ -614,7 +614,7 @@ export default function Upload() {
               ref={fileInput}
               type="file"
               multiple
-              accept=".pdf,.docx,.xlsx,.csv,.txt"
+              accept=".pdf,.docx,.xlsx,.csv,.txt,.pptx,.md,.markdown"
               className="sr-only"
               disabled={readingDrop || uploadingFiles}
               onChange={handleFileInputChange}
@@ -630,7 +630,7 @@ export default function Upload() {
                 </p>
               )}
               <p className="text-xs text-muted">
-                Supports multiple files: PDF, DOCX, XLSX, CSV, TXT (up to 50 MB each)
+                Supports multiple files: PDF, DOCX, XLSX, CSV, TXT, PPTX, Markdown (up to 50 MB each)
               </p>
             </div>
           </label>
@@ -641,7 +641,7 @@ export default function Upload() {
               multiple
               webkitdirectory=""
               directory=""
-              accept=".pdf,.docx,.xlsx,.csv,.txt"
+              accept=".pdf,.docx,.xlsx,.csv,.txt,.pptx,.md,.markdown"
               className="sr-only"
               disabled={readingDrop || uploadingFiles}
               onChange={handleFileInputChange}

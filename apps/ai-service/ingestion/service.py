@@ -35,6 +35,14 @@ def ingest_document(file_path: str, filename: str) -> IngestResult:
         from .parsers.csv_parser import parse_csv
 
         parser_fn = parse_csv
+    elif file_type == FileType.PPTX:
+        from .parsers.pptx_parser import parse_pptx
+
+        parser_fn = parse_pptx
+    elif file_type == FileType.MARKDOWN:
+        from .parsers.markdown_parser import parse_markdown
+
+        parser_fn = parse_markdown
     else:
         from .parsers.txt_parser import parse_txt
 

@@ -15,6 +15,8 @@ class FileType(str, Enum):
     XLSX = "xlsx"
     CSV = "csv"
     TXT = "txt"
+    PPTX = "pptx"
+    MARKDOWN = "md"
 
 
 class ExtractedTable(BaseModel):

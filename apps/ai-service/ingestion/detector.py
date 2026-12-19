@@ -19,6 +19,9 @@ SUPPORTED_EXTENSIONS = {
     ".xlsx": FileType.XLSX,
     ".csv": FileType.CSV,
     ".txt": FileType.TXT,
+    ".pptx": FileType.PPTX,
+    ".md": FileType.MARKDOWN,
+    ".markdown": FileType.MARKDOWN,
 }
 
 
@@ -52,7 +55,7 @@ def detect_file_type(file_path: str) -> FileType:
         )
 
     # DOCX/XLSX: both are zip containers (Office Open XML), verify zip signature
-    if expected_type in (FileType.DOCX, FileType.XLSX) and not header.startswith(b"PK\x03\x04"):
+    if expected_type in (FileType.DOCX, FileType.XLSX, FileType.PPTX) and not header.startswith(b"PK\x03\x04"):
         raise UnsupportedFileTypeError(
             f"File has {ext} extension but invalid archive signature: {file_path}"
         )
