@@ -199,7 +199,13 @@ def _check_query_shape(select: exp.Select) -> None:
 def _bind_tables(select: exp.Select, allowed: dict, default_schema: str) -> None:
     checked_tables = set()
     for scope in traverse_scope(select):
-        if isinstance(scope.expression, exp.Select) and not scope.selected_sources:
+        # A top-level scalar projection gets its data from its validated child
+        # SELECTs. All nested scopes still require and validate their sources.
+        scalar_projection = scope.expression is select and all(
+            isinstance(projection.unalias(), exp.Subquery)
+            for projection in select.expressions
+        )
+        if isinstance(scope.expression, exp.Select) and not scope.selected_sources and not scalar_projection:
             raise SqlValidationError(
                 'Generated SQL must reference at least one authorized table in a FROM clause.',
                 code='NO_AUTHORIZED_TABLE',
