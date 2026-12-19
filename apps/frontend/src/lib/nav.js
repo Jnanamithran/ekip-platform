@@ -32,6 +32,12 @@ export const ADMIN_TABS = [
     permissions: ["knowledge_gaps:view", "workspace:manage"],
   },
   {
+    id: "models",
+    label: "Models",
+    path: "/app/admin?tab=models",
+    permissions: ["workspace:manage"],
+  },
+  {
     id: "audit",
     label: "Audit Logs",
     path: "/app/audit",

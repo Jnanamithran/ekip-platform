@@ -16,7 +16,7 @@ const principalSelect = {
     select: {
       name: true,
       workspace_id: true,
-      workspace: { select: { org_id: true, organization: { select: { owner_user_id: true } } } },
+      workspace: { select: { org_id: true, chat_model: true, organization: { select: { owner_user_id: true } } } },
     },
   },
   authorized_departments: {
@@ -39,6 +39,7 @@ function principalFromUser(user) {
     email: user.email,
     org_id: orgId,
     workspace_id: workspaceId,
+    ...(user.department.workspace.chat_model && { chat_model: user.department.workspace.chat_model }),
     department_id: user.department_id,
     department: user.department.name,
     department_ids: [...departmentIds],

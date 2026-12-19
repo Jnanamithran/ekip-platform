@@ -40,6 +40,7 @@ app.use('/organizations', require('./routes/organization.routes'));
 app.use('/integrations', require('./routes/integrations.routes'));
 // AI service proxy routes (query, ingest, health)
 app.use('/ai', require('./routes/ai.routes'));
+app.use('/models', require('./routes/models.routes'));
 
 app.get('/', (req, res) => {
   res.send('EKIP backend is alive!');
