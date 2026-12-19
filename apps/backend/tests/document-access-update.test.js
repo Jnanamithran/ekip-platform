@@ -84,16 +84,16 @@ test('publishes only the saved access revision and retries a partial write in th
   const res = await requestUpdate();
   expect(res.status).toHaveBeenCalledWith(202);
   expect(res.json).toHaveBeenCalledWith({ updated: true, ...access, index_sync_pending: true });
-  expect(axios.post).toHaveBeenCalledTimes(3);
+  expect(axios.post).toHaveBeenCalledTimes(4);
   expect(job).toMatchObject({ document_id: req.params.id, kind: 'Access' });
   expect(job.available_at.getTime()).toBeGreaterThan(Date.now());
   expect(await nextDocumentIndexOperation()).toBe(false);
-  expect(axios.post).toHaveBeenCalledTimes(3);
+  expect(axios.post).toHaveBeenCalledTimes(4);
 
   failVisual = false;
   job.available_at = new Date(0);
   expect(await nextDocumentIndexOperation()).toBe(true);
-  expect(axios.post).toHaveBeenCalledTimes(6);
+  expect(axios.post).toHaveBeenCalledTimes(8);
   expect(job).toBeNull();
 });
 

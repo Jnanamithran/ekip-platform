@@ -33,10 +33,10 @@ def test_pdf_uses_rendered_ocr_when_the_native_layer_is_hidden(tmp_path, monkeyp
         page.draw_rect(pymupdf.Rect(25, 25, 90, 110), fill=(0, 0, 0))
         page.insert_text((36, 68), "Hidden text that was never visible on the page.", render_mode=3)
         doc.save(path)
-    monkeypatch.setattr(pdf_parser, "try_ocr_page", lambda *_args, **_kwargs: "Visible text recovered from the scanned page.")
+    monkeypatch.setattr(pdf_parser, "try_ocr_page", lambda *_args, **_kwargs: "Visible text recovered successfully from the scanned page.")
 
     result = ingest_document(str(path), path.name)
-    assert extracted(result) == "Visible text recovered from the scanned page."
+    assert extracted(result) == "Visible text recovered successfully from the scanned page."
     assert result.has_scanned_pages
     assert "Invisible PDF text was omitted." in result.warning
 

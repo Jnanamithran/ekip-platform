@@ -28,7 +28,12 @@ def _repeating_margin_regions(doc) -> dict[int, list[tuple[float, float, float, 
     for page_index, page in enumerate(doc):
         page_blocks = []
         margin_height = page.cropbox.height * MARGIN_HEIGHT_RATIO
-        for block in page.get_text("blocks"):
+        try:
+            blocks = page.get_text("blocks")
+        except (RuntimeError, ValueError):
+            # Let per-page extraction select the OCR or visual fallback.
+            continue
+        for block in blocks:
             if len(block) < 5 or not isinstance(block[4], str):
                 continue
             x0, y0, x1, y1, raw_text = block[:5]
@@ -47,6 +52,7 @@ def _repeating_margin_regions(doc) -> dict[int, list[tuple[float, float, float, 
         page_index: [bbox for text, bbox in blocks if text in repeating]
         for page_index, blocks in blocks_by_page.items()
     }
+
 
 # ── EasyOCR fallback (lazy singleton) ────────────────────────────────────────
 # easyocr.Reader loads ~100MB of detection + recognition model weights, so it

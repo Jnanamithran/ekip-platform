@@ -121,36 +121,43 @@ class FixtureReranker:
     def __init__(self):
         self.tokenizer = self.Tokenizer()
 
-    def predict(self, pairs):
+    def predict(self, pairs, **_options):
         return [
             len(set(re.findall(r"[a-z0-9]+", query.lower())) & set(re.findall(r"[a-z0-9]+", text.lower())))
             for query, text in pairs
         ]
 
 
+def parse_fixture_prompt(content):
+    context, question = content.split("\n\nQUESTION:\n", 1)
+    header = re.compile(r"^\[S(\d+)\] \(File: (.*?) \| Version: .*? \| Page: (\d+)\)\n", re.M)
+    matches = list(header.finditer(context))
+    passages = [
+        {"source": int(match[1]), "filename": match[2], "page": int(match[3]),
+         "text": context[match.end():matches[i + 1].start() if i + 1 < len(matches) else None].strip()}
+        for i, match in enumerate(matches)
+    ]
+    return question.removesuffix("\n\nANSWER:"), passages
+
+
 class FixtureGenerator:
-    """Pretend model that sends the production parser quotes from visible gold passages."""
+    """Send deterministic tagged quotes only when gold evidence is visible."""
 
     def __init__(self, fixture):
         self.cases = {q["question"]: q for q in fixture["questions"]}
         self.text_by_id = {p["id"]: p["text"] for p in fixture["passages"]}
 
     def chat(self, *, messages, **_):
-        prompt = json.loads(messages[-1]["content"])
-        case = self.cases[prompt["question"]]
-        gold = {self.text_by_id[p] for p in case["gold_passages"]}
-        context_rows = prompt["retrieved_passages"]
-        report_conflict = case["category"] == "conflicting" and "expected_versions" in case
-        evidence = [
-            {"source": item["source"], "quote": item["text"]}
-            for item in context_rows
-            if (case["category"] == "answerable" or report_conflict) and item["text"] in gold
-        ]
-        return {"message": {"content": json.dumps({
-            "can_answer": bool(evidence) and not report_conflict,
-            "conflict": report_conflict and len(evidence) >= 2,
-            "evidence": evidence,
-        })}}
+        question, passages = parse_fixture_prompt(messages[-1]["content"])
+        case = self.cases[question]
+        quotes = []
+        if case["category"] == "answerable":
+            for item in passages:
+                if item["filename"] in case["gold_passages"]:
+                    text = self.text_by_id[item["filename"]]
+                    if text in item["text"]:
+                        quotes.append(f'“{text}” [S{item["source"]}]')
+        return {"message": {"content": "\n".join(quotes) or "NOT_FOUND"}}
 
 
 def validated_judgment(result, source_numbers):
@@ -222,7 +229,7 @@ def llm_judge(client, model, item, repeat):
 
 
 def fixture_judge(item, _repeat):
-    quotes = re.findall(r"“([^”]+)” \[SOURCE (\d+)\]", item["answer"])
+    quotes = re.findall(r"“([^”]+)” \[(?:SOURCE |S)(\d+)\]", item["answer"])
     context = [" ".join(passage["text"].split()) for passage in item["context"]]
     quotes_by_source = {}
     for quote, source in quotes:
@@ -295,8 +302,8 @@ def summarize(repeats):
     return summary
 
 
-async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, judge, repeats, index_scope=None):
-    from retrieval import service
+async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, judge, repeats, index_scope):
+    from retrieval import ask as retrieval_ask, service
 
     rbac = pipeline.RBACContext(**fixture.get("rbac", {**RBAC, "role_id": "eval-role"}))
     rbac.index_scope = index_scope
@@ -308,30 +315,47 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
             original_rank = pipeline.rerank
             original_generate = pipeline.generate_answer
 
-            def retrieve(query, rbac, top_k):
-                search = service.sparse_retrieve if variant == "bm25" else service.hybrid_retrieve
-                chunks = search(query, rbac, top_k)
-                trace["raw"] = chunks
+            def retrieve(query, rbac, **kwargs):
+                if variant == "bm25":
+                    from qdrant_client import models
+                    filter_ = service.build_access_filter(rbac, document_ids=kwargs["document_ids"])
+                    if kwargs["version_filter"] is not None:
+                        filter_ = models.Filter(must=[filter_, kwargs["version_filter"]])
+                    points = service.get_client().query_points(
+                        service.COLLECTION_NAME, query=kwargs["vectors"][1], using="sparse",
+                        query_filter=filter_, limit=kwargs["top_k"],
+                    ).points
+                    chunks = [service.from_point(point, "sparse") for point in points]
+                else:
+                    chunks = service.hybrid_retrieve(query, rbac, **kwargs)
+                trace["raw"].extend(chunks)
                 return chunks
 
             def rank(query, chunks, top_n):
-                trace["ranked"] = [chunk.model_dump() for chunk in chunks]
-                return original_rank(query, chunks, top_n) if variant == "hybrid-rerank" else chunks[:top_n]
+                ranked = original_rank(query, chunks, top_n) if variant == "hybrid-rerank" else chunks[:top_n]
+                trace["ranked"] = [chunk.model_dump() for chunk in ranked]
+                return ranked
 
-            def generate(query, chunks):
-                result = original_generate(query, chunks)
+            def generate(query, chunks, **kwargs):
+                result = original_generate(query, chunks, **kwargs)
                 trace["context"] = [chunk.model_dump() for chunk in result.context_chunks]
                 return result
 
-            with patch.object(pipeline, "hybrid_retrieve", retrieve), patch.object(
+            with patch.object(retrieval_ask, "hybrid_retrieve", retrieve), patch.object(
                 pipeline, "rerank", rank
             ), patch.object(pipeline, "generate_answer", generate):
+                question = case["question"]
+                plan = retrieval_ask.make_plan(rbac, retrieval_ask.resolve_version_filter(question),
+                                               pipeline.topic_ids(question, index_scope))
+                vectors = await retrieval_ask.query_vectors(question)
                 started = perf_counter()
                 result = await pipeline.run_text_pipeline(
-                    case["question"], rbac,
-                    token="fixture-token", request_id=f"{variant}-{repeat}-{case['id']}",
+                    question, rbac, token="fixture-token", plan=plan, vectors=vectors,
+                    emit=lambda *_: None, metrics={"retrieved_count": 0},
                 )
                 elapsed_ms = (perf_counter() - started) * 1000
+            for row in result["sources"]:
+                row["version_number"] = index_scope.editions.get(row["document_id"])
 
             leaked = (forbidden_ids & {chunk.document_id for chunk in trace["raw"]}) or (
                 {p["document_id"] for p in trace["context"] + result["sources"]} - allowed_ids
@@ -357,12 +381,12 @@ def evaluate(args, fixture, digest):
     if SERVICE_ROOT not in sys.path:
         sys.path.insert(0, SERVICE_ROOT)
     import main as pipeline
-    from embeddings import embedder
+    from embeddings import embedder, versions
     from generation import generator
     from ollama import Client
     from qdrant_client import QdrantClient, models
     from reranking import reranker
-    from retrieval import rbac_filter, service
+    from retrieval import ask as retrieval_ask, rbac_filter, service
     from retrieval.schema import IndexScope
 
     fixture_mode = args.mode == "fixture"
@@ -393,15 +417,19 @@ def evaluate(args, fixture, digest):
     ids = {p["id"]: str(uuid5(NAMESPACE_URL, f"ekip-rag-fixture/{p['id']}")) for p in passages}
     allowed = {ids[p["id"]] for p in passages if p.get("scope", "allowed") == "allowed"}
     forbidden = set(ids.values()) - allowed
-    index_scope = None
-    if any("revision" in p or "supersedes" in p for p in passages):
-        index_scope = IndexScope(
-            exclude=[],
-            revisions={doc_id: 1 for doc_id in allowed},
-            editions={ids[p["id"]]: p.get("revision", 1) for p in passages if ids[p["id"]] in allowed},
-            supersession={ids[p["id"]]: ids[p["supersedes"]] for p in passages
-                          if "supersedes" in p and {ids[p["id"]], ids[p["supersedes"]]} <= allowed},
-        )
+    index_scope = IndexScope(
+        exclude=[], revisions={doc_id: 1 for doc_id in allowed},
+        editions={ids[p["id"]]: p.get("revision", 1) for p in passages if ids[p["id"]] in allowed},
+        filenames={ids[p["id"]]: p["id"] for p in passages if ids[p["id"]] in allowed},
+        supersession={ids[p["id"]]: ids[p["supersedes"]] for p in passages
+                      if "supersedes" in p and {ids[p["id"]], ids[p["supersedes"]]} <= allowed},
+    )
+
+    def fixture_sparse(texts, *, query=False):
+        vectors = [token_vector(text) for text in texts]
+        return [models.SparseVector(indices=[i for i, v in enumerate(vector) if v],
+                                    values=[(1.0 if query else v) for v in vector if v])
+                for vector in vectors]
 
     async def authorize(token, document_ids):
         return {doc_id: 1 for doc_id in document_ids if doc_id in allowed}
@@ -414,17 +442,16 @@ def evaluate(args, fixture, digest):
         stack.callback(client.close)
         stack.enter_context(patch.object(service, "get_client", lambda: client))
         stack.enter_context(patch.object(rbac_filter, "get_client", lambda: client))
+        stack.enter_context(patch.object(versions, "get_write_client", lambda: client))
         stack.enter_context(patch.object(pipeline, "authorize_document_context", authorize))
         stack.enter_context(patch.object(pipeline, "report_progress", report_progress))
+        if not args.parent_context:
+            stack.enter_context(patch.object(retrieval_ask, "fetch_neighbors", lambda *_: {}))
         if fixture_mode:
-            # Fixture reranker scores are token-overlap values, not production
-            # cross-encoder scores, so calibrated confidence thresholds do not apply.
-            stack.enter_context(patch.dict(os.environ, {
-                "RAG_MIN_RERANKER_SCORE": "-1000000000",
-                "RAG_MIN_RERANKER_MARGIN": "-1000000000",
-            }))
             embed = fixture_embed
-            stack.enter_context(patch.object(service, "embed_texts", embed))
+            sparse = fixture_sparse
+            stack.enter_context(patch.object(retrieval_ask, "embed_queries", embed))
+            stack.enter_context(patch.object(retrieval_ask, "sparse_vectors", sparse))
             stack.enter_context(patch.object(reranker, "_get_reranker", FixtureReranker))
             stack.enter_context(patch.object(generator, "OLLAMA_CLIENT", FixtureGenerator(fixture)))
             judge = fixture_judge
@@ -432,6 +459,7 @@ def evaluate(args, fixture, digest):
                           "generator": "fixture-extractive", "judge": "fixture-quote-check"}
         else:
             embed = embedder.embed_texts
+            sparse = embedder.sparse_vectors
             if args.reranker_path:
                 from sentence_transformers import CrossEncoder
                 stack.enter_context(patch.object(reranker, "_reranker", CrossEncoder(args.reranker_path, max_length=512)))
@@ -452,14 +480,16 @@ def evaluate(args, fixture, digest):
             model_info["judge_prompt_sha256"] = hashlib.sha256(JUDGE_PROMPT.encode()).hexdigest()
             model_info["generation_prompt_sha256"] = hashlib.sha256(generator.SYSTEM_PROMPT.encode()).hexdigest()
 
-        stack.enter_context(patch.object(generator, "PARENT_CONTEXT_ENABLED", args.parent_context))
-        vectors = embed([f"{p.get('context', '').strip()}\n{p['text']}".strip() for p in passages])
+        texts = [f"{p.get('context', '').strip()}\n{p['text']}".strip() for p in passages]
         points = []
-        for passage, vector in zip(passages, vectors, strict=True):
+        for passage, vector, sparse_vector in zip(passages, embed(texts), sparse(texts), strict=True):
             pid = passage["id"]
             payload = {
                 **passage.get("rbac", RBAC), "document_id": ids[pid], "filename": pid,
                 "page_num": passage.get("page_num", 1), "text": passage["text"],
+                "chunk_index": 0, "doc_family_id": versions.family_id(pid),
+                "is_latest": True, "version_num": passage.get("revision"),
+
                 "parent_id": passage.get("parent_id"),
                 "parent_text": passage.get("parent_text", ""),
                 "section_title": passage.get("section_title"),
@@ -470,11 +500,11 @@ def evaluate(args, fixture, digest):
                 payload["sheet_name"] = passage["sheet_name"]
             if "rbac" not in passage and (field := SCOPE_FIELDS.get(passage.get("scope"))):
                 payload[field] = ["denied"] if field == "allowed_role_ids" else "denied"
-            points.append(models.PointStruct(id=ids[pid], vector=vector, payload=payload))
+            points.append(models.PointStruct(id=ids[pid], vector={"dense": vector, "sparse": sparse_vector}, payload=payload))
         client.create_collection(
-            service.COLLECTION_NAME, vectors_config=models.VectorParams(
+            service.COLLECTION_NAME, vectors_config={"dense": models.VectorParams(
                 size=embedder.VECTOR_SIZE, distance=models.Distance.COSINE
-            ),
+            )}, sparse_vectors_config={"sparse": models.SparseVectorParams(modifier=models.Modifier.IDF)},
         )
         client.upsert(service.COLLECTION_NAME, points, wait=True)
         details = {

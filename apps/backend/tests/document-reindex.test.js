@@ -104,7 +104,7 @@ test('deletes the previously active points only after publishing the replacement
   expect(res.status).toHaveBeenCalledWith(202);
   expect(res.json).toHaveBeenCalledWith({ message: 'Re-index queued.', id });
   expect(ingest.version()).not.toBe(oldVersion);
-  expect(ingest.deletes).toHaveLength(3);
+  expect(ingest.deletes).toHaveLength(4);
   for (const filter of ingest.deletes) {
     expect(filter).toEqual({
       must: [...documentScope(), { key: 'index_version', match: { value: oldVersion } }],
@@ -127,7 +127,7 @@ test('a failed ingest deletes only points from the failed attempt and restores i
   }
 
   expect(res.status).toHaveBeenCalledWith(202);
-  expect(ingest.deletes).toHaveLength(3);
+  expect(ingest.deletes).toHaveLength(4);
   for (const filter of ingest.deletes) {
     expect(filter).toEqual({
       must: [...documentScope(), { key: 'index_version', match: { value: ingest.version() } }],

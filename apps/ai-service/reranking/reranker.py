@@ -107,9 +107,8 @@ def rerank(
 
     # scores is a numpy array of raw logits, one per pair
     # The routing thresholds (-2.5 and -6) are logits. Never apply a sigmoid.
-    import torch
     scores = model.predict(pairs, batch_size=RERANK_BATCH_SIZE, show_progress_bar=False,
-                           activation_fct=torch.nn.Identity())
+                           activation_fct=lambda score: score)
 
     # Attach scores and sort descending
     scored = sorted(

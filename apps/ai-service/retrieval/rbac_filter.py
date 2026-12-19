@@ -82,7 +82,7 @@ def build_access_filter(
 ) -> Filter:
     scope = rbac.index_scope
     have_grants = scope is not None and (within is None or scope.grants is not None)
-    conditions = _scope_conditions(rbac, check_grants=within is None or not have_grants)
+    conditions = _scope_conditions(rbac, check_grants=not have_grants)
     if within is not None and not have_grants:
         conditions.extend(_scope_conditions(within))
     if scope is not None:

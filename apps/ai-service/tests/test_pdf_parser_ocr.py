@@ -147,7 +147,7 @@ def test_pdf_extracts_markdown_table_with_page_and_bbox_source_location(tmp_path
     table = result.pages[0].tables[0]
     assert table.rows == [["Item", "Count"], ["Bolts", "12"], ["Nuts", "18"]]
     assert table.bbox[0] <= 50 and table.bbox[1] <= 60
-    assert "Table 1 (page 1, bbox:" in result.pages[0].text
+    assert all(0 <= value <= 1 for value in table.normalized_bbox)
     assert "| Item | Count |" in result.pages[0].text
     assert "Quarterly inventory" in result.pages[0].text
     assert "Stock count verified." in result.pages[0].text
@@ -355,7 +355,7 @@ def test_scanned_page_ratio(tmp_path, monkeypatch, sparse_pages, threshold, expe
     with pymupdf.open() as doc:
         for page_num in range(10):
             page = doc.new_page()
-            text = "Page title" if page_num < sparse_pages else "A full page with searchable text."
+            text = "Page title" if page_num < sparse_pages else "A full page with enough native text to keep it searchable."
             page.insert_text((72, 100), text)
         doc.save(path)
 

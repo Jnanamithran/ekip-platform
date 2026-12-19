@@ -11,7 +11,7 @@ from embeddings.versions import field
 
 
 def from_point(hit, source="hybrid"):
-    data = dict(hit.payload or {})
+    data = {"filename": "", "page_num": 0, **(hit.payload or {})}
     if data.get("version_num") is not None:
         data["version"] = str(data["version_num"])
     data.update(chunk_id=str(hit.id), score=getattr(hit, "score", 0.0), source=source)

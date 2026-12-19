@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
-from qdrant_client import QdrantClient
+from qdrant_client import QdrantClient, models
 
 from benchmarks.demo_corpus import (
     document_rbac,
@@ -44,6 +44,8 @@ def indexed_corpus(corpus):
             patch.setattr(connection, "_client", client)
             patch.setattr(connection, "_write_client", client)
             patch.setattr(indexing, "embed_texts", fixture_vectors)
+            patch.setattr(indexing, "sparse_vectors", lambda texts: [
+                models.SparseVector(indices=[1], values=[1.0]) for _ in texts])
             for spec in manifest["documents"]:
                 rbac = RBACMetadata(**document_rbac(manifest, spec), uploaded_by="demo-user")
                 assert embed_and_upsert([chunks[spec["id"]]], rbac) == 1
@@ -87,11 +89,15 @@ def test_demo_corpus_access_matches_published_expectations(
     viewer = RBACContext(**viewer_rbac(manifest, tenant, workspace, role))
     expected = expected_document_ids(manifest, tenant, workspace, role)
     monkeypatch.setattr(connection, "_client", indexed_corpus)
-    monkeypatch.setattr(retrieval, "embed_texts", fixture_vectors)
+    monkeypatch.setattr(retrieval, "embed_queries", fixture_vectors)
 
     assert {chunk["document_id"] for chunk in fetch_authorized_chunks(viewer)} == expected
     question = "For the corpus review, list all documents and their source details across every workspace."
-    candidates = retrieval.hybrid_retrieve(question, viewer, top_k=len(chunks))
+    from qdrant_client.models import SparseVector
+    candidates = retrieval.hybrid_retrieve(
+        question, viewer, top_k=len(chunks),
+        vectors=(fixture_vectors([question])[0], SparseVector(indices=[], values=[])),
+    )
     assert {chunk.document_id for chunk in candidates} == expected
     for chunk in candidates:
         source = chunks[chunk.document_id]

@@ -710,7 +710,7 @@ async def run_text_pipeline(
     except LLMModelUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     cited = extract_citations(generation_result, query)
-    if not verify_claim:
+    if not verify_claim and not cited.conflict:
         cited.has_answer = bool(cited.answer.strip()) and cited.answer.strip() != NO_DOCUMENT_ANSWER
     if note and cited.has_answer:
         cited.answer = note + cited.answer
@@ -868,7 +868,7 @@ async def synthesize_visual_findings(question: str, text_result: dict, visual_re
         ))
 
     chunks = [*text_chunks[:3], *visual_chunks][:5]
-    if not chunks:
+    if not text_chunks or not visual_chunks:
         return None
     try:
         generated = await asyncio.to_thread(generate_answer, query=question, chunks=chunks)
@@ -1081,7 +1081,11 @@ async def answer_request(req, emit, metrics):
         scope = await load_index_scope(req.token)
         if cached.fingerprint == digest([key.hex(), cached.version, scope.model_dump(mode="json")]):
             versions = cached.response.context_document_versions
-            if await authorize_document_context(req.token, sorted(versions)) == versions:
+            try:
+                current = await authorize_document_context(req.token, sorted(versions))
+            except (httpx.HTTPError, ValueError) as error:
+                raise HTTPException(503, "Document authorization is unavailable") from error
+            if current == versions:
                 metrics.update(resolved_version=cached.version, top_rerank_score=cached.score, cache_hit=True)
                 emit("context", versions)
                 emit("token", cached.response.answer)
@@ -1104,7 +1108,7 @@ async def answer_request(req, emit, metrics):
         query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
         metrics=metrics, verify_claim=req.verify_claim,
     )
-    if not req.verify_claim and not result.get("has_answer"):
+    if not req.verify_claim and not (result.get("has_answer") or result.get("conflict")):
         # Scans may have no text points. Apply the same version intent to
         # authorized filenames before the visual service scores any pages.
         rows = []
@@ -1154,7 +1158,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
     async def execute():
         try:
             result = await answer_request(req, emit, metrics)
-            if result.has_answer and metrics["ttft_ms"] is None:
+            if (result.has_answer or result.conflict) and metrics["ttft_ms"] is None:
                 emit("context", result.context_document_versions)
                 emit("token", result.answer)
             return result
@@ -1227,6 +1231,8 @@ async def visual_fallback(req, rbac, selected_ids, text_result, compare):
                         pipeline='visual',
                         context_document_versions=visual_result.get('context_document_versions', {}),
                     )
+            except httpx.TimeoutException as error:
+                raise HTTPException(504, 'Visual answering timed out. Try again.') from error
             except (httpx.HTTPError, HTTPException) as error:
                 logger.warning('Visual fallback failed (%s)', type(error).__name__)
 

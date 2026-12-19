@@ -37,6 +37,7 @@ def _document_metadata(filename: str, first_page_text: str, declared_version: st
     title = re.sub(r"[_-]+", " ", title).strip() or stem
     return title, version
 
+
 if TYPE_CHECKING:
     from ingestion.schema import IngestResult, PageContent
 

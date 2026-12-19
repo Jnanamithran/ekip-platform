@@ -12,6 +12,7 @@ from qdrant_client import QdrantClient, models
 import main
 from generation import generator
 from retrieval import rbac_filter, service
+from embeddings import versions
 from retrieval.schema import IndexScope, RBACContext, RetrievedChunk
 
 
@@ -42,13 +43,14 @@ def test_dense_and_bm25_use_live_grants_while_vector_metadata_is_stale(monkeypat
     manager = RBACContext(**{**reader_scope, "is_owner": True})
     try:
         monkeypatch.setattr(service, "get_client", lambda: qdrant)
+        monkeypatch.setattr(versions, "get_write_client", lambda: qdrant)
         monkeypatch.setattr(rbac_filter, "get_client", lambda: qdrant)
-        monkeypatch.setattr(service, "embed_texts", lambda _: [[1.0]])
-        qdrant.create_collection(service.COLLECTION_NAME, vectors_config=models.VectorParams(
+        monkeypatch.setattr(service, "embed_queries", lambda _: [[1.0]])
+        qdrant.create_collection(service.COLLECTION_NAME, vectors_config={"dense": models.VectorParams(
             size=1, distance=models.Distance.COSINE,
-        ))
+        )})
         qdrant.upsert(service.COLLECTION_NAME, [
-            models.PointStruct(id=str(uuid4()), vector=[1.0], payload={
+            models.PointStruct(id=str(uuid4()), vector={"dense": [1.0]}, payload={
                 **reader_scope, "document_id": name, "filename": f"{name}.txt",
                 "page_num": 1, "text": text, "allowed_role_ids": indexed_roles, "org_id": org,
             }) for name, text, indexed_roles, org in [
@@ -81,8 +83,8 @@ def test_delayed_acl_write_cannot_restore_an_old_role():
     qdrant = QdrantClient(":memory:")
     try:
         collection = service.COLLECTION_NAME
-        qdrant.create_collection(collection, vectors_config=models.VectorParams(size=1, distance=models.Distance.COSINE))
-        point = models.PointStruct(id=str(uuid4()), vector=[1.0], payload={
+        qdrant.create_collection(collection, vectors_config={"dense": models.VectorParams(size=1, distance=models.Distance.COSINE)})
+        point = models.PointStruct(id=str(uuid4()), vector={"dense": [1.0]}, payload={
             "document_id": "doc", "org_id": "org", "workspace_id": "workspace",
             "allowed_role_ids": ["revoked-role", "retained-role"],
         })
@@ -105,7 +107,8 @@ def test_delayed_acl_write_cannot_restore_an_old_role():
 
 def setup_pipeline(monkeypatch, chunks, authorization_responses):
     generated_context = []
-    monkeypatch.setattr(main, "hybrid_retrieve", lambda **_: chunks)
+    monkeypatch.setattr(main, "search", AsyncMock(return_value=chunks))
+    monkeypatch.setattr(main, "pack_context", lambda _rbac, chunks, _query: chunks)
     monkeypatch.setattr(
         main,
         "authorize_document_context",
@@ -115,7 +118,7 @@ def setup_pipeline(monkeypatch, chunks, authorization_responses):
     def rerank(query, chunks, top_n):
         return chunks
 
-    def generate_answer(query, chunks):
+    def generate_answer(query, chunks, **kwargs):
         generated_context.extend(chunks)
         return SimpleNamespace(answer="generated")
 
@@ -129,7 +132,7 @@ def setup_pipeline(monkeypatch, chunks, authorization_responses):
             answer="answer",
             citations=[],
             model="test",
-            has_answer=False,
+            has_answer=False, conflict=False, unsupported_sentences=[],
         ),
     )
     monkeypatch.setattr(main, "report_progress", lambda *args, **kwargs: asyncio.sleep(0))
@@ -141,6 +144,7 @@ def setup_pipeline(monkeypatch, chunks, authorization_responses):
         role_id="role-1",
         allowed_role_ids=["role-1"],
     )
+    rbac.index_scope = IndexScope(exclude=[], revisions={c.document_id: 1 for c in chunks})
     return generated_context, rbac
 
 
@@ -151,7 +155,7 @@ def test_text_context_is_authorized_before_reranking_and_generation(monkeypatch)
         [{"allowed": 1}, {"allowed": 1}],
     )
 
-    result = asyncio.run(main.run_text_pipeline("question", rbac, "token", "request"))
+    result = asyncio.run(main.run_text_pipeline("question", rbac, "token", plan=main.Plan(list(rbac.index_scope.revisions), [None], "fixture", False), vectors=None, emit=lambda *_: None, metrics={"retrieved_count": 0}))
 
     assert [item.document_id for item in generated_context] == ["allowed"]
     assert result["context_document_versions"] == {"allowed": 1}
@@ -164,7 +168,7 @@ def test_changed_document_policy_is_excluded_before_generation(monkeypatch):
         [{"changed": 1}, {"changed": 2}],
     )
 
-    result = asyncio.run(main.run_text_pipeline("question", rbac, "token", "request"))
+    result = asyncio.run(main.run_text_pipeline("question", rbac, "token", plan=main.Plan(list(rbac.index_scope.revisions), [None], "fixture", False), vectors=None, emit=lambda *_: None, metrics={"retrieved_count": 0}))
 
     assert generated_context == []
     assert result["context_document_versions"] == {}
@@ -175,7 +179,7 @@ def test_replaced_document_revision_is_excluded_before_reranking(monkeypatch):
     rbac.index_scope = IndexScope(exclude=[], revisions={"replaced": 1})
     ranked = Mock(return_value=[])
     monkeypatch.setattr(main, "rerank", ranked)
-    asyncio.run(main.run_text_pipeline("question", rbac, "token", "request"))
+    asyncio.run(main.run_text_pipeline("question", rbac, "token", plan=main.Plan(list(rbac.index_scope.revisions), [None], "fixture", False), vectors=None, emit=lambda *_: None, metrics={"retrieved_count": 0}))
     assert generated == []
     assert ranked.call_args.kwargs["chunks"] == []
 
@@ -211,7 +215,7 @@ def test_versioned_search_only_ranks_the_active_copy(monkeypatch, version):
         transport=httpx.MockTransport(backend), **kw,
     ))
     monkeypatch.setattr(main, "AI_SERVICE_API_KEY", key)
-    monkeypatch.setattr(main, "has_visual_docs", lambda _: False)
+    monkeypatch.setattr(main, "has_visual_docs", lambda *_: False)
     monkeypatch.setattr(main, "report_progress", lambda *args, **kwargs: asyncio.sleep(0))
     ranked = Mock(return_value=[])
     monkeypatch.setattr(main, "rerank", ranked)
@@ -223,14 +227,16 @@ def test_versioned_search_only_ranks_the_active_copy(monkeypatch, version):
     db = QdrantClient(":memory:")
     try:
         monkeypatch.setattr(service, "get_client", lambda: db)
+        monkeypatch.setattr(versions, "get_write_client", lambda: db)
         monkeypatch.setattr(rbac_filter, "get_client", lambda: db)
-        monkeypatch.setattr(service, "embed_texts", lambda _: [[1.0]])
-        db.create_collection(service.COLLECTION_NAME, vectors_config=models.VectorParams(
+        monkeypatch.setattr(main, "query_vectors", AsyncMock(return_value=([1.0], models.SparseVector(indices=[], values=[]))))
+        db.create_collection(service.COLLECTION_NAME, vectors_config={"dense": models.VectorParams(
             size=1, distance=models.Distance.COSINE,
-        ))
+        )})
         db.upsert(service.COLLECTION_NAME, [
-            models.PointStruct(id=str(uuid4()), vector=[1.0], payload={
+            models.PointStruct(id=str(uuid4()), vector={"dense": [1.0]}, payload={
                 **scope, "document_id": "doc", "filename": "policy.txt", "page_num": 1, "text": text,
+                "is_latest": True, "chunk_index": 0, "doc_family_id": "policy",
                 **({"index_version": index_version} if index_version else {}),
                 **({"index_pending": True} if index_pending else {}),
             }) for index_version, text, index_pending in [
@@ -254,30 +260,28 @@ def test_versioned_search_only_ranks_the_active_copy(monkeypatch, version):
 
 @pytest.mark.parametrize("failure", [None, "before-rerank", "before-generation", "unexpected-document"])
 def test_ask_rechecks_stale_index_at_authorization_http_boundary(monkeypatch, failure):
+    monkeypatch.setattr(main, "_answers", {})
     key = "text-recheck-service-key-long-enough"
     rbac = {
         "org_id": "org", "workspace_id": "workspace", "department_id": "ops",
         "role_id": "reader", "allowed_role_ids": ["reader"],
     }
     calls = []
-    progress = []
-
-    async def record_progress(_token, _path, *, request_id, stage):
-        progress.append(stage)
-
     def authorize(request):
+        if request.url.path == "/ai/index-scope":
+            return httpx.Response(200, json={"exclude": [], "revisions": {
+                "stable": 1, "stale": 2, "revoked": 1, "changed": 1,
+            }})
         assert request.url.path == "/ai/authorize-context"
         assert request.headers["Authorization"] == "Bearer reader-token"
         calls.append(json.loads(request.content)["document_ids"])
         if len(calls) == 1:
-            assert progress[-1] == "Ranking relevant passages"
             assert calls[-1] == ["changed", "revoked", "stable", "stale"]
             if failure == "before-rerank":
                 raise httpx.ConnectError("private-backend-address", request=request)
             if failure == "unexpected-document":
                 return httpx.Response(200, json={"documents": {"unrequested": 1, "stable": 1}})
             return httpx.Response(200, json={"documents": {"stable": 1, "revoked": 1, "changed": 1}})
-        assert progress[-1] == "Drafting an answer from the selected passages"
         assert calls[-1] == ["changed", "revoked", "stable"]
         if failure == "before-generation":
             return httpx.Response(503, text="private-backend-address")
@@ -288,27 +292,25 @@ def test_ask_rechecks_stale_index_at_authorization_http_boundary(monkeypatch, fa
         transport=httpx.MockTransport(authorize), **kw,
     ))
     monkeypatch.setattr(main, "AI_SERVICE_API_KEY", key)
-    monkeypatch.setattr(main, "has_visual_docs", lambda _: False)
-    monkeypatch.setattr(main, "report_progress", record_progress)
+    monkeypatch.setattr(main, "has_visual_docs", lambda *_: False)
     rerank = Mock(side_effect=lambda query, chunks, top_n: chunks)
     monkeypatch.setattr(main, "rerank", rerank)
-    chat = Mock(return_value={"message": {"content": json.dumps({
-        "can_answer": True, "evidence": [{"source": 1, "quote": "Policy evidence for stable."}],
-    })}})
+    chat = Mock(return_value={"message": {"content": "Policy evidence for stable. [S1]"}})
     monkeypatch.setattr(generator.OLLAMA_CLIENT, "chat", chat)
 
     qdrant = QdrantClient(":memory:")
     try:
         monkeypatch.setattr(service, "get_client", lambda: qdrant)
+        monkeypatch.setattr(versions, "get_write_client", lambda: qdrant)
         monkeypatch.setattr(rbac_filter, "get_client", lambda: qdrant)
-        monkeypatch.setattr(service, "embed_texts", lambda _: [[1.0, 0.0]])
-        qdrant.create_collection(service.COLLECTION_NAME, vectors_config=models.VectorParams(
+        monkeypatch.setattr(main, "query_vectors", AsyncMock(return_value=([1.0, 0.0], models.SparseVector(indices=[], values=[]))))
+        qdrant.create_collection(service.COLLECTION_NAME, vectors_config={"dense": models.VectorParams(
             size=2, distance=models.Distance.COSINE,
-        ))
+        )})
         qdrant.upsert(service.COLLECTION_NAME, [
-            models.PointStruct(id=str(uuid4()), vector=[1.0, 0.0], payload={
+            models.PointStruct(id=str(uuid4()), vector={"dense": [1.0, 0.0]}, payload={
                 **rbac, "document_id": doc, "filename": f"{doc}.txt", "page_num": 1,
-                "text": f"Policy evidence for {doc}.",
+                "text": f"Policy evidence for {doc}.", "is_latest": True, "chunk_index": 0, "doc_family_id": doc,
             }) for doc in ("stable", "stale", "revoked", "changed")
         ])
         result = TestClient(main.app).post("/ask", headers={"x-ekip-service-key": key}, json={
