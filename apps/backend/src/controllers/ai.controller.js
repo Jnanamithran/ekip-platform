@@ -9,6 +9,7 @@ const { logInternalError } = require('../utils/logging');
 const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
 const { resolveDocumentFolder, lockDocumentFolders } = require('../services/documentFolders');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
+const { transitions, matchesDraftBase } = require('../services/documentApproval');
 const { currentLease, runDocumentJob } = require('../services/documentIngestQueue');
 const {
   documentIndexScopeKey, aclRevisionConditions, queueDocumentIndexOperation, runDocumentIndexOperation,
@@ -1003,6 +1004,8 @@ async function ingestDocument({
   allowedRoleIds,
   departmentId,
   folderPath,
+  requireReview = false,
+  approval,
 }) {
   const department = await validateDocumentDepartment(prisma, user, departmentId);
   if (department.error) {
@@ -1024,9 +1027,10 @@ async function ingestDocument({
   }
   const hash = sourceHash(buffer);
   const id = randomUUID();
-  const storageKey = `${id}${extension}`;
+  const storageKey = approval?.storage_key || `${id}${extension}`;
   let savedSource = false;
   async function saveSource() {
+    if (approval) return;
     await fs.mkdir(UPLOAD_STORAGE_DIR, { recursive: true });
     await fs.writeFile(storedDocumentPath(storageKey), buffer, { flag: 'wx' });
     savedSource = true;
@@ -1048,6 +1052,30 @@ async function ingestDocument({
       const lockKey = JSON.stringify([scope, effectiveRoleIds]);
       await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`;
       const accessWhere = documentAccessWhere(user);
+      let reviewedDraft;
+      if (approval) {
+        const [row] = await db.$queryRaw `SELECT * FROM "DocumentDraft" WHERE id = ${approval.id}
+          AND org_id = ${user.org_id} AND workspace_id = ${user.workspace_id} FOR UPDATE`;
+        if (!row || row.state !== transitions.approve.from || row.storage_key !== storageKey ||
+            row.content_sha256 !== hash || row.uploaded_by !== user.user_id || row.department_id !== targetDepartmentId ||
+            JSON.stringify([...row.role_ids].sort()) !== JSON.stringify(effectiveRoleIds)) {
+          return { error: 'This draft or its permissions changed during review', status: 409 };
+        }
+        reviewedDraft = row;
+      }
+      async function markApproved(result) {
+        if (reviewedDraft) {
+          await db.documentDraft.update({
+            where: { id: reviewedDraft.id },
+            data: {
+              state: transitions.approve.to, storage_key: null, decided_by: auditRequest.user.user_id,
+              approved_document_id: result.document.id,
+            },
+          });
+          if (result.disposition === 'unchanged') result.discardedDraftSource = storageKey;
+        }
+        return result;
+      }
       const existing = await db.document.findFirst({
         where: {
           ...accessWhere,
@@ -1058,12 +1086,29 @@ async function ingestDocument({
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
         include: { ingestion_job: true },
       });
+      if (requireReview) {
+        await saveSource();
+        const draft = await db.documentDraft.create({
+          data: {
+            id, org_id: user.org_id, workspace_id: user.workspace_id,
+            department_id: targetDepartmentId, uploaded_by: user.user_id,
+            filename, folder_path: folderPath || null, role_ids: effectiveRoleIds,
+            storage_key: storageKey, content_sha256: hash,
+            base_document_id: existing?.id, base_index_version: existing?.index_version,
+            base_access_version: existing?.access_version,
+          },
+        });
+        return { draft };
+      }
+      if (reviewedDraft && !matchesDraftBase(reviewedDraft, existing)) {
+        return { error: 'The published document or its grants changed. Upload the revision again for review.', status: 409 };
+      }
       if (existing) {
         const job = existing.ingestion_job;
         const published = existing.status === 'Indexed' || job?.previous_status === 'Indexed';
         const activeHash = await activeSourceHash(existing);
         if (published && activeHash === hash) {
-          return { document: existing, disposition: 'unchanged' };
+          return markApproved({ document: existing, disposition: 'unchanged' });
         }
         if (existing.status === 'Processing') {
           if (job && hash === (job.replacement_sha256 || activeHash)) {
@@ -1078,11 +1123,11 @@ async function ingestDocument({
         });
         if (!queued) return { conflict: true };
         await saveSource();
-        return {
+        return markApproved({
           document: { ...existing, status: 'Processing', stage, progress: 5 },
           disposition: published ? 'replacement_queued' : 'queued',
           discardedSource: job?.replacement_storage_key,
-        };
+        });
       }
 
       await saveSource();
@@ -1101,16 +1146,22 @@ async function ingestDocument({
           ingestion_job: { create: {} },
         },
       });
-      return { document, disposition: 'queued' };
+      return markApproved({ document, disposition: 'queued' });
     });
 
+    if (result.draft) {
+      await audit.log(auditRequest, 'document.draft', { type: 'document_draft', id: result.draft.id });
+      return { status: 201, body: { draft_id: result.draft.id, filename, disposition: 'draft_saved', status: 'Draft' } };
+    }
     if (result.error) return { status: result.status, body: { error: result.error } };
     if (result.conflict) {
       return { status: 409, body: { error: 'A version is already queued for this document. Retry after indexing finishes.' } };
     }
-    await removeDocumentSource(result.discardedSource).catch((error) => {
-      logInternalError('[ai] could not remove superseded upload', error);
-    });
+    for (const key of [result.discardedSource, result.discardedDraftSource].filter(Boolean)) {
+      await removeDocumentSource(key).catch((error) => {
+        logInternalError('[ai] could not remove superseded upload', error);
+      });
+    }
     const { document, disposition } = result;
     if (disposition === 'queued' || disposition === 'replacement_queued') {
       await audit.log(auditRequest, 'document.upload', { type: 'document', id: document.id });
@@ -1138,11 +1189,12 @@ async function ingestDocument({
           ] },
           select: { id: true },
         });
-        const deleting = !referenced && await prisma.documentIndexOperation.findFirst({
+        const draft = requireReview && await prisma.documentDraft.findUnique({ where: { id }, select: { id: true } });
+        const deleting = !referenced && !draft && await prisma.documentIndexOperation.findFirst({
           where: { kind: 'Delete', storage_keys: { has: storageKey } },
           select: { document_id: true },
         });
-        if (!referenced && !deleting) await removeDocumentSource(storageKey);
+        if (!referenced && !draft && !deleting) await removeDocumentSource(storageKey);
       } catch (cleanupError) {
         logInternalError('[ai] could not verify saved source after upload error', cleanupError);
       }
@@ -1179,8 +1231,132 @@ async function ingest(req, res) {
     allowedRoleIds,
     departmentId,
     folderPath: req.body.folder_path,
+    ...(req.body.require_review === 'true' && { requireReview: true }),
   });
   res.status(status).json(body);
+}
+
+function draftTenant(user) {
+  return { org_id: user.org_id, workspace_id: user.workspace_id };
+}
+
+function reviewerDraftScope(user) {
+  if (!user.is_owner && !user.permissions.includes('documents:manage_access')) return null;
+  const { department_id } = documentAccessWhere(user, { manageAccess: true });
+  return { ...draftTenant(user), ...(department_id && { department_id }) };
+}
+
+function readableDraftScope(user) {
+  const reviewScope = reviewerDraftScope(user);
+  return {
+    ...draftTenant(user),
+    OR: [
+      { uploaded_by: user.user_id },
+      ...(reviewScope ? [{ ...reviewScope, state: { in: ['Review', 'Approved'] } }] : []),
+    ],
+  };
+}
+
+async function listDrafts(req, res) {
+  const after = typeof req.query.after === 'string' ? req.query.after : undefined;
+  try {
+    const reviewScope = reviewerDraftScope(req.user);
+    const drafts = await prisma.documentDraft.findMany({
+      where: { ...readableDraftScope(req.user), ...(after && { id: { gt: after } }) },
+      orderBy: { id: 'asc' }, take: 51,
+      select: {
+        id: true, filename: true, state: true, uploaded_by: true, department_id: true,
+        base_document_id: true, approved_document_id: true, updated_at: true,
+      },
+    });
+    return res.set('Cache-Control', 'no-store').json({
+      next_cursor: drafts.length > 50 ? drafts[49].id : null,
+      drafts: drafts.slice(0, 50).map(({ uploaded_by, department_id, ...draft }) => ({
+        ...draft,
+        owned: uploaded_by === req.user.user_id,
+        can_decide: draft.state === 'Review' && !!reviewScope &&
+          (!reviewScope.department_id || reviewScope.department_id.in.includes(department_id)),
+      })),
+    });
+  } catch (error) {
+    logInternalError('[document-review] list failed', error);
+    return res.status(500).json({ error: 'Could not load document drafts' });
+  }
+}
+
+async function downloadDraft(req, res) {
+  try {
+    const draft = await prisma.documentDraft.findFirst({
+      where: { ...readableDraftScope(req.user), id: req.params.id, storage_key: { not: null } },
+      select: { filename: true, storage_key: true },
+    });
+    if (!draft) return res.status(404).json({ error: 'Review copy unavailable' });
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.download(storedDocumentPath(draft.storage_key), draft.filename, (error) => {
+      if (error && !res.headersSent) res.status(404).json({ error: 'Review copy unavailable' });
+    });
+  } catch (error) {
+    logInternalError('[document-review] download failed', error);
+    return res.status(500).json({ error: 'Could not download review copy' });
+  }
+}
+
+async function transitionDraft(req, res) {
+  const action = req.params.action;
+  if (!Object.hasOwn(transitions, action)) return res.status(404).json({ error: 'Unknown review action' });
+  const scope = action === 'submit'
+    ? { ...draftTenant(req.user), uploaded_by: req.user.user_id } : reviewerDraftScope(req.user);
+  if (!scope) return res.status(403).json({ error: 'Document review permission required' });
+  const transition = transitions[action];
+  const where = { ...scope, id: req.params.id, state: transition.from };
+  try {
+    if (action === 'approve') {
+      const draft = await prisma.documentDraft.findFirst({ where });
+      if (!draft?.storage_key) return res.status(404).json({ error: 'Review copy unavailable' });
+      const author = await prisma.user.findUnique({ where: { id: draft.uploaded_by }, select: principalSelect });
+      if (!author?.active) return res.status(409).json({ error: 'The draft author can no longer publish this document' });
+      const user = principalFromUser(author);
+      if (user.org_id !== draft.org_id || user.workspace_id !== draft.workspace_id ||
+          (!user.is_owner && (user.role_scope_review_required || !user.permissions.includes('documents:upload')))) {
+        return res.status(409).json({ error: 'The draft author can no longer publish this document' });
+      }
+      const queued = await ingestDocument({
+        user, auditRequest: req, buffer: await fs.readFile(storedDocumentPath(draft.storage_key)),
+        filename: draft.filename, departmentId: draft.department_id, folderPath: draft.folder_path,
+        allowedRoleIds: draft.role_ids, approval: draft,
+      });
+      if (queued.status >= 400) return res.status(queued.status).json(queued.body);
+      await audit.log(req, 'document.approve', { type: 'document_draft', id: draft.id }, {
+        document_id: queued.body.document_id,
+      });
+      return res.json({ state: transition.to, document_id: queued.body.document_id });
+    }
+
+    const changed = await prisma.documentDraft.updateMany({
+      where, data: { state: transition.to, decided_by: action === 'return' ? req.user.user_id : null },
+    });
+    if (!changed.count) return res.status(404).json({ error: 'Draft is unavailable for this transition' });
+    await audit.log(req, 'document.' + action, { type: 'document_draft', id: req.params.id });
+    return res.json({ state: transition.to });
+  } catch (error) {
+    logInternalError('[document-review] transition failed', error);
+    return res.status(500).json({ error: 'Could not change review status' });
+  }
+}
+
+async function deleteDraft(req, res) {
+  const where = { ...draftTenant(req.user), uploaded_by: req.user.user_id, id: req.params.id, state: 'Draft' };
+  try {
+    const draft = await prisma.documentDraft.findFirst({ where, select: { storage_key: true } });
+    if (!draft) return res.status(404).json({ error: 'Draft unavailable' });
+    const removed = await prisma.documentDraft.deleteMany({ where });
+    if (!removed.count) return res.status(409).json({ error: 'Draft state changed. Reload before deleting.' });
+    await removeDocumentSource(draft.storage_key).catch((error) => logInternalError('[document-review] cleanup failed', error));
+    return res.status(204).end();
+  } catch (error) {
+    logInternalError('[document-review] delete failed', error);
+    return res.status(500).json({ error: 'Could not delete draft' });
+  }
 }
 
 const VISUAL_VECTOR_COLLECTIONS = [
@@ -2379,6 +2555,10 @@ module.exports = {
   clearAnswerHistory,
   ingest,
   ingestDocument,
+  listDrafts,
+  downloadDraft,
+  transitionDraft,
+  deleteDraft,
   validateAllowedRoleIds,
   reindexDocument,
   nextDocumentIngestion,

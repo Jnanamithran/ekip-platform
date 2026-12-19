@@ -17,6 +17,7 @@ import {
 import { droppedDocumentFiles, selectedDocumentFiles } from "../lib/documentDrop";
 import { useAuth } from "../lib/AuthContext";
 import DocumentLibrary from "../components/documents/DocumentLibrary";
+import DocumentReviews from "../components/documents/DocumentReviews";
 import DocumentPreview from "../components/documents/DocumentPreview";
 import DocumentVersions from "../components/documents/DocumentVersions";
 import Button from "../components/ui/Button";
@@ -37,6 +38,8 @@ export default function Upload() {
   const fileInput = useRef(null);
   const folderInput = useRef(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [requireReview, setRequireReview] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [readingDrop, setReadingDrop] = useState(false);
   const [pendingFiles, setPendingFiles] = useState([]);
@@ -316,10 +319,12 @@ export default function Upload() {
           },
           roleIds,
           selectedDeptId || undefined,
-          item.folderPath
+          item.folderPath,
+          requireReview
         );
         const status = {
           unchanged: "Already indexed",
+          draft_saved: "Draft saved",
           replacement_queued: "Replacement queued",
           already_queued: "Already queued for indexing",
         }[result?.disposition] || "Queued for indexing";
@@ -537,15 +542,21 @@ export default function Upload() {
             Upload, organize, and manage role-scoped knowledge base documents.
           </p>
         </div>
-        {canUpload && (
-          <Button type="button" aria-expanded={uploadOpen} aria-controls="document-upload-panel"
-            disabled={uploadingFiles || readingDrop} onClick={() => setUploadOpen(!uploadOpen)}>
-            <UploadIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            {uploadOpen ? "Close upload" : "Upload files or folders"}
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {(canUpload || canManageAccess) && (
+            <Button type="button" variant="secondary" onClick={() => setReviewOpen(true)}>Document reviews</Button>
+          )}
+          {canUpload && (
+            <Button type="button" aria-expanded={uploadOpen} aria-controls="document-upload-panel"
+              disabled={uploadingFiles || readingDrop} onClick={() => setUploadOpen(!uploadOpen)}>
+              <UploadIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              {uploadOpen ? "Close upload" : "Upload files or folders"}
+            </Button>
+          )}
+        </div>
       </div>
 
+      {reviewOpen && <DocumentReviews onClose={() => setReviewOpen(false)} onApproved={refreshDocuments} />}
       {notice && (
         <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />
       )}
@@ -600,6 +611,11 @@ export default function Upload() {
               )}
             </label>
           </div>
+          <label className="mb-3 flex items-center gap-2 text-sm text-secondary">
+            <input type="checkbox" checked={requireReview} disabled={uploadingFiles}
+              onChange={(event) => setRequireReview(event.target.checked)} />
+            Save as drafts for review
+          </label>
           {uploadError && <StatusBanner tone="error" message={uploadError} className="mb-3" onDismiss={() => setUploadError("")} />}
           <label
             className="block cursor-pointer rounded-xl border border-dashed border-control bg-rail transition-colors duration-150 hover:bg-subtle focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent"
