@@ -45,7 +45,7 @@ from embeddings.versions import VERSION, family_id, latest_ids, refresh_latest, 
 from reranking.reranker import rerank
 from generation.generator import (
     DEFAULT_MODEL, LLMModelUnavailable, NO_DOCUMENT_ANSWER, OLLAMA_URL, generate_answer, generate_comparison, rewrite_query,
-    classify_query_route,
+    classify_query_route, research_subqueries,
 )
 from generation.structured_comparison import compare_spreadsheet_rows
 from generation.schema_prompt import filter_schema_by_grants
@@ -326,6 +326,7 @@ class AskResponse(BaseModel):
     unsupported_reason: str | None = None
     conflict: bool = False
     claim_status: str | None = None
+    research_coverage: str | None = None
     unsupported_sentences: list[str] = Field(default_factory=list)
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
@@ -636,7 +637,7 @@ def has_visual_docs(rbac_dict: dict, document_ids: list[str] | None = None) -> b
 
 
 async def run_text_pipeline(
-    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False,
+    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False, research_steps=None,
 ):
     async def authorize(chunks):
         ids = sorted({c.document_id for c in chunks})
@@ -653,10 +654,35 @@ async def run_text_pipeline(
         emit("progress", "reranking")
         access = await authorize(candidates)
         candidates = [c for c in candidates if c.document_id in access]
-        return await asyncio.to_thread(rerank, query=query, chunks=candidates, top_n=30)
+        rank_query = text if research_steps is not None else query
+        return await asyncio.to_thread(rerank, query=rank_query, chunks=candidates, top_n=30)
 
     ranked = await ranked_search(query, plan, vectors)
-    if ranked and ranked[0].score < -2.5:
+    coverage = {}
+    if research_steps is not None:
+        intent = resolve_version_filter(query)
+        shortlist = [ranked] if ranked else []
+        for step in research_steps[:2]:
+            emit("progress", "research_search")
+            selection = await asyncio.to_thread(make_plan, rbac, intent, topic_ids(step, rbac.index_scope))
+            passages = await ranked_search(step, selection, await query_vectors(step))
+            if passages:
+                shortlist.append(passages)
+        # Give each search a chance to contribute before filling the remaining context.
+        ordered = [choices[0] for choices in shortlist]
+        ordered.extend(sorted((c for choices in shortlist for c in choices[1:]), key=lambda c: -c.score))
+        unique = {}
+        for chunk in ordered:
+            unique.setdefault(chunk.chunk_id, chunk)
+        ranked = list(unique.values())
+        searches = 1 + min(2, len(research_steps))
+        message = f"Searched {searches} question{'s' if searches != 1 else ''} using up to five passages and 1,700 context tokens."
+        if len(research_steps) > 2:
+            message += " The search budget limited coverage to the first two follow-up questions."
+        if len(shortlist) < searches:
+            message += " Some questions returned no authorized passages."
+        coverage = {"research_coverage": message}
+    if research_steps is None and ranked and ranked[0].score < -2.5:
         try:
             rewrite = await asyncio.to_thread(rewrite_query, query)
         except Exception as error:
@@ -668,7 +694,7 @@ async def run_text_pipeline(
             ranked = sorted(unique.values(), key=lambda c: -c.score)
 
     note = ""
-    if (not ranked or ranked[0].score < -6) and plan.ids and any(plan.filters) and not verify_claim:
+    if research_steps is None and (not ranked or ranked[0].score < -6) and plan.ids and any(plan.filters) and not verify_claim:
         # Keep the same topic, workspace, revision exclusions and grants.
         relaxed = Plan(topic_ids(query, rbac.index_scope), [None], "any", False)
         ranked = await ranked_search(query, relaxed, vectors)
@@ -679,21 +705,24 @@ async def run_text_pipeline(
             note = f"[System Note: Not found in requested version; showing matches from {label}]\n"
             metrics["resolved_version"] = label
 
-    top_rerank_score = ranked[0].score if ranked else None
+    top_rerank_score = max((chunk.score for chunk in ranked), default=None)
     metrics["top_rerank_score"] = top_rerank_score
     selected = best_five([c for c in ranked if c.score >= -6], plan.deep)
+    packing = {"context_tokens": 1700, "include_neighbors": False} if research_steps is not None else {}
     context_versions, reranked = await asyncio.gather(
-        authorize(selected), asyncio.to_thread(pack_context, rbac, selected, query),
+        authorize(selected), asyncio.to_thread(pack_context, rbac, selected, query, **packing),
     )
     reranked = [c for c in reranked if c.document_id in context_versions]
+    if coverage and (len(ranked) > len(selected) or any(c.prompt_text != c.text.strip() for c in reranked)):
+        coverage["research_coverage"] += " The passage budget limited the evidence included in the report."
     if not reranked:
         return dict(answer=NO_DOCUMENT_ANSWER, sources=[], model=DEFAULT_MODEL, has_answer=False,
                     unsupported_reason="no_authorized_passages", pipeline="text",
-                    context_document_versions={}, _top_rerank_score=top_rerank_score, _context_chunks=[])
+                    context_document_versions={}, _top_rerank_score=top_rerank_score, _context_chunks=[], **coverage)
 
     emit("context", context_versions)
     emit("progress", "generating")
-    deep = plan.deep and len({c.version for c in reranked}) > 1
+    deep = research_steps is None and plan.deep and len({c.version for c in reranked}) > 1
     first = True
 
     def stream_answer(text):
@@ -706,6 +735,7 @@ async def run_text_pipeline(
             generate_answer, query=query, chunks=reranked, verify_claim=verify_claim,
             think=deep, fallback_note=note,
             on_token=stream_answer,
+            **({"research": True} if research_steps is not None else {}),
         )
     except LLMModelUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
@@ -748,6 +778,7 @@ async def run_text_pipeline(
         '_top_rerank_score': top_rerank_score,
         **({"unsupported_reason": "model_returned_not_found"} if not cited.has_answer else {}),
         '_context_chunks': [chunk.model_dump() for chunk in reranked],
+        **coverage,
     }
 
 
@@ -1136,8 +1167,36 @@ async def answer_request(req, emit, metrics):
     return answer
 
 
+async def research_request(req, emit, metrics):
+    emit("progress", "research_plan")
+    scope, intent, vectors, steps = await asyncio.gather(
+        load_index_scope(req.token), asyncio.to_thread(resolve_version_filter, req.query),
+        query_vectors(req.query), asyncio.to_thread(research_subqueries, req.query),
+    )
+    rbac = RBACContext(
+        org_id=req.rbac.org_id, workspace_id=req.rbac.workspace_id,
+        department_id=req.rbac.department_id, department_ids=req.rbac.department_ids or [req.rbac.department_id],
+        role_id=req.rbac.role_id, is_owner=req.rbac.is_owner,
+        allowed_role_ids=req.rbac.allowed_role_ids or [req.rbac.role_id], index_scope=scope,
+    )
+    plan = await asyncio.to_thread(make_plan, rbac, intent, topic_ids(req.query, scope))
+    metrics["resolved_version"] = plan.resolved
+    result = await run_text_pipeline(req.query, rbac, req.token, plan=plan, vectors=vectors,
+                                     emit=emit, metrics=metrics, research_steps=steps)
+    return AskResponse(**result)
+
+
 @app.post('/ask', response_model=AskResponse)
 async def ask(req: AskRequest, _service_key: None = Depends(require_backend_service_key)):
+    return await _run_ask(req, answer_request)
+
+
+@app.post('/research', response_model=AskResponse)
+async def research(req: AskRequest, _service_key: None = Depends(require_backend_service_key)):
+    return await _run_ask(req, research_request)
+
+
+async def _run_ask(req, runner):
     if not req.token:
         raise HTTPException(401, "Authentication token is required")
     started = perf_counter()
@@ -1157,7 +1216,7 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
 
     async def execute():
         try:
-            result = await answer_request(req, emit, metrics)
+            result = await runner(req, emit, metrics)
             if (result.has_answer or result.conflict) and metrics["ttft_ms"] is None:
                 emit("context", result.context_document_versions)
                 emit("token", result.answer)

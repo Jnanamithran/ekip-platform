@@ -8,6 +8,7 @@ import logging
 import os
 import re
 
+import httpx
 import ollama
 
 from ingestion.sanitization import omit_model_directions
@@ -281,6 +282,7 @@ def generate_answer(
     fallback_note: str = "",
     think: bool = False,
     on_token=None,
+    research: bool = False,
 ) -> GenerationResult:
     context_chunks, excerpts = [], []
     for chunk in chunks[:MAX_CONTEXT_CHUNKS]:
@@ -311,9 +313,15 @@ def generate_answer(
 
     prompt_query = f"{fallback_note}{query}" if fallback_note else query
     prompt = _build_prompt(prompt_query, context_chunks, excerpts)
+    system = SYSTEM_PROMPT
+    if research:
+        system += (
+            "\nWrite a concise research report. Organize findings by the question's parts. "
+            "Cite each finding and state which parts lack evidence. Preserve dates and editions."
+        )
     response, model = _chat_with_fallback(
         model, messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": prompt},
         ],
         think=think, on_token=on_token,
@@ -543,6 +551,34 @@ def classify_query_route(
     except Exception:
         pass
     return "documents" if "documents" in routes else "sql"
+def research_subqueries(query: str, model: str = DEFAULT_MODEL) -> list[str]:
+    """Decompose a question into short retrieval queries, without accessing documents."""
+    try:
+        response, _ = _chat_with_fallback(
+            model,
+            messages=[
+                {"role": "system", "content": (
+                    "Decompose the supplied question into one to four distinct search questions. "
+                    "Preserve entities, dates and version intent. Do not answer or invent facts. "
+                    'Return only JSON with this shape: {"questions":["..."]}.'
+                )},
+                {"role": "user", "content": json.dumps({"question": query}, ensure_ascii=False)},
+            ],
+            format="json",
+            options={"num_predict": 180, "temperature": 0},
+            think=False,
+        )
+        questions = json.loads(response["message"]["content"])["questions"]
+    except (KeyError, TypeError, json.JSONDecodeError, LLMModelUnavailable, httpx.HTTPError, ollama.ResponseError):
+        questions = []
+    if not isinstance(questions, list) or not questions:
+        questions = re.split(r"\?\s+|\band\s+(?=what\b|how\b|which\b|when\b|who\b|why\b)", query, flags=re.I)
+    normalized = {
+        q.strip(): None for q in questions if isinstance(q, str) and 5 <= len(q.strip()) <= 240
+    }
+    return [q for q in normalized if q.casefold().rstrip("?") != query.casefold().rstrip("?")]
+
+
 def rewrite_query(query: str, model: str = DEFAULT_MODEL) -> str:
     """Return one short search rewrite without answering or adding new facts."""
     prompt = json.dumps({"query": query}, ensure_ascii=False)

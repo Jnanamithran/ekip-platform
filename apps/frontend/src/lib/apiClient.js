@@ -223,11 +223,15 @@ async function readAnswerEvents(res, onEvent) {
 }
 
 export async function askQuestion(query, requestId, conversationId, verifyClaim = false, options = {}) {
+    const { research = false, ...request } = options;
     return apiFetch('/ai/ask', {
-        ...options,
-        ...(options.onEvent && { headers: { ...options.headers, Accept: 'text/event-stream' } }),
+        ...request,
+        ...(request.onEvent && { headers: { ...request.headers, Accept: 'text/event-stream' } }),
         method: 'POST',
-        body: JSON.stringify({ query, request_id: requestId, conversation_id: conversationId, verify_claim: verifyClaim }),
+        body: JSON.stringify({
+            query, request_id: requestId, conversation_id: conversationId,
+            verify_claim: verifyClaim, ...(research && { research: true }),
+        }),
     });
 }
 

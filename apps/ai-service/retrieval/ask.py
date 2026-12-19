@@ -103,12 +103,12 @@ def best_five(ranked, compare):
     return sorted(selected, key=lambda c: -c.score)
 
 
-def pack_context(rbac, ranked, query):
-    neighbors = fetch_neighbors(rbac, ranked)
+def pack_context(rbac, ranked, query, *, context_tokens=2760, include_neighbors=True):
+    neighbors = fetch_neighbors(rbac, ranked) if include_neighbors else {}
     used = {c.chunk_id for c in ranked}
     # Leave room for source headers, user input, the system prefix and 512 output tokens.
     header_cost = sum(22 + len(tokens(c.filename)) for c in ranked)
-    available = max(0, min(2760 - header_cost, 3270 - len(tokens(query)) - header_cost))
+    available = max(0, min(context_tokens - header_cost, 3270 - len(tokens(query)) - header_cost))
     packed = []
     for index, chunk in enumerate(ranked):
         budget = max(0, available // (len(ranked) - index))

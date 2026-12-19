@@ -492,7 +492,8 @@ async function ask(req, res) {
   let failureMessage = 'Failed to start search';
   try {
     const rbac = { ...rbacFromReq(req), user_id: req.user.user_id };
-    const url = `${AI_SERVICE_URL}/ask`;
+    const research = req.body.research === true && req.body.verify_claim !== true;
+    const url = AI_SERVICE_URL + (research ? '/research' : '/ask');
     const requestId = req.body.request_id;
     if (typeof requestId !== 'string' || !/^[\w-]{1,100}$/.test(requestId)) {
       return res.status(400).json({ error: 'A valid request_id is required' });
@@ -662,7 +663,7 @@ async function ask(req, res) {
       ...(resp.data.unsupported_reason && { unsupported_reason: resp.data.unsupported_reason }),
       ...(conflict && { conflict }),
       ...(claimStatus && { claim_status: claimStatus }),
-      answer_summary: answerSummary,
+      answer_summary: [answerSummary, resp.data.research_coverage].filter(Boolean).join(' '),
     };
     if (streaming) {
       send('citations', result);
