@@ -99,6 +99,10 @@ model Document {
   chunk_count   Int                  @default(0)
   index_version String?
   version_number Int                 @default(1)
+  verified_at    DateTime?
+  review_by      DateTime?
+  verified_by    String?
+  verified_version Int?
   content_sha256 String?
   storage_key   String?
   uploaded_by   String
@@ -338,6 +342,9 @@ model AiAnswerHistory {
   workspace_id  String?
   created_at    DateTime @default(now())
   conversation  AiConversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+  verified_at   DateTime?
+  review_by     DateTime?
+  verified_by   String?
   evaluation_feedback AiEvaluationFeedback?
 
   @@index([user_id, created_at])

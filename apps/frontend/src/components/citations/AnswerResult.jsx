@@ -17,6 +17,7 @@ import Select from "../ui/Select";
 import Checkbox from "../ui/Checkbox";
 import StatusBanner from "../ui/StatusBanner";
 import CitationTab from "./CitationTab";
+import VerificationControl from "../documents/VerificationControl";
 import { rateAnswer, submitEvaluationFeedback } from "../../lib/apiClient";
 
 const CLAIM_META = {
@@ -236,6 +237,10 @@ export default function AnswerResult({
         </div>
       )}
 
+      {historyId && result.has_answer && sources.length > 0 && !result.sql && (
+        <VerificationControl key={historyId} path={"/knowledge/answers/" + encodeURIComponent(historyId) + "/verification"}
+          initial={result.verification} canVerify />
+      )}
       {historyId && !result.sql && (
         <div className="mt-4 border-t border-line pt-3">
           <div className="flex flex-wrap items-center gap-2" aria-label="Rate this answer">

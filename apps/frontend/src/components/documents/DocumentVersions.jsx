@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
-import { getDocumentVersions, setDocumentSupersedes } from "../../lib/apiClient";
+import { apiFetch, getDocumentVersions, setDocumentSupersedes } from "../../lib/apiClient";
+import VerificationControl from "./VerificationControl";
 import ModalBackdrop from "../motion/ModalBackdrop";
 import Button from "../ui/Button";
 import Select from "../ui/Select";
@@ -11,6 +12,16 @@ export default function DocumentVersions({ document, options, canEdit, onClose }
   const [error, setError] = useState("");
   const [target, setTarget] = useState("");
   const [saving, setSaving] = useState(false);
+  const [verification, setVerification] = useState(null);
+  const verificationPath = "/knowledge/documents/" + encodeURIComponent(document.id) + "/verification";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    apiFetch(verificationPath, { signal: controller.signal })
+      .then((data) => { if (!controller.signal.aborted) setVerification(data); })
+      .catch((failure) => { if (!controller.signal.aborted) setError(failure.message); });
+    return () => controller.abort();
+  }, [verificationPath]);
 
   useEffect(() => {
     let mounted = true;
@@ -100,6 +111,9 @@ export default function DocumentVersions({ document, options, canEdit, onClose }
             ))}
           </ol>
         )}
+
+        {verification && <VerificationControl key={document.id} path={verificationPath}
+          initial={verification} canVerify={verification.can_verify} />}
 
         {canEdit && versions?.length > 0 && (
           <form onSubmit={save} className="mt-4 flex flex-col gap-2.5 border-t border-line pt-4">
