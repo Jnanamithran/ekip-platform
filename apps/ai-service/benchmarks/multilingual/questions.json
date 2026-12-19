@@ -1,0 +1,36 @@
+{
+  "passages": [
+    {"id": "annual", "text": "Annual leave. Full-time staff receive 21 days of annual leave per year. Sick leave is recorded separately."},
+    {"id": "sick", "text": "Sick leave. Full-time staff receive 8 paid sick days annually. A medical certificate is needed after three consecutive sick days."},
+    {"id": "rollover", "text": "Vacation carryover. At the end of the year, employees can carry up to 4 unused annual leave days into the next year."},
+    {"id": "stipend", "text": "Remote Work Policy. വീട്ടിൽ നിന്ന് ജോലി ചെയ്യുന്നവർക്ക് ഹോം ഓഫീസ് ഉപകരണങ്ങൾക്കായി മാസം 3500 രൂപ ലഭിക്കും. യാത്രാച്ചെലവ് ഇതിൽ ഉൾപ്പെടില്ല."},
+    {"id": "hours", "text": "ജോലി സമയം. വിദൂരമായി ജോലി ചെയ്യുന്ന ടീമിന്റെ പൊതുവായ സമയം രാവിലെ 11 മുതൽ വൈകുന്നേരം 3 വരെയാണ്."},
+    {"id": "internet", "text": "ഇന്റർനെറ്റ് ചെലവ്. വീട്ടിലെ ഇന്റർനെറ്റ് ബില്ലിന് പ്രതിമാസം 750 രൂപ വരെ തിരികെ നൽകും. അപേക്ഷയോടൊപ്പം ബിൽ നൽകണം."},
+    {"id": "invoice", "text": "വിതരണക്കാരുടെ ഇൻവോയ്സ്. ഇൻവോയ്സ് ലഭിച്ച് 30 ദിവസത്തിനകം അക്കൗണ്ട്സ് വിഭാഗം പണം നൽകും."},
+    {"id": "travel", "text": "Travel expenses. Submit the expense claim within 14 calendar days of returning from a work trip. Attach receipts."},
+    {"id": "training", "text": "Training budget. Each employee can claim up to ₹9,000 per fiscal year for job-related courses. Manager approval is required."},
+    {"id": "office", "text": "കൊച്ചി ഓഫീസ്. സെപ്റ്റംബർ 12-ന് പുതിയ കെട്ടിടത്തിലേക്ക് മാറും. പഴയ ഓഫീസിലെ അവസാന പ്രവൃത്തി ദിവസം സെപ്റ്റംബർ 10 ആണ്."},
+    {"id": "parking", "text": "കൊച്ചി ഓഫീസ് പാർക്കിങ്. വാഹന പ്രവേശന കാർഡിന് ഓഫീസ് മാനേജറുടെ അനുമതി വേണം. മാറ്റത്തിനുള്ള തീയതികൾ ഓഫീസ് അറിയിപ്പിലുണ്ട്."},
+    {"id": "onboarding", "text": "Onboarding handbook. New starters collect an access card from reception on their first day. The card is used to enter the office."}
+  ],
+  "questions": [
+    {"id": "en1", "language": "en", "gold": "annual", "text": "What is the yearly vacation entitlement for full-time employees?"},
+    {"id": "en2", "language": "en", "gold": "travel", "text": "How soon after I get back from a business trip do I have to file my claim?"},
+    {"id": "en3", "language": "en", "gold": "invoice", "text": "How many days does Accounts have to pay a supplier invoice?"},
+    {"id": "en4", "language": "en", "gold": "office", "text": "What date will the Kochi office relocate to the new building?"},
+    {"id": "en5", "language": "en", "gold": "hours", "text": "What are the shared working hours for the remote team?"},
+    {"id": "en6", "language": "en", "gold": "onboarding", "text": "Where do new employees pick up their building access card?"},
+    {"id": "ml1", "language": "ml", "gold": "stipend", "text": "വീട്ടിൽ ജോലി ചെയ്യാൻ ആവശ്യമായ ഉപകരണങ്ങൾ വാങ്ങുന്നതിന് എത്ര രൂപ കിട്ടും?"},
+    {"id": "ml2", "language": "ml", "gold": "sick", "text": "അസുഖം വന്നാൽ വേതനത്തോടുകൂടിയ അവധി എത്ര ദിവസം ലഭിക്കും?"},
+    {"id": "ml3", "language": "ml", "gold": "internet", "text": "വീട്ടിലെ നെറ്റ് ബില്ലിൽ കമ്പനി എത്ര രൂപ തിരികെ നൽകും?"},
+    {"id": "ml4", "language": "ml", "gold": "training", "text": "ജോലിയുമായി ബന്ധപ്പെട്ട പഠന കോഴ്സുകൾക്ക് വർഷം എത്ര തുക അനുവദിക്കും?"},
+    {"id": "ml5", "language": "ml", "gold": "rollover", "text": "ഉപയോഗിക്കാത്ത അവധി ദിവസങ്ങളിൽ എത്രയെണ്ണം അടുത്ത വർഷത്തേക്ക് മാറ്റിവയ്ക്കാം?"},
+    {"id": "ml6", "language": "ml", "gold": "parking", "text": "കൊച്ചിയിലെ വാഹന പ്രവേശന കാർഡ് ലഭിക്കാൻ ആരുടെ അനുമതി വേണം?"},
+    {"id": "mix1", "language": "ml-en", "gold": "stipend", "text": "Remote Work Policy പ്രകാരം home-office equipment വാങ്ങാൻ monthly stipend എത്രയാണ്?"},
+    {"id": "mix2", "language": "ml-en", "gold": "invoice", "text": "Supplier invoice ലഭിച്ചാൽ Accounts payment എത്ര ദിവസത്തിനകം ചെയ്യും?"},
+    {"id": "mix3", "language": "ml-en", "gold": "hours", "text": "Remote team-ന്റെ common working hours എപ്പോഴാണ്?"},
+    {"id": "mix4", "language": "ml-en", "gold": "training", "text": "Job-related courses-നുള്ള yearly training budget എത്രയാണ്?"},
+    {"id": "mix5", "language": "ml-en", "gold": "rollover", "text": "Annual leave carry over ചെയ്യാൻ maximum എത്ര days അനുവദിക്കും?"},
+    {"id": "mix6", "language": "ml-en", "gold": "internet", "text": "Home internet bill reimburse ചെയ്യാൻ maximum amount എത്രയാണ്?"}
+  ]
+}

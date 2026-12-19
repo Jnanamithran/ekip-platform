@@ -1,0 +1,1912 @@
+{
+  "fixture_sha256": "61ac4bf02758a602493a232ca6c9a5b2f34538940885b1a9120052a2ccb1079d",
+  "platform": "Windows-10-10.0.26300-SP0",
+  "torch": "2.14.1+cpu",
+  "gpu": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 6144 MiB",
+  "devices": [
+    "cpu"
+  ],
+  "torch_vram_bytes": 0,
+  "threads": 4,
+  "candidate_k": 5,
+  "model_snapshots": {
+    "BAAI/bge-small-en-v1.5": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+    "cross-encoder/ms-marco-MiniLM-L-6-v2": "233902d25c440f23af6f7d6e94d2946bac0bee0a",
+    "intfloat/multilingual-e5-small": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+    "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1": "1427fd652930e4ba29e8149678df786c240d8825"
+  },
+  "results": [
+    {
+      "embedding": "BAAI/bge-small-en-v1.5",
+      "reranker": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+      "indexing_ms": 132.43,
+      "scores": {
+        "en": {
+          "questions": 6,
+          "candidate_recall": 0.5,
+          "hit_at_1": 0.3333,
+          "hit_at_3": 0.5,
+          "mrr": 0.4167,
+          "median_query_ms": 70.14
+        },
+        "ml": {
+          "questions": 6,
+          "candidate_recall": 0.3333,
+          "hit_at_1": 0.1667,
+          "hit_at_3": 0.1667,
+          "mrr": 0.2083,
+          "median_query_ms": 53.02
+        },
+        "ml-en": {
+          "questions": 6,
+          "candidate_recall": 0.6667,
+          "hit_at_1": 0.6667,
+          "hit_at_3": 0.6667,
+          "mrr": 0.6667,
+          "median_query_ms": 59.75
+        },
+        "all": {
+          "questions": 18,
+          "candidate_recall": 0.5,
+          "hit_at_1": 0.3889,
+          "hit_at_3": 0.4444,
+          "mrr": 0.4306,
+          "median_query_ms": 58.81
+        }
+      },
+      "cases": [
+        {
+          "id": "en1",
+          "language": "en",
+          "gold": "annual",
+          "candidates": [
+            "rollover",
+            "annual",
+            "sick",
+            "stipend",
+            "travel"
+          ],
+          "ranked": [
+            "rollover",
+            "annual",
+            "sick",
+            "travel",
+            "stipend"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.5,
+          "query_ms": 74.92
+        },
+        {
+          "id": "en2",
+          "language": "en",
+          "gold": "travel",
+          "candidates": [
+            "travel",
+            "rollover",
+            "stipend",
+            "training",
+            "annual"
+          ],
+          "ranked": [
+            "travel",
+            "rollover",
+            "training",
+            "stipend",
+            "annual"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 65.91
+        },
+        {
+          "id": "en3",
+          "language": "en",
+          "gold": "invoice",
+          "candidates": [
+            "travel",
+            "sick",
+            "training",
+            "rollover",
+            "annual"
+          ],
+          "ranked": [
+            "travel",
+            "sick",
+            "annual",
+            "rollover",
+            "training"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 65.5
+        },
+        {
+          "id": "en4",
+          "language": "en",
+          "gold": "office",
+          "candidates": [
+            "stipend",
+            "internet",
+            "invoice",
+            "onboarding",
+            "parking"
+          ],
+          "ranked": [
+            "invoice",
+            "internet",
+            "parking",
+            "stipend",
+            "onboarding"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 74.37
+        },
+        {
+          "id": "en5",
+          "language": "en",
+          "gold": "hours",
+          "candidates": [
+            "stipend",
+            "annual",
+            "sick",
+            "rollover",
+            "onboarding"
+          ],
+          "ranked": [
+            "stipend",
+            "annual",
+            "sick",
+            "rollover",
+            "onboarding"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 102.02
+        },
+        {
+          "id": "en6",
+          "language": "en",
+          "gold": "onboarding",
+          "candidates": [
+            "onboarding",
+            "stipend",
+            "rollover",
+            "training",
+            "sick"
+          ],
+          "ranked": [
+            "onboarding",
+            "rollover",
+            "stipend",
+            "training",
+            "sick"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 52.18
+        },
+        {
+          "id": "ml1",
+          "language": "ml",
+          "gold": "stipend",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "parking",
+            "office",
+            "hours",
+            "internet",
+            "invoice"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 60.0
+        },
+        {
+          "id": "ml2",
+          "language": "ml",
+          "gold": "sick",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "parking",
+            "hours",
+            "office",
+            "internet",
+            "invoice"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 54.12
+        },
+        {
+          "id": "ml3",
+          "language": "ml",
+          "gold": "internet",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "parking",
+            "hours",
+            "office",
+            "internet",
+            "invoice"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.25,
+          "query_ms": 48.18
+        },
+        {
+          "id": "ml4",
+          "language": "ml",
+          "gold": "training",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "parking",
+            "hours",
+            "office",
+            "internet",
+            "invoice"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 52.41
+        },
+        {
+          "id": "ml5",
+          "language": "ml",
+          "gold": "rollover",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "parking",
+            "hours",
+            "office",
+            "internet",
+            "invoice"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 50.76
+        },
+        {
+          "id": "ml6",
+          "language": "ml",
+          "gold": "parking",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "parking",
+            "hours",
+            "office",
+            "internet",
+            "invoice"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 53.63
+        },
+        {
+          "id": "mix1",
+          "language": "ml-en",
+          "gold": "stipend",
+          "candidates": [
+            "stipend",
+            "onboarding",
+            "annual",
+            "sick",
+            "rollover"
+          ],
+          "ranked": [
+            "stipend",
+            "annual",
+            "rollover",
+            "sick",
+            "onboarding"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 66.86
+        },
+        {
+          "id": "mix2",
+          "language": "ml-en",
+          "gold": "invoice",
+          "candidates": [
+            "internet",
+            "parking",
+            "office",
+            "stipend",
+            "hours"
+          ],
+          "ranked": [
+            "parking",
+            "internet",
+            "office",
+            "hours",
+            "stipend"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 53.73
+        },
+        {
+          "id": "mix3",
+          "language": "ml-en",
+          "gold": "hours",
+          "candidates": [
+            "stipend",
+            "annual",
+            "sick",
+            "rollover",
+            "onboarding"
+          ],
+          "ranked": [
+            "stipend",
+            "annual",
+            "onboarding",
+            "sick",
+            "rollover"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 48.59
+        },
+        {
+          "id": "mix4",
+          "language": "ml-en",
+          "gold": "training",
+          "candidates": [
+            "training",
+            "stipend",
+            "rollover",
+            "annual",
+            "travel"
+          ],
+          "ranked": [
+            "training",
+            "stipend",
+            "annual",
+            "rollover",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 61.88
+        },
+        {
+          "id": "mix5",
+          "language": "ml-en",
+          "gold": "rollover",
+          "candidates": [
+            "rollover",
+            "annual",
+            "sick",
+            "travel",
+            "stipend"
+          ],
+          "ranked": [
+            "rollover",
+            "annual",
+            "sick",
+            "stipend",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 62.12
+        },
+        {
+          "id": "mix6",
+          "language": "ml-en",
+          "gold": "internet",
+          "candidates": [
+            "stipend",
+            "travel",
+            "internet",
+            "training",
+            "office"
+          ],
+          "ranked": [
+            "internet",
+            "office",
+            "stipend",
+            "training",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 57.62
+        }
+      ]
+    },
+    {
+      "embedding": "BAAI/bge-small-en-v1.5",
+      "reranker": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+      "indexing_ms": 97.63,
+      "scores": {
+        "en": {
+          "questions": 6,
+          "candidate_recall": 0.5,
+          "hit_at_1": 0.5,
+          "hit_at_3": 0.5,
+          "mrr": 0.5,
+          "median_query_ms": 95.91
+        },
+        "ml": {
+          "questions": 6,
+          "candidate_recall": 0.3333,
+          "hit_at_1": 0.3333,
+          "hit_at_3": 0.3333,
+          "mrr": 0.3333,
+          "median_query_ms": 103.03
+        },
+        "ml-en": {
+          "questions": 6,
+          "candidate_recall": 0.6667,
+          "hit_at_1": 0.6667,
+          "hit_at_3": 0.6667,
+          "mrr": 0.6667,
+          "median_query_ms": 121.55
+        },
+        "all": {
+          "questions": 18,
+          "candidate_recall": 0.5,
+          "hit_at_1": 0.5,
+          "hit_at_3": 0.5,
+          "mrr": 0.5,
+          "median_query_ms": 99.62
+        }
+      },
+      "cases": [
+        {
+          "id": "en1",
+          "language": "en",
+          "gold": "annual",
+          "candidates": [
+            "rollover",
+            "annual",
+            "sick",
+            "stipend",
+            "travel"
+          ],
+          "ranked": [
+            "annual",
+            "sick",
+            "rollover",
+            "travel",
+            "stipend"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 96.17
+        },
+        {
+          "id": "en2",
+          "language": "en",
+          "gold": "travel",
+          "candidates": [
+            "travel",
+            "rollover",
+            "stipend",
+            "training",
+            "annual"
+          ],
+          "ranked": [
+            "travel",
+            "annual",
+            "rollover",
+            "training",
+            "stipend"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 95.65
+        },
+        {
+          "id": "en3",
+          "language": "en",
+          "gold": "invoice",
+          "candidates": [
+            "travel",
+            "sick",
+            "training",
+            "rollover",
+            "annual"
+          ],
+          "ranked": [
+            "travel",
+            "annual",
+            "rollover",
+            "sick",
+            "training"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 83.62
+        },
+        {
+          "id": "en4",
+          "language": "en",
+          "gold": "office",
+          "candidates": [
+            "stipend",
+            "internet",
+            "invoice",
+            "onboarding",
+            "parking"
+          ],
+          "ranked": [
+            "parking",
+            "invoice",
+            "onboarding",
+            "internet",
+            "stipend"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 96.33
+        },
+        {
+          "id": "en5",
+          "language": "en",
+          "gold": "hours",
+          "candidates": [
+            "stipend",
+            "annual",
+            "sick",
+            "rollover",
+            "onboarding"
+          ],
+          "ranked": [
+            "annual",
+            "sick",
+            "rollover",
+            "stipend",
+            "onboarding"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 101.88
+        },
+        {
+          "id": "en6",
+          "language": "en",
+          "gold": "onboarding",
+          "candidates": [
+            "onboarding",
+            "stipend",
+            "rollover",
+            "training",
+            "sick"
+          ],
+          "ranked": [
+            "onboarding",
+            "rollover",
+            "sick",
+            "stipend",
+            "training"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 94.0
+        },
+        {
+          "id": "ml1",
+          "language": "ml",
+          "gold": "stipend",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "internet",
+            "invoice",
+            "hours",
+            "parking",
+            "office"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 91.33
+        },
+        {
+          "id": "ml2",
+          "language": "ml",
+          "gold": "sick",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "invoice",
+            "hours",
+            "office",
+            "internet",
+            "parking"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 95.79
+        },
+        {
+          "id": "ml3",
+          "language": "ml",
+          "gold": "internet",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "internet",
+            "invoice",
+            "hours",
+            "office",
+            "parking"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 90.67
+        },
+        {
+          "id": "ml4",
+          "language": "ml",
+          "gold": "training",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "internet",
+            "invoice",
+            "hours",
+            "parking",
+            "office"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 110.28
+        },
+        {
+          "id": "ml5",
+          "language": "ml",
+          "gold": "rollover",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "invoice",
+            "hours",
+            "internet",
+            "office",
+            "parking"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 112.83
+        },
+        {
+          "id": "ml6",
+          "language": "ml",
+          "gold": "parking",
+          "candidates": [
+            "parking",
+            "hours",
+            "invoice",
+            "office",
+            "internet"
+          ],
+          "ranked": [
+            "parking",
+            "invoice",
+            "hours",
+            "internet",
+            "office"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 129.83
+        },
+        {
+          "id": "mix1",
+          "language": "ml-en",
+          "gold": "stipend",
+          "candidates": [
+            "stipend",
+            "onboarding",
+            "annual",
+            "sick",
+            "rollover"
+          ],
+          "ranked": [
+            "stipend",
+            "annual",
+            "sick",
+            "rollover",
+            "onboarding"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 118.18
+        },
+        {
+          "id": "mix2",
+          "language": "ml-en",
+          "gold": "invoice",
+          "candidates": [
+            "internet",
+            "parking",
+            "office",
+            "stipend",
+            "hours"
+          ],
+          "ranked": [
+            "hours",
+            "internet",
+            "office",
+            "stipend",
+            "parking"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 124.92
+        },
+        {
+          "id": "mix3",
+          "language": "ml-en",
+          "gold": "hours",
+          "candidates": [
+            "stipend",
+            "annual",
+            "sick",
+            "rollover",
+            "onboarding"
+          ],
+          "ranked": [
+            "annual",
+            "sick",
+            "rollover",
+            "onboarding",
+            "stipend"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 0,
+          "reciprocal_rank": 0,
+          "query_ms": 97.37
+        },
+        {
+          "id": "mix4",
+          "language": "ml-en",
+          "gold": "training",
+          "candidates": [
+            "training",
+            "stipend",
+            "rollover",
+            "annual",
+            "travel"
+          ],
+          "ranked": [
+            "training",
+            "stipend",
+            "annual",
+            "rollover",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 116.16
+        },
+        {
+          "id": "mix5",
+          "language": "ml-en",
+          "gold": "rollover",
+          "candidates": [
+            "rollover",
+            "annual",
+            "sick",
+            "travel",
+            "stipend"
+          ],
+          "ranked": [
+            "rollover",
+            "annual",
+            "sick",
+            "travel",
+            "stipend"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 153.91
+        },
+        {
+          "id": "mix6",
+          "language": "ml-en",
+          "gold": "internet",
+          "candidates": [
+            "stipend",
+            "travel",
+            "internet",
+            "training",
+            "office"
+          ],
+          "ranked": [
+            "internet",
+            "training",
+            "stipend",
+            "travel",
+            "office"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 130.64
+        }
+      ]
+    },
+    {
+      "embedding": "intfloat/multilingual-e5-small",
+      "reranker": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+      "indexing_ms": 152.72,
+      "scores": {
+        "en": {
+          "questions": 6,
+          "candidate_recall": 1,
+          "hit_at_1": 0.5,
+          "hit_at_3": 0.8333,
+          "mrr": 0.7,
+          "median_query_ms": 61.6
+        },
+        "ml": {
+          "questions": 6,
+          "candidate_recall": 1,
+          "hit_at_1": 0.1667,
+          "hit_at_3": 0.5,
+          "mrr": 0.4222,
+          "median_query_ms": 61.22
+        },
+        "ml-en": {
+          "questions": 6,
+          "candidate_recall": 1,
+          "hit_at_1": 0.6667,
+          "hit_at_3": 1,
+          "mrr": 0.8056,
+          "median_query_ms": 62.2
+        },
+        "all": {
+          "questions": 18,
+          "candidate_recall": 1,
+          "hit_at_1": 0.4444,
+          "hit_at_3": 0.7778,
+          "mrr": 0.6426,
+          "median_query_ms": 61.69
+        }
+      },
+      "cases": [
+        {
+          "id": "en1",
+          "language": "en",
+          "gold": "annual",
+          "candidates": [
+            "rollover",
+            "annual",
+            "sick",
+            "travel",
+            "training"
+          ],
+          "ranked": [
+            "rollover",
+            "annual",
+            "sick",
+            "training",
+            "travel"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.5,
+          "query_ms": 63.72
+        },
+        {
+          "id": "en2",
+          "language": "en",
+          "gold": "travel",
+          "candidates": [
+            "travel",
+            "rollover",
+            "sick",
+            "training",
+            "annual"
+          ],
+          "ranked": [
+            "travel",
+            "rollover",
+            "training",
+            "sick",
+            "annual"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 72.56
+        },
+        {
+          "id": "en3",
+          "language": "en",
+          "gold": "invoice",
+          "candidates": [
+            "invoice",
+            "travel",
+            "rollover",
+            "sick",
+            "annual"
+          ],
+          "ranked": [
+            "travel",
+            "sick",
+            "annual",
+            "rollover",
+            "invoice"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.2,
+          "query_ms": 59.66
+        },
+        {
+          "id": "en4",
+          "language": "en",
+          "gold": "office",
+          "candidates": [
+            "office",
+            "parking",
+            "onboarding",
+            "internet",
+            "stipend"
+          ],
+          "ranked": [
+            "office",
+            "internet",
+            "parking",
+            "stipend",
+            "onboarding"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 61.61
+        },
+        {
+          "id": "en5",
+          "language": "en",
+          "gold": "hours",
+          "candidates": [
+            "hours",
+            "stipend",
+            "annual",
+            "rollover",
+            "travel"
+          ],
+          "ranked": [
+            "stipend",
+            "hours",
+            "annual",
+            "rollover",
+            "travel"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.5,
+          "query_ms": 54.19
+        },
+        {
+          "id": "en6",
+          "language": "en",
+          "gold": "onboarding",
+          "candidates": [
+            "onboarding",
+            "parking",
+            "stipend",
+            "rollover",
+            "training"
+          ],
+          "ranked": [
+            "onboarding",
+            "parking",
+            "rollover",
+            "stipend",
+            "training"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 61.59
+        },
+        {
+          "id": "ml1",
+          "language": "ml",
+          "gold": "stipend",
+          "candidates": [
+            "stipend",
+            "internet",
+            "training",
+            "hours",
+            "invoice"
+          ],
+          "ranked": [
+            "hours",
+            "internet",
+            "invoice",
+            "stipend",
+            "training"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.25,
+          "query_ms": 61.89
+        },
+        {
+          "id": "ml2",
+          "language": "ml",
+          "gold": "sick",
+          "candidates": [
+            "travel",
+            "rollover",
+            "annual",
+            "sick",
+            "invoice"
+          ],
+          "ranked": [
+            "invoice",
+            "rollover",
+            "sick",
+            "annual",
+            "travel"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.3333333333333333,
+          "query_ms": 64.71
+        },
+        {
+          "id": "ml3",
+          "language": "ml",
+          "gold": "internet",
+          "candidates": [
+            "internet",
+            "stipend",
+            "invoice",
+            "travel",
+            "hours"
+          ],
+          "ranked": [
+            "hours",
+            "internet",
+            "invoice",
+            "stipend",
+            "travel"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.5,
+          "query_ms": 56.06
+        },
+        {
+          "id": "ml4",
+          "language": "ml",
+          "gold": "training",
+          "candidates": [
+            "training",
+            "stipend",
+            "internet",
+            "annual",
+            "travel"
+          ],
+          "ranked": [
+            "internet",
+            "stipend",
+            "annual",
+            "travel",
+            "training"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.2,
+          "query_ms": 67.1
+        },
+        {
+          "id": "ml5",
+          "language": "ml",
+          "gold": "rollover",
+          "candidates": [
+            "rollover",
+            "stipend",
+            "travel",
+            "hours",
+            "internet"
+          ],
+          "ranked": [
+            "hours",
+            "internet",
+            "stipend",
+            "rollover",
+            "travel"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 0,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.25,
+          "query_ms": 60.55
+        },
+        {
+          "id": "ml6",
+          "language": "ml",
+          "gold": "parking",
+          "candidates": [
+            "parking",
+            "office",
+            "invoice",
+            "onboarding",
+            "internet"
+          ],
+          "ranked": [
+            "parking",
+            "office",
+            "internet",
+            "invoice",
+            "onboarding"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 58.34
+        },
+        {
+          "id": "mix1",
+          "language": "ml-en",
+          "gold": "stipend",
+          "candidates": [
+            "stipend",
+            "internet",
+            "training",
+            "travel",
+            "invoice"
+          ],
+          "ranked": [
+            "stipend",
+            "internet",
+            "invoice",
+            "training",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 67.46
+        },
+        {
+          "id": "mix2",
+          "language": "ml-en",
+          "gold": "invoice",
+          "candidates": [
+            "invoice",
+            "travel",
+            "internet",
+            "rollover",
+            "hours"
+          ],
+          "ranked": [
+            "internet",
+            "hours",
+            "invoice",
+            "travel",
+            "rollover"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.3333333333333333,
+          "query_ms": 60.87
+        },
+        {
+          "id": "mix3",
+          "language": "ml-en",
+          "gold": "hours",
+          "candidates": [
+            "hours",
+            "stipend",
+            "internet",
+            "office",
+            "annual"
+          ],
+          "ranked": [
+            "stipend",
+            "hours",
+            "office",
+            "internet",
+            "annual"
+          ],
+          "hit_at_1": 0,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 0.5,
+          "query_ms": 60.83
+        },
+        {
+          "id": "mix4",
+          "language": "ml-en",
+          "gold": "training",
+          "candidates": [
+            "training",
+            "internet",
+            "stipend",
+            "hours",
+            "annual"
+          ],
+          "ranked": [
+            "training",
+            "internet",
+            "hours",
+            "stipend",
+            "annual"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 61.77
+        },
+        {
+          "id": "mix5",
+          "language": "ml-en",
+          "gold": "rollover",
+          "candidates": [
+            "rollover",
+            "annual",
+            "sick",
+            "hours",
+            "invoice"
+          ],
+          "ranked": [
+            "rollover",
+            "annual",
+            "invoice",
+            "hours",
+            "sick"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 62.64
+        },
+        {
+          "id": "mix6",
+          "language": "ml-en",
+          "gold": "internet",
+          "candidates": [
+            "internet",
+            "stipend",
+            "travel",
+            "invoice",
+            "training"
+          ],
+          "ranked": [
+            "internet",
+            "invoice",
+            "stipend",
+            "training",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 63.18
+        }
+      ]
+    },
+    {
+      "embedding": "intfloat/multilingual-e5-small",
+      "reranker": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+      "indexing_ms": 129.47,
+      "scores": {
+        "en": {
+          "questions": 6,
+          "candidate_recall": 1,
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "mrr": 1.0,
+          "median_query_ms": 108.96
+        },
+        "ml": {
+          "questions": 6,
+          "candidate_recall": 1,
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "mrr": 1.0,
+          "median_query_ms": 110.58
+        },
+        "ml-en": {
+          "questions": 6,
+          "candidate_recall": 1,
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "mrr": 1.0,
+          "median_query_ms": 106.35
+        },
+        "all": {
+          "questions": 18,
+          "candidate_recall": 1,
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "mrr": 1.0,
+          "median_query_ms": 106.35
+        }
+      },
+      "cases": [
+        {
+          "id": "en1",
+          "language": "en",
+          "gold": "annual",
+          "candidates": [
+            "rollover",
+            "annual",
+            "sick",
+            "travel",
+            "training"
+          ],
+          "ranked": [
+            "annual",
+            "sick",
+            "rollover",
+            "travel",
+            "training"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 99.63
+        },
+        {
+          "id": "en2",
+          "language": "en",
+          "gold": "travel",
+          "candidates": [
+            "travel",
+            "rollover",
+            "sick",
+            "training",
+            "annual"
+          ],
+          "ranked": [
+            "travel",
+            "annual",
+            "rollover",
+            "sick",
+            "training"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 112.61
+        },
+        {
+          "id": "en3",
+          "language": "en",
+          "gold": "invoice",
+          "candidates": [
+            "invoice",
+            "travel",
+            "rollover",
+            "sick",
+            "annual"
+          ],
+          "ranked": [
+            "invoice",
+            "travel",
+            "annual",
+            "rollover",
+            "sick"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 105.31
+        },
+        {
+          "id": "en4",
+          "language": "en",
+          "gold": "office",
+          "candidates": [
+            "office",
+            "parking",
+            "onboarding",
+            "internet",
+            "stipend"
+          ],
+          "ranked": [
+            "office",
+            "parking",
+            "onboarding",
+            "internet",
+            "stipend"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 114.39
+        },
+        {
+          "id": "en5",
+          "language": "en",
+          "gold": "hours",
+          "candidates": [
+            "hours",
+            "stipend",
+            "annual",
+            "rollover",
+            "travel"
+          ],
+          "ranked": [
+            "hours",
+            "annual",
+            "rollover",
+            "stipend",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 114.1
+        },
+        {
+          "id": "en6",
+          "language": "en",
+          "gold": "onboarding",
+          "candidates": [
+            "onboarding",
+            "parking",
+            "stipend",
+            "rollover",
+            "training"
+          ],
+          "ranked": [
+            "onboarding",
+            "parking",
+            "rollover",
+            "stipend",
+            "training"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 101.93
+        },
+        {
+          "id": "ml1",
+          "language": "ml",
+          "gold": "stipend",
+          "candidates": [
+            "stipend",
+            "internet",
+            "training",
+            "hours",
+            "invoice"
+          ],
+          "ranked": [
+            "stipend",
+            "internet",
+            "training",
+            "invoice",
+            "hours"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 118.68
+        },
+        {
+          "id": "ml2",
+          "language": "ml",
+          "gold": "sick",
+          "candidates": [
+            "travel",
+            "rollover",
+            "annual",
+            "sick",
+            "invoice"
+          ],
+          "ranked": [
+            "sick",
+            "annual",
+            "rollover",
+            "invoice",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 98.09
+        },
+        {
+          "id": "ml3",
+          "language": "ml",
+          "gold": "internet",
+          "candidates": [
+            "internet",
+            "stipend",
+            "invoice",
+            "travel",
+            "hours"
+          ],
+          "ranked": [
+            "internet",
+            "stipend",
+            "invoice",
+            "travel",
+            "hours"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 102.48
+        },
+        {
+          "id": "ml4",
+          "language": "ml",
+          "gold": "training",
+          "candidates": [
+            "training",
+            "stipend",
+            "internet",
+            "annual",
+            "travel"
+          ],
+          "ranked": [
+            "training",
+            "internet",
+            "annual",
+            "stipend",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 96.57
+        },
+        {
+          "id": "ml5",
+          "language": "ml",
+          "gold": "rollover",
+          "candidates": [
+            "rollover",
+            "stipend",
+            "travel",
+            "hours",
+            "internet"
+          ],
+          "ranked": [
+            "rollover",
+            "travel",
+            "hours",
+            "internet",
+            "stipend"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 124.24
+        },
+        {
+          "id": "ml6",
+          "language": "ml",
+          "gold": "parking",
+          "candidates": [
+            "parking",
+            "office",
+            "invoice",
+            "onboarding",
+            "internet"
+          ],
+          "ranked": [
+            "parking",
+            "invoice",
+            "onboarding",
+            "internet",
+            "office"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 122.01
+        },
+        {
+          "id": "mix1",
+          "language": "ml-en",
+          "gold": "stipend",
+          "candidates": [
+            "stipend",
+            "internet",
+            "training",
+            "travel",
+            "invoice"
+          ],
+          "ranked": [
+            "stipend",
+            "internet",
+            "training",
+            "invoice",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 105.72
+        },
+        {
+          "id": "mix2",
+          "language": "ml-en",
+          "gold": "invoice",
+          "candidates": [
+            "invoice",
+            "travel",
+            "internet",
+            "rollover",
+            "hours"
+          ],
+          "ranked": [
+            "invoice",
+            "travel",
+            "rollover",
+            "hours",
+            "internet"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 121.04
+        },
+        {
+          "id": "mix3",
+          "language": "ml-en",
+          "gold": "hours",
+          "candidates": [
+            "hours",
+            "stipend",
+            "internet",
+            "office",
+            "annual"
+          ],
+          "ranked": [
+            "hours",
+            "annual",
+            "office",
+            "stipend",
+            "internet"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 98.86
+        },
+        {
+          "id": "mix4",
+          "language": "ml-en",
+          "gold": "training",
+          "candidates": [
+            "training",
+            "internet",
+            "stipend",
+            "hours",
+            "annual"
+          ],
+          "ranked": [
+            "training",
+            "internet",
+            "stipend",
+            "annual",
+            "hours"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 112.91
+        },
+        {
+          "id": "mix5",
+          "language": "ml-en",
+          "gold": "rollover",
+          "candidates": [
+            "rollover",
+            "annual",
+            "sick",
+            "hours",
+            "invoice"
+          ],
+          "ranked": [
+            "rollover",
+            "annual",
+            "invoice",
+            "sick",
+            "hours"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 103.76
+        },
+        {
+          "id": "mix6",
+          "language": "ml-en",
+          "gold": "internet",
+          "candidates": [
+            "internet",
+            "stipend",
+            "travel",
+            "invoice",
+            "training"
+          ],
+          "ranked": [
+            "internet",
+            "training",
+            "stipend",
+            "invoice",
+            "travel"
+          ],
+          "hit_at_1": 1,
+          "hit_at_3": 1,
+          "candidate_recall": 1,
+          "reciprocal_rank": 1.0,
+          "query_ms": 106.98
+        }
+      ]
+    }
+  ]
+}
