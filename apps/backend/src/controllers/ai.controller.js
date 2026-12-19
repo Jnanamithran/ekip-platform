@@ -642,6 +642,7 @@ async function ask(req, res) {
         sources,
         model: resp.data.model,
         has_answer: resp.data.has_answer,
+        conflict,
         org_id: req.user.org_id ?? null,
         workspace_id: req.user.workspace_id ?? null,
       },

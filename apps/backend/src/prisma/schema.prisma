@@ -335,6 +335,7 @@ model AiAnswerHistory {
   sources       Json
   model         String
   has_answer    Boolean
+  conflict      Boolean  @default(false)
   rating        String?
   sql           String?
   sql_result    Json?
