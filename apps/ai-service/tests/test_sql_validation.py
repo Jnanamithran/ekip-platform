@@ -181,6 +181,7 @@ def allowed_schema():
     'WITH selected(reference) AS (SELECT id FROM orders) SELECT reference FROM selected',
     'WITH orders AS (SELECT name FROM customers) SELECT name FROM orders',
     'SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM customers c WHERE c.id = o.customer_id)',
+    'SELECT (SELECT COUNT(*) FROM customers) AS customer_count',
     'SELECT "Gross Total" FROM "Sales Reports"."Daily Totals"',
 ])
 def test_allows_queries_with_only_allowed_references(sql, allowed_schema):
@@ -214,6 +215,7 @@ def test_defaults_to_public_for_schema_entries_without_a_namespace():
     'SELECT id FROM "Sales".orders',
     'SELECT id FROM orders JOIN invoices ON orders.id = invoices.id',
     'SELECT id FROM orders WHERE EXISTS (SELECT 1 FROM invoices)',
+    'SELECT (SELECT COUNT(*) FROM invoices) AS invoice_count',
     'WITH lookup AS (SELECT id FROM invoices) SELECT id FROM lookup',
     'WITH unused AS (SELECT id FROM invoices) SELECT id FROM orders',
     'WITH selected AS (SELECT id FROM orders) SELECT id FROM archive.selected',
@@ -272,6 +274,7 @@ def test_empty_allowlist_rejects_table_access():
         'WITH x AS (SELECT 1 AS val) SELECT val FROM x',
         'SELECT q.a FROM (SELECT 1 AS a) q',
         'SELECT id FROM orders WHERE EXISTS (SELECT 1)',
+        'SELECT (SELECT 1) AS value',
     ],
 )
 def test_rejects_tableless_select_queries_with_error_code(sql, allowed_schema):
