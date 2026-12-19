@@ -18,12 +18,12 @@ coverage.
 - [x] Structure-aware child/parent chunking (`CHUNKING_STRATEGY=structure`, opt-in `PARENT_CONTEXT_ENABLED`) and dense text embeddings (`all-MiniLM-L6-v2`)
 - [x] Experimental contextual retrieval (`CONTEXTUAL_RETRIEVAL_ENABLED=false` by default) with token-budgeted context lines
 - [x] Qdrant indexing, active-version scoping, and ACL-revision-guarded deletion/revocation propagation
-- [x] Sparse BM25, hybrid RRF retrieval, cross-encoder reranking (`ms-marco-MiniLM-L-6-v2`), and confidence-gated query rewrite/retry
+- [x] Persistent hybrid Qdrant collection (`ekip_documents_hybrid`) with named dense (`all-MiniLM-L6-v2`) + sparse IDF BM25 vectors, version-aware pre-filtering, RRF fusion, cross-encoder reranking (`ms-marco-MiniLM-L-6-v2`), completed-answer caching, and migration script (`embeddings.migrate_hybrid`)
 - [x] Pre-retrieval Qdrant filtering plus pre-generation and pre-release PostgreSQL permission rechecks
-- [x] Ollama text generation, JSON-isolated prompts, verified quotation/citation extraction, sentence-level support flags, and **Verify a claim** mode
-- [x] Unified query router (`Documents`, `SQL`, or automatic parallel execution), two-document comparison (`/app/compare`), and follow-up query rewriting
-- [x] Natural-language to PostgreSQL (NL-to-SQL) with table, column, and row-level policies, charts, and CSV export
-- [x] Saved conversation threads, prompt branching, workspace-shared conversations with live viewer permission checks, **Prompt Library**, and `Ctrl/Cmd+K` **Command Palette**
+- [x] Streaming Ollama text generation (`qwen3.5:4b` default, `llama3.2:3b` fallback, `<think>` suppression), JSON-isolated follow-up/SQL prompts, resolved `[S#]` citations, sentence-level support flags, and **Verify a claim** mode
+- [x] Unified query router (`Documents`, `SQL`, or automatic parallel execution), deterministic SQL intent checks (`sql_intent.py`), two-document comparison (`/app/compare`), and follow-up query rewriting
+- [x] Natural-language to PostgreSQL (NL-to-SQL) with table, column, and row-level policies, scalar-subquery projection checks, charts, and CSV export
+- [x] Saved conversation threads, prompt branching, workspace-shared conversations with live viewer permission checks, **Prompt Library**, **Admin Console** (`/app/admin`), **SourceVerificationDrawer**, and `Ctrl/Cmd+K` **Command Palette**
 - [x] Answer ratings, consented evaluation feedback review/synthetic export (**Evaluation Candidates**), and retained-PDF/region preview support
 - [x] RAG evaluation harness, mixed-format demo corpus, RBAC isolation suite, and CI regression gates
 - [x] Docker Compose development environment
@@ -31,7 +31,7 @@ coverage.
 ## Administration and integrations — implemented, continue improving
 
 - [x] Workspace, department, and document-folder administration APIs and UI
-- [x] Ranked role administration (`PATCH /roles/:id/reorder`) and separately grantable Playground and Simulator access
+- [x] Ranked role administration (`PATCH /roles/:id/reorder`, new roles placed last) and granular permissions (20 assignable grants + Owner-only `audit:view`), including Playground, Simulator, Data Sources, Evaluations, Team Prompts, and Knowledge Gaps
 - [x] Searchable department document library with status filters and authorized folder deletion
 - [x] User lifecycle APIs and department-grouped management UI
 - [x] **RAG Playground** (with persisted `RetrievalTrace` history and retention cleanup) and **Permission Simulator** (zero-LLM eligibility check)
@@ -57,7 +57,7 @@ coverage.
 - [x] Test tenant and role isolation across mixed-format demo corpus fixtures (`test_rbac_leakage.py`, `test_demo_corpus.py`)
 - [x] Lockfile-based web and backend image builds, a dedicated migration job, npm advisory checks, and a Compose startup test in CI
 - [x] Publish [deployment and security checks](10_Deployment_Handbook.md#production-deployment-checks)
-- [ ] Remaining Phase 2 items: production switch to persistent sparse Qdrant index (benchmarked in `benchmarks/sparse_index/`), token streaming, team assistants, and sandboxed spreadsheet SQL/pandas querying
+- [ ] Remaining Phase 2 items: team assistants and sandboxed spreadsheet SQL/pandas querying
 - [ ] Phase 3 governance, depth, operations, and release items (items 37–68)
 - [ ] Validate backups, restore, shared rate limiting, connector egress, and
   inference capacity on the intended production infrastructure

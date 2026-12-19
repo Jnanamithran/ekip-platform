@@ -24,13 +24,13 @@ flowchart LR
 
 | Service | Responsibility | Persistent data |
 | --- | --- | --- |
-| Frontend | Signup, login, unified Ask (documents, SQL, auto-routing, claim verification, saved/branched/shared threads), Prompt Library, Compare documents, RAG Playground, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, admin screens, `Ctrl/Cmd+K` Command Palette, and integrations | None |
+| Frontend | Signup, login, unified Ask (streaming answers, documents, SQL, auto-routing, claim verification, saved/branched/shared threads), Prompt Library, Compare documents, RAG Playground, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, Admin Console, `Ctrl/Cmd+K` Command Palette, and integrations | None |
 | Backend | Authentication, ranked RBAC, organization/document/data-source APIs, conversations/shares/prompts/feedback, durable ingest & ACL/cleanup/trace-retention workers, AI proxy, Drive integration | PostgreSQL records and retained originals |
 | PostgreSQL | Accounts, organizations, workspaces, departments, ranked roles, documents, editions, ingest jobs, cleanup/ACL ops, folder & data-source policies, conversations, branches, shares, saved prompts, retrieval traces, evaluation feedback, audit log, refresh tokens, answer history (28 Prisma models) | Database volume |
 | Text AI service | Parsing (PDF/DOCX/XLSX/CSV/TXT), hidden-content/instruction sanitization, PDF table & word-box extraction, structure-aware chunking, optional contextualization, retrieval, reranking, citation-grounded answers, claim verification, comparison, query routing, Playground/Simulator retrieval, NL-to-SQL | Text vectors and payloads in Qdrant |
 | Visual AI service | Scanned-page rendering/indexing (`ekip_visual_documents_maxsim`), image-grounded answers, and visual document cleanup | Visual vectors in Qdrant and page images in shared storage |
 | Qdrant | Vector collections (`ekip_documents_hybrid`, `ekip_visual_documents`, `ekip_visual_documents_maxsim`) | Qdrant volume |
-| Ollama | Local text generation using configurable `LLM_MODEL` (`qwen3.5:9b` in Compose; `qwen3.5:4b` for native laptop runs) | Model volume |
+| Ollama | Local text generation using configurable `LLM_MODEL` (`qwen3.5:4b` default, `llama3.2:3b` fallback, and `qwen2.5-coder:7b` for SQL) | Model volume |
 
 ## Request flows
 
