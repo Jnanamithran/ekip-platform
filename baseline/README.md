@@ -47,3 +47,7 @@ All three configurations retrieved both mileage rates and quoted only the 60-cen
 ## Pull-request check
 
 The fixture job runs on pull requests to `main` and publishes metrics and case-level evidence. It checks for regressions against the fixture baseline from the PR base commit. The initial PR uses the included fixture baseline. An incompatible corpus or missing metric fails the job. An intentional corpus revision needs a reviewed baseline update. The GitHub ruleset can require the `RAG Evaluation / Fixture regression` job for merge enforcement. [Workflow](../.github/workflows/ci_eval.yml) · [Fixture baseline](metrics.json)
+
+## Head-to-head comparison
+
+See the [measured EKIP, naive BM25 and Haystack comparison](HEAD_TO_HEAD.md).

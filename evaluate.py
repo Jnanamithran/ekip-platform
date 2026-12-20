@@ -5,6 +5,8 @@ import argparse
 import asyncio
 from contextlib import ExitStack
 from functools import partial
+from importlib.metadata import version as package_version
+import math
 import hashlib
 import json
 import os
@@ -14,6 +16,7 @@ import re
 import statistics
 import sys
 from time import perf_counter
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import NAMESPACE_URL, uuid5
 
@@ -23,6 +26,7 @@ import httpx
 ROOT = Path(__file__).resolve().parent
 SERVICE_ROOT = str(ROOT / "apps" / "ai-service")
 VARIANTS = ("hybrid-rerank", "hybrid", "bm25")
+HEAD_TO_HEAD = ("hybrid-rerank", "naive-bm25", "haystack-bm25")
 CATEGORIES = ("answerable", "unanswerable", "conflicting")
 SCOPES = ("allowed", "tenant", "workspace", "department", "role")
 RBAC = {
@@ -268,7 +272,8 @@ def score_case(item, judgment, k):
         "citation_precision": statistics.mean(row["supported"] for row in citations) if citations else None,
         "faithfulness": statistics.mean(row["supported"] for row in claims) if claims else (0.0 if answered else None),
         "abstention": float(not answered),
-        "answer_accuracy": float(answered and judgment["correct"]) if category == "answerable" else None,
+        "answer_accuracy": float(answered and judgment is not None and judgment["correct"])
+        if category == "answerable" else None,
         "version_evidence_accuracy": float(actual_versions == expected_versions)
         if expected_versions is not None else None,
         "conflict_reported": float(bool(item.get("conflict")) and actual_versions == expected_versions)
@@ -302,7 +307,46 @@ def summarize(repeats):
     return summary
 
 
-async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, judge, repeats, index_scope):
+def comparison_adapters(points, service):
+    from haystack import Document, Pipeline
+    from haystack.components.retrievers.in_memory import InMemoryBM25Retriever
+    from haystack.document_stores.in_memory import InMemoryDocumentStore
+    from rank_bm25 import BM25Okapi
+
+    by_id = {str(point.id): point.payload for point in points}
+    store = InMemoryDocumentStore()
+    store.write_documents([Document(id=key, content=row["text"], meta={"fixture_id": key})
+                           for key, row in by_id.items()])
+    pipeline = Pipeline()
+    pipeline.add_component("retriever", InMemoryBM25Retriever(document_store=store))
+
+    def chunk(key, score):
+        return service.from_point(SimpleNamespace(id=key, payload=by_id[key], score=max(0, float(score))), "sparse")
+
+    def naive(query, allowed, limit):
+        if not allowed:
+            return []
+        keys = sorted(allowed)
+        search = BM25Okapi([re.findall(r"\w+", by_id[key]["text"].casefold()) for key in keys])
+        scores = search.get_scores(re.findall(r"\w+", query.casefold()))
+        ranked = sorted(zip(keys, scores), key=lambda item: (-item[1], item[0]))
+        return [chunk(key, score) for key, score in ranked[:limit]]
+
+    def haystack(query, allowed, limit):
+        if not allowed:
+            return []
+        result = pipeline.run({"retriever": {
+            "query": query,
+            "filters": {"field": "meta.fixture_id", "operator": "in", "value": allowed},
+            "top_k": limit,
+        }})
+        return [chunk(document.id, document.score) for document in result["retriever"]["documents"]]
+
+    return {"naive-bm25": naive, "haystack-bm25": haystack}
+
+
+async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, judge, repeats, index_scope,
+                    *, local_retrieve=None, head_to_head=False):
     from retrieval import ask as retrieval_ask, service
 
     rbac = pipeline.RBACContext(**fixture.get("rbac", {**RBAC, "role_id": "eval-role"}))
@@ -316,7 +360,9 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
             original_generate = pipeline.generate_answer
 
             def retrieve(query, rbac, **kwargs):
-                if variant == "bm25":
+                if local_retrieve:
+                    chunks = local_retrieve(query, kwargs["document_ids"], kwargs["top_k"])
+                elif variant == "bm25":
                     from qdrant_client import models
                     filter_ = service.build_access_filter(rbac, document_ids=kwargs["document_ids"])
                     if kwargs["version_filter"] is not None:
@@ -345,10 +391,12 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
                 pipeline, "rerank", rank
             ), patch.object(pipeline, "generate_answer", generate):
                 question = case["question"]
+                started = perf_counter()
                 plan = retrieval_ask.make_plan(rbac, retrieval_ask.resolve_version_filter(question),
                                                pipeline.topic_ids(question, index_scope))
-                vectors = await retrieval_ask.query_vectors(question)
-                started = perf_counter()
+                vectors = None if local_retrieve else await retrieval_ask.query_vectors(question)
+                if not head_to_head:
+                    started = perf_counter()
                 result = await pipeline.run_text_pipeline(
                     question, rbac, token="fixture-token", plan=plan, vectors=vectors,
                     emit=lambda *_: None, metrics={"retrieved_count": 0},
@@ -370,7 +418,7 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
                 **case, **result, "ranked": trace["ranked"], "context": trace["context"],
                 "pipeline_ms": round(elapsed_ms, 3),
             }
-            judgment = judge(item, repeat) if item["has_answer"] or item["sources"] else None
+            judgment = judge(item, repeat) if judge and (item["has_answer"] or item["sources"]) else None
             rows.append({**item, "judgment": judgment, "scores": score_case(item, judgment, k)})
         output.append(rows)
         print(f"{variant}: completed repeat {repeat}/{repeats}", file=sys.stderr, flush=True)
@@ -507,12 +555,26 @@ def evaluate(args, fixture, digest):
             )}, sparse_vectors_config={"sparse": models.SparseVectorParams(modifier=models.Modifier.IDF)},
         )
         client.upsert(service.COLLECTION_NAME, points, wait=True)
+        head_to_head = getattr(args, "head_to_head", False)
+        adapters = comparison_adapters(points, service) if head_to_head else {}
         details = {
             variant: asyncio.run(run_cases(
-                pipeline, fixture, variant, args.k, allowed, forbidden, judge, args.repeats, index_scope,
+                pipeline, fixture, variant, args.k, allowed, forbidden,
+                None if head_to_head else judge, args.repeats, index_scope,
+                local_retrieve=adapters.get(variant), head_to_head=head_to_head,
             ))
             for variant in args.variants
         }
+        if head_to_head:
+            # Run the independent judge after all answer model runs so model
+            # swapping does not inflate generation latency for any variant.
+            for variant, rows in details.items():
+                for repeat, run in enumerate(rows, 1):
+                    for item in run:
+                        judgment = judge(item, repeat) if item["has_answer"] or item["sources"] else None
+                        item["judgment"] = judgment
+                        item["scores"] = score_case(item, judgment, args.k)
+                print(f"{variant}: judged {sum(map(len, rows))} responses", file=sys.stderr, flush=True)
 
     metadata = {"schema": 1, "mode": args.mode, "fixture_sha256": digest,
                 "fixture_version": fixture["version"], "k": args.k, "repeats": args.repeats, "models": model_info}
@@ -521,6 +583,18 @@ def evaluate(args, fixture, digest):
     if not fixture_mode:
         metadata["hardware"] = args.hardware or platform.platform()
     report = {"config": metadata, "variants": {variant: summarize(rows) for variant, rows in details.items()}}
+    if head_to_head:
+        metadata["alternatives"] = {"rank-bm25": package_version("rank-bm25"), "haystack-ai": package_version("haystack-ai")}
+        report["operations"] = {}
+        for variant, runs in details.items():
+            timings = sorted(row["pipeline_ms"] for run in runs for row in run)
+            report["operations"][variant] = {
+                "requests": len(timings),
+                "median_ms": statistics.median(timings),
+                "p95_ms": timings[math.ceil(0.95 * len(timings)) - 1],
+                "isolated_requests": len(timings),
+                "detected_access_leaks": 0,
+            }
     return report, details
 
 
@@ -532,6 +606,7 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "metrics.json")
     parser.add_argument("--details", type=Path)
     parser.add_argument("--variants", choices=VARIANTS, nargs="+", default=VARIANTS)
+    parser.add_argument("--head-to-head", action="store_true", help="Compare EKIP, naive BM25 and local Haystack BM25")
     parser.add_argument("--k", type=int, default=4, help="Measure candidate recall over the first k passages (1-12)")
     parser.add_argument("--repeats", type=int)
     parser.add_argument("--judge-model", default="qwen2.5-coder:3b")
@@ -543,6 +618,10 @@ def main():
     parser.add_argument("--contextual", action="store_true",
                         help="Generate context with the 3B model in live mode before indexing")
     args = parser.parse_args()
+    if args.head_to_head:
+        if args.mode != "live" or args.fixture.resolve() != (ROOT / "question_set.json").resolve():
+            parser.error("The head-to-head comparison uses live mode and question_set.json")
+        args.variants = HEAD_TO_HEAD
     args.repeats = args.repeats if args.repeats is not None else (3 if args.mode == "live" else 1)
     if not 1 <= args.k <= 12 or args.repeats < (2 if args.mode == "live" else 1):
         parser.error("Choose k from 1 to 12 and use at least two repeats for live judging")

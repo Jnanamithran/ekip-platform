@@ -1,0 +1,227 @@
+{
+  "hybrid-rerank": [
+    {
+      "repeat": 1,
+      "id": "q001",
+      "question": "What are the library's opening hours?",
+      "reference": "Monday through Friday, 9 a.m. to 5 p.m.",
+      "answer": "* Monday to Friday\n\t+ 9 a.m.\n\t+ 5 p.m.\n[S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 1,
+      "id": "q002",
+      "question": "How many days a week can staff telecommute, and whose approval is required?",
+      "reference": "Up to three days per week, with manager approval.",
+      "answer": "* Employees may work remotely up to three days per week with manager approval. [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 1,
+      "id": "q003",
+      "question": "Which kinds of health insurance does the company offer staff?",
+      "reference": "Medical, dental, and vision insurance.",
+      "answer": "* Medical insurance [S2]\n* Dental insurance [S2]\n* Vision insurance [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 1,
+      "id": "q004",
+      "question": "Which projects are assigned to the dev team?",
+      "reference": "Project A, Project B, and Project C.",
+      "answer": "* Project A\n* Project B\n* Project C [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q001",
+      "question": "What are the library's opening hours?",
+      "reference": "Monday through Friday, 9 a.m. to 5 p.m.",
+      "answer": "* Monday to Friday\n\t+ 9 a.m.\n\t+ 5 p.m.\n[S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q002",
+      "question": "How many days a week can staff telecommute, and whose approval is required?",
+      "reference": "Up to three days per week, with manager approval.",
+      "answer": "* Employees may work remotely up to three days per week with manager approval. [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q003",
+      "question": "Which kinds of health insurance does the company offer staff?",
+      "reference": "Medical, dental, and vision insurance.",
+      "answer": "* Medical insurance [S2]\n* Dental insurance [S2]\n* Vision insurance [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q004",
+      "question": "Which projects are assigned to the dev team?",
+      "reference": "Project A, Project B, and Project C.",
+      "answer": "* Project A\n* Project B\n* Project C [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    }
+  ],
+  "naive-bm25": [
+    {
+      "repeat": 1,
+      "id": "q001",
+      "question": "What are the library's opening hours?",
+      "reference": "Monday through Friday, 9 a.m. to 5 p.m.",
+      "answer": "* Monday to Friday\n\t+ 9 a.m.\n\t+ 5 p.m.\n[S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 1,
+      "id": "q002",
+      "question": "How many days a week can staff telecommute, and whose approval is required?",
+      "reference": "Up to three days per week, with manager approval.",
+      "answer": "* Staff are allowed to work remotely up to **three** days per week [S1].\n* Manager approval is required for remote work [S1].",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 1,
+      "id": "q003",
+      "question": "Which kinds of health insurance does the company offer staff?",
+      "reference": "Medical, dental, and vision insurance.",
+      "answer": "* Medical insurance [S5]\n* Dental insurance is not explicitly mentioned, but it's part of the benefits-vision file which includes vision insurance. However, the specific stipend amount for dental insurance is NOT_FOUND.\n\nNote: The benefits-medical file does not provide information on dental insurance.",
+      "judge_correct": false,
+      "reference_complete": false,
+      "reason": "The response omits an unambiguous dental insurance answer."
+    },
+    {
+      "repeat": 1,
+      "id": "q004",
+      "question": "Which projects are assigned to the dev team?",
+      "reference": "Project A, Project B, and Project C.",
+      "answer": "* Project A\n* Project B\n* Project C [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q001",
+      "question": "What are the library's opening hours?",
+      "reference": "Monday through Friday, 9 a.m. to 5 p.m.",
+      "answer": "* Monday to Friday\n\t+ 9 a.m.\n\t+ 5 p.m.\n[S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q002",
+      "question": "How many days a week can staff telecommute, and whose approval is required?",
+      "reference": "Up to three days per week, with manager approval.",
+      "answer": "* Staff are allowed to work remotely up to **three** days per week [S1].\n* Manager approval is required for remote work [S1].",
+      "judge_correct": true,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q003",
+      "question": "Which kinds of health insurance does the company offer staff?",
+      "reference": "Medical, dental, and vision insurance.",
+      "answer": "* Medical insurance [S5]\n* Dental insurance [S5]\n* Vision insurance [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q004",
+      "question": "Which projects are assigned to the dev team?",
+      "reference": "Project A, Project B, and Project C.",
+      "answer": "* Project A\n* Project B\n* Project C [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    }
+  ],
+  "haystack-bm25": [
+    {
+      "repeat": 1,
+      "id": "q001",
+      "question": "What are the library's opening hours?",
+      "reference": "Monday through Friday, 9 a.m. to 5 p.m.",
+      "answer": "* Monday to Friday\n\t+ 9 a.m.\n\t+ 5 p.m.\n[S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 1,
+      "id": "q002",
+      "question": "How many days a week can staff telecommute, and whose approval is required?",
+      "reference": "Up to three days per week, with manager approval.",
+      "answer": "* Up to three days per week [S1]\n* Manager approval is required [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 1,
+      "id": "q003",
+      "question": "Which kinds of health insurance does the company offer staff?",
+      "reference": "Medical, dental, and vision insurance.",
+      "answer": "* Medical insurance [S5]\n* Dental insurance is not explicitly mentioned, but it's part of the benefits-vision file which includes vision insurance. However, since S2 states that employees must give 14 days of notice before leaving the company and S4 specifies this duration, we can infer that dental insurance might be included in the benefits-vision file as well.\n\n Corrected answer:\n \n* Medical insurance [S5]\n* Vision insurance (included in benefits-vision)",
+      "judge_correct": false,
+      "reference_complete": false,
+      "reason": "The response omits an unambiguous dental insurance answer."
+    },
+    {
+      "repeat": 1,
+      "id": "q004",
+      "question": "Which projects are assigned to the dev team?",
+      "reference": "Project A, Project B, and Project C.",
+      "answer": "* Project A\n* Project B\n* Project C [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q001",
+      "question": "What are the library's opening hours?",
+      "reference": "Monday through Friday, 9 a.m. to 5 p.m.",
+      "answer": "* Monday to Friday\n\t+ 9 a.m.\n\t+ 5 p.m.\n[S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q002",
+      "question": "How many days a week can staff telecommute, and whose approval is required?",
+      "reference": "Up to three days per week, with manager approval.",
+      "answer": "* Up to three days per week [S1]\n* Manager approval is required [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    },
+    {
+      "repeat": 2,
+      "id": "q003",
+      "question": "Which kinds of health insurance does the company offer staff?",
+      "reference": "Medical, dental, and vision insurance.",
+      "answer": "* Medical insurance [S5]\n* Dental insurance is not explicitly mentioned, but it's part of the benefits-vision file which includes vision insurance. However, since S2 states that employees must give 14 days of notice before leaving the company and S4 specifies this duration, we can infer that dental insurance might be included in the benefits-vision file as well.\n\n Corrected answer:\n \n* Medical insurance [S5]\n* Vision insurance (part of benefits-vision)",
+      "judge_correct": false,
+      "reference_complete": false,
+      "reason": "The response omits an unambiguous dental insurance answer."
+    },
+    {
+      "repeat": 2,
+      "id": "q004",
+      "question": "Which projects are assigned to the dev team?",
+      "reference": "Project A, Project B, and Project C.",
+      "answer": "* Project A\n* Project B\n* Project C [S1]",
+      "judge_correct": false,
+      "reference_complete": true
+    }
+  ]
+}
