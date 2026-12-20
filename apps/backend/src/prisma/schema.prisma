@@ -116,6 +116,41 @@ model Document {
   @@index([department_id, folder_id, uploaded_by, filename])
 }
 
+model ConnectorSource {
+  id             String   @id @default(uuid())
+  org_id         String
+  workspace_id   String
+  owner_id       String
+  department_id  String
+  name           String
+  kind           String
+  configuration  Json
+  role_ids       String[]
+  enabled        Boolean  @default(true)
+  interval_secs  Int      @default(300)
+  next_sync_at   DateTime @default(now())
+  last_success   DateTime?
+  last_error     String?
+  lease_id       String?
+  lease_until    DateTime?
+  files          ConnectorFile[]
+
+  @@index([enabled, next_sync_at])
+  @@index([org_id, workspace_id])
+}
+
+model ConnectorFile {
+  source_id    String
+  external_id  String
+  relative_path String
+  source_version String
+  access       Json
+  document_id  String   @unique
+  source       ConnectorSource @relation(fields: [source_id], references: [id], onDelete: Cascade)
+
+  @@id([source_id, external_id])
+}
+
 model DocumentVersion {
   id             String   @id @default(uuid())
   document_id    String

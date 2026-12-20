@@ -38,6 +38,7 @@ app.use('/admin', require('./routes/admin.routes'));
 app.use('/roles', require('./routes/roles.routes'));
 app.use('/organizations', require('./routes/organization.routes'));
 app.use('/integrations', require('./routes/integrations.routes'));
+app.use('/connectors', require('./routes/connectors.routes'));
 // AI service proxy routes (query, ingest, health)
 app.use('/ai', require('./routes/ai.routes'));
 
