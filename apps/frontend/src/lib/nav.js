@@ -112,6 +112,14 @@ const NAV_ITEMS = [
     permissions: ["data_sources:manage", "workspace:manage"],
   },
   {
+    label: "Spreadsheet Query",
+    path: "/app/spreadsheet-query",
+    section: "Tools",
+    icon: "data-sources",
+    permissions: ["documents:search", "documents:view_pii"],
+    requireAll: true,
+  },
+  {
     label: "Integrations",
     path: "/app/integrations",
     section: "Tools",

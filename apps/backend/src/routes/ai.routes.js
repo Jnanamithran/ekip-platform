@@ -61,6 +61,7 @@ router.post('/subscriptions', requirePermission('documents:search'), subscriptio
 router.post('/subscriptions/read', requirePermission('documents:search'), subscriptions.markRead);
 router.delete('/subscriptions/:id', requirePermission('documents:search'), subscriptions.unfollow);
 router.post('/compare', requirePermission('documents:search'), queryLimiter, bulkExtractionLimiter, aiController.compareFiles);
+router.post('/documents/:id/spreadsheet-query', requirePermission('documents:search'), queryLimiter, aiController.querySpreadsheet);
 router.get('/index-scope', requirePermission('documents:search'), aiController.documentIndexScope);
 router.get('/documents/:id/related', requirePermission('documents:search'), queryLimiter, aiController.relatedDocuments);
 router.get('/documents/:id/versions', requirePermission('documents:search'), documentVersions.list);

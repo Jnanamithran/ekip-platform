@@ -7,16 +7,20 @@ from openpyxl.utils import get_column_letter
 from ..schema import FileType, IngestResult, PageContent
 
 
+def csv_reader(stream):
+    sample = stream.read(8192)
+    stream.seek(0)
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",\t;|")
+    except csv.Error:
+        dialect = csv.excel
+    return csv.reader(stream, dialect)
+
+
 def parse_csv(file_path: str, filename: str) -> IngestResult:
     pages = []
     with open(file_path, "r", encoding="utf-8-sig", newline="") as stream:
-        sample = stream.read(8192)
-        stream.seek(0)
-        try:
-            dialect = csv.Sniffer().sniff(sample, delimiters=",\t;|")
-        except csv.Error:
-            dialect = csv.excel
-        reader = csv.reader(stream, dialect)
+        reader = csv_reader(stream)
         header = next(reader, None)
         if header is None:
             return IngestResult(

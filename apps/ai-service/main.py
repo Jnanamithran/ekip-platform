@@ -53,6 +53,7 @@ from generation.generator import (
 )
 from generation.configuration import approved_models, configuration_key, model_configuration, model_tag
 from generation.structured_comparison import compare_spreadsheet_rows
+from generation.spreadsheet_query import MAX_FILE_BYTES as MAX_SPREADSHEET_QUERY_BYTES, SpreadsheetQueryError, query_spreadsheet
 from generation.schema_prompt import filter_schema_by_grants
 from generation.sql_intent import (
     ConversationTurn,
@@ -1921,6 +1922,19 @@ async def ingest(
     except Exception as exc:
         logger.error('Document ingestion failed (%s)', type(exc).__name__)
         raise HTTPException(status_code=500, detail='Document indexing failed') from exc
+
+
+@app.post('/spreadsheet/query', dependencies=[Depends(require_backend_service_key)])
+async def spreadsheet_query(
+    file: UploadFile = File(...),
+    sheet: str | None = Form(None, max_length=255),
+    sql: str | None = Form(None, max_length=4000),
+):
+    content = await file.read(MAX_SPREADSHEET_QUERY_BYTES + 1)
+    try:
+        return await asyncio.to_thread(query_spreadsheet, content, file.filename or "", sheet, sql)
+    except SpreadsheetQueryError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @app.post('/preview')

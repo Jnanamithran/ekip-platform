@@ -32,6 +32,16 @@ def sql_ask_client(monkeypatch):
         yield client
 
 
+def test_spreadsheet_query_accepts_authorized_multipart_upload(sql_ask_client):
+    request = {'files': {'file': ('orders.csv', b'amount\n10\n17.50\n', 'text/csv')},
+               'data': {'sql': 'SELECT SUM(amount) AS total FROM records'}}
+    response = sql_ask_client.post('/spreadsheet/query', **request)
+    assert response.status_code == 200
+    assert response.json()['rows'] == [{'total': 27.5}]
+    denied = sql_ask_client.post('/spreadsheet/query', headers={'x-ekip-service-key': 'wrong'}, **request)
+    assert denied.status_code == 401
+
+
 def test_sql_ask_returns_stub(sql_ask_client):
     response = sql_ask_client.post(
         '/sql/ask', json={'question': 'How many orders are open?', 'data_source_id': 'orders'}
