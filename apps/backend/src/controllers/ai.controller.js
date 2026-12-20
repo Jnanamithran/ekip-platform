@@ -749,6 +749,7 @@ async function ask(req, res) {
         query_role_id: req.user.role_id,
         query_department_id: req.user.department_id,
         latency_ms: Math.round(performance.now() - started),
+        conflict,
         org_id: req.user.org_id ?? null,
         workspace_id: req.user.workspace_id ?? null,
       },

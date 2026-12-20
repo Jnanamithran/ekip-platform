@@ -32,31 +32,99 @@ router.use(authenticate, (req, res, next) => {
   next();
 });
 
+const dayMs = 86400000;
+const staleDays = 180;
+const conflictDays = 90;
+
+async function recentConflicts(user, access, since) {
+  const entries = await prisma.aiAnswerHistory.findMany({
+    where: {
+      org_id: user.org_id, workspace_id: user.workspace_id,
+      conflict: true, created_at: { gte: since },
+    },
+    orderBy: { created_at: 'desc' },
+    take: 100,
+    select: { id: true, sources: true, created_at: true },
+  });
+  const ids = [...new Set(entries.flatMap(({ sources }) =>
+    Array.isArray(sources) ? sources.map((source) => source?.document_id).filter((id) => typeof id === 'string') : []
+  ))];
+  if (!ids.length) return [];
+  const documents = await prisma.document.findMany({
+    where: { ...access, id: { in: ids } },
+    select: { id: true, filename: true, file_type: true, version_number: true, uploader: { select: { email: true } } },
+  });
+  const byId = new Map(documents.map((doc) => [doc.id, doc]));
+  const conflicts = entries.flatMap(({ id, sources, created_at }) => {
+    if (!Array.isArray(sources) || sources.length < 2 || sources.some((source) =>
+      !source || !byId.has(source.document_id) || source.version_number !== byId.get(source.document_id).version_number
+    )) return [];
+    return [{
+      id, created_at,
+      sources: sources.slice(0, 5).map((source) => {
+        const doc = byId.get(source.document_id);
+        return {
+          id: doc.id, filename: doc.filename, file_type: doc.file_type, edition: doc.version_number,
+          owner: doc.uploader.email, page: source.page, excerpt: String(source.excerpt || '').slice(0, 320),
+        };
+      }),
+    }];
+  });
+  return conflicts.slice(0, 20);
+}
+
 router.get('/health', requireAnyPermission('knowledge_gaps:view', 'workspace:manage'), async (req, res, next) => {
   try {
     const after = typeof req.query.after === 'string' ? req.query.after : undefined;
-    const docs = await prisma.document.findMany({
-      where: { ...documentAccessWhere(req.user), ...(after && { id: { gt: after } }) },
-      orderBy: { id: 'asc' },
-      take: 31,
-      select: {
-        ...documentFields,
-        id: true, filename: true, created_at: true, status: true,
-        uploader: { select: { email: true } },
-      },
-    });
+    const access = documentAccessWhere(req.user);
+    const now = new Date();
+    const [docs, conflicts] = await Promise.all([
+      prisma.document.findMany({
+        where: { ...access, ...(after && { id: { gt: after } }) },
+        orderBy: { id: 'asc' },
+        take: 31,
+        select: {
+          ...documentFields,
+          id: true, filename: true, file_type: true, created_at: true, status: true, content_sha256: true,
+          versions: { orderBy: { number: 'desc' }, take: 1, select: { published_at: true } },
+          uploader: { select: { email: true } },
+        },
+      }),
+      hasSearch(req.user) ? recentConflicts(req.user, access, new Date(now - conflictDays * dayMs)) : [],
+    ]);
+    const documents = docs.slice(0, 30);
+    const hashes = [...new Set(documents.map((doc) => doc.content_sha256).filter(Boolean))];
+    const groups = hashes.length ? await prisma.document.groupBy({
+      by: ['content_sha256'],
+      where: { ...access, status: 'Indexed', content_sha256: { in: hashes } },
+      _count: { _all: true },
+    }) : [];
+    const copies = new Map(groups.map((group) => [group.content_sha256, group._count._all]));
     return res.json({
-      documents: docs.slice(0, 30).map((doc) => ({
-        id: doc.id, filename: doc.filename, edition: doc.version_number,
-        owner: doc.uploader.email, review: reviewState(doc),
-        status: doc.status, created_at: doc.created_at,
-      })),
+      documents: documents.map((doc) => {
+        const published = doc.versions[0]?.published_at || doc.created_at;
+        const copyCount = copies.get(doc.content_sha256) || 0;
+        return {
+          id: doc.id, filename: doc.filename, file_type: doc.file_type, edition: doc.version_number,
+          owner: doc.uploader.email, review: reviewState(doc, now), status: doc.status,
+          published_at: published,
+          stale: doc.status === 'Indexed' && now - published >= staleDays * dayMs,
+          duplicate_copies: doc.status === 'Indexed' && copyCount > 1 ? copyCount : null,
+        };
+      }),
+      conflicts,
+      stale_days: staleDays,
+      conflict_days: conflictDays,
       next_cursor: docs.length > 30 ? docs[29].id : null,
     });
   } catch (error) {
     return next(error);
   }
 });
+
+function hasSearch(user) {
+  return user.is_owner || user.permissions.includes('documents:search');
+}
 
 router.use(requirePermission('documents:search'));
 
