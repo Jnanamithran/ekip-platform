@@ -10,6 +10,12 @@ const {
 } = require('../controllers/integrations.controller');
 
 const router = express.Router();
+router.use('/google', (_req, res, next) => {
+  if (['1', 'true', 'yes'].includes(String(process.env.EKIP_OFFLINE).toLowerCase())) {
+    return res.status(503).json({ error: 'Google Drive is disabled in offline mode' });
+  }
+  return next();
+});
 router.use((_req, res, next) => {
   if (process.env.EKIP_OFFLINE === '1') {
     return res.status(503).json({ error: 'Online integrations are disabled in this deployment' });

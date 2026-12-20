@@ -39,3 +39,29 @@ On a clean target confirm local signup/login, document upload, OCR if applicable
 a cited question, a preview and restart. Record the profile, image versions,
 elapsed time, and any missing asset error. The clean installation must be
 verified on the target hardware before release.
+
+## Verify network isolation on Linux
+
+Install the bundle into a fresh verification project and configure its
+local environment. Use a static Linux `strace` executable compatible with
+the target architecture. Run the verifier before starting this project
+manually.
+
+    python ./ekip-bundle/verify_no_egress.py ./ekip-bundle --project ekip-offline-check --strace /path/to/static-strace
+
+The verifier starts the bundled services on their internal Compose network.
+It creates a synthetic account, uploads a document, checks a cited answer,
+and verifies that Google Drive is disabled. It recreates the text service
+with intentionally missing model tags to verify a clear failure without
+changing the bundled model files. It then stops the verification containers.
+The project volumes are kept for inspection.
+
+The tracer examines IPv4 and IPv6 destination addresses and Docker DNS
+queries during the workflow, including failed socket attempts. External
+destinations and unrecognized DNS queries fail the check. Use a dedicated
+project and review the JSON result from the target host. This check covers
+the traced application processes and the tested workflows. Docker-daemon
+traffic, external browser extensions and other host processes are outside
+its scope.
+[Docker internal networks](https://docs.docker.com/reference/compose-file/networks/#internal) |
+[strace manual](https://man7.org/linux/man-pages/man1/strace.1.html)

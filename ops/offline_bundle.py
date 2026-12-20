@@ -80,6 +80,7 @@ def build(destination, project, profile):
     for name in ("cache.yml", "isolated.yml", "gpu.yml", "server.yml"):
         shutil.copyfile(ROOT / "ops/offline" / name, destination / name)
     shutil.copyfile(Path(__file__), destination / "offline_bundle.py")
+    shutil.copyfile(ROOT / "ops/verify_no_egress.py", destination / "verify_no_egress.py")
     shutil.copyfile(ROOT / "docs/13_Air_Gapped_Deployment.md", destination / "README.md")
     template = (ROOT / ".env.example").read_text(encoding="utf-8")
     template = template.replace("LLM_MODEL=qwen3.5:4b", "LLM_MODEL=" + text_model)
@@ -95,7 +96,10 @@ def install(source, project):
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     expected = {"images.tar", "models.tar", "ollama.tar", "docker-compose.yml",
                 "cache.yml", "isolated.yml", "gpu.yml", "server.yml", ".env.example", "offline_bundle.py", "README.md"}
-    if manifest["format"] != 1 or manifest["profile"] not in PROFILES or set(manifest["sha256"]) != expected:
+    files = set(manifest["sha256"])
+    if manifest["format"] != 1 or manifest["profile"] not in PROFILES or files not in (
+        expected, expected | {"verify_no_egress.py"}
+    ):
         raise ValueError("Invalid bundle manifest.")
     for name, digest in manifest["sha256"].items():
         if checksum(source / name) != digest:
