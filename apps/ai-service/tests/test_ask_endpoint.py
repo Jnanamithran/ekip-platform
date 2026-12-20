@@ -719,6 +719,8 @@ def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stu
 
 
 def test_assistant_ask_intersects_source_scope_before_retrieval(monkeypatch, sql_ask_client):
+    workspace_answer = AsyncMock()
+    monkeypatch.setattr(main, 'answer_request', workspace_answer)
     scope = main.IndexScope(exclude=[], revisions={'allowed': 1, 'outside': 3},
                             filenames={'allowed': 'Policy.pdf', 'outside': 'Outside.pdf'})
     monkeypatch.setattr(main, 'load_index_scope', AsyncMock(return_value=scope))
@@ -753,6 +755,7 @@ def test_assistant_ask_intersects_source_scope_before_retrieval(monkeypatch, sql
     assert make_plan.call_args.args[2] == ['allowed']
     assert generate.call_args.kwargs['model'] == main.FALLBACK_MODEL
     assert generate.call_args.kwargs['assistant_instructions'] == 'Use one bullet.'
+    workspace_answer.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

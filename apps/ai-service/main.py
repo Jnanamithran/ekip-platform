@@ -44,7 +44,8 @@ from retrieval.ask import Plan, best_five, make_plan, pack_context, query_vector
 from embeddings.versions import VERSION, family_id, latest_ids, refresh_latest, version_number
 from reranking.reranker import rerank
 from generation.generator import (
-    DEFAULT_MODEL, FALLBACK_MODEL, LLMModelUnavailable, NO_DOCUMENT_ANSWER, OLLAMA_URL, generate_answer, generate_comparison, rewrite_query,
+    DEFAULT_MODEL, FALLBACK_MODEL, LLMModelUnavailable, NO_DOCUMENT_ANSWER, OLLAMA_URL,
+    generate_answer, generate_comparison, rewrite_query,
     classify_query_route,
 )
 from generation.structured_comparison import compare_spreadsheet_rows
@@ -274,13 +275,13 @@ class AssistantScope(BaseModel):
 class AskRequest(BaseModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     rbac: RBACInfo
+    assistant: AssistantScope | None = None
     token: Optional[str] = None
     request_id: str
     stream: bool = False
     versioned_search: bool = True
     conversation_context: List[Annotated[str, StringConstraints(max_length=500)]] = Field(default_factory=list, max_length=6)
     verify_claim: bool = False
-    assistant: AssistantScope | None = None
 
 
 class RouteRequest(BaseModel):
@@ -1082,12 +1083,33 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).digest()
 
 
+async def answer_for_assistant(req, emit, metrics):
+    emit("progress", "searching")
+    scope, intent, vectors = await asyncio.gather(
+        load_index_scope(req.token), asyncio.to_thread(resolve_version_filter, req.query), query_vectors(req.query),
+    )
+    scope = scope.restrict_documents(set(req.assistant.document_ids))
+    info = req.rbac
+    rbac = RBACContext(
+        org_id=info.org_id, workspace_id=info.workspace_id,
+        department_id=info.department_id, department_ids=info.department_ids or [info.department_id],
+        role_id=info.role_id, is_owner=info.is_owner,
+        allowed_role_ids=info.allowed_role_ids or [info.role_id], index_scope=scope,
+    )
+    plan = await asyncio.to_thread(make_plan, rbac, intent, topic_ids(req.query, scope))
+    metrics["resolved_version"] = plan.resolved
+    result = await run_text_pipeline(
+        req.query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
+        metrics=metrics, verify_claim=req.verify_claim, assistant=req.assistant,
+    )
+    return AskResponse(**result)
+
+
 async def answer_request(req, emit, metrics):
     emit("progress", "searching")
     query = req.query
     key = digest([" ".join(query.casefold().split()), req.rbac.model_dump(), req.verify_claim])
-    assistant = getattr(req, "assistant", None)
-    cached = _answers.get(key) if assistant is None else None
+    cached = _answers.get(key)
     if cached and perf_counter() - cached.created >= 300:
         _answers.pop(key)
         cached = None
@@ -1110,8 +1132,6 @@ async def answer_request(req, emit, metrics):
         scope, intent, vectors = await asyncio.gather(
             load_index_scope(req.token), asyncio.to_thread(resolve_version_filter, query), query_vectors(query),
         )
-    if assistant:
-        scope = scope.restrict_documents(set(assistant.document_ids))
     rbac = RBACContext(
         org_id=req.rbac.org_id, workspace_id=req.rbac.workspace_id,
         department_id=req.rbac.department_id, department_ids=req.rbac.department_ids or [req.rbac.department_id],
@@ -1124,9 +1144,8 @@ async def answer_request(req, emit, metrics):
     result = await run_text_pipeline(
         query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
         metrics=metrics, verify_claim=req.verify_claim,
-        **({"assistant": assistant} if assistant else {}),
     )
-    if not assistant and not req.verify_claim and not (result.get("has_answer") or result.get("conflict")):
+    if not req.verify_claim and not (result.get("has_answer") or result.get("conflict")):
         # Scans may have no text points. Apply the same version intent to
         # authorized filenames before the visual service scores any pages.
         rows = []
@@ -1143,7 +1162,7 @@ async def answer_request(req, emit, metrics):
         answer = await visual_fallback(req, rbac, ids, result, intent.compare)
     else:
         answer = AskResponse(**result)
-    if not assistant and answer.has_answer and answer.context_document_versions:
+    if answer.has_answer and answer.context_document_versions:
         version = metrics["resolved_version"]
         _answers[key] = CachedAnswer(
             perf_counter(), answer, version, metrics["top_rerank_score"],
@@ -1175,7 +1194,8 @@ async def ask(req: AskRequest, _service_key: None = Depends(require_backend_serv
 
     async def execute():
         try:
-            result = await answer_request(req, emit, metrics)
+            answer = answer_for_assistant if req.assistant else answer_request
+            result = await answer(req, emit, metrics)
             if (result.has_answer or result.conflict) and metrics["ttft_ms"] is None:
                 emit("context", result.context_document_versions)
                 emit("token", result.answer)

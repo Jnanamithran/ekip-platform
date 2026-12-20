@@ -34,12 +34,6 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
-const useAssistants = requirePermission('documents:search');
-const manageAssistants = requirePermission('workspace:manage');
-router.get('/assistants', useAssistants, teamAssistants.list);
-router.post('/assistants', useAssistants, manageAssistants, teamAssistants.save);
-router.put('/assistants/:id', useAssistants, manageAssistants, teamAssistants.save);
-router.delete('/assistants/:id', useAssistants, manageAssistants, teamAssistants.remove);
 router.post('/route/classify', requireAnyPermission('documents:search', 'data:query'), queryLimiter, aiController.classifyAskRoute);
 router.get('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.list);
 router.post('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.create);
@@ -84,6 +78,13 @@ router.get('/shared-conversations/:id', requirePermission('documents:search'), c
 router.post('/history/:historyId/rating', requirePermission('documents:search'), evaluationFeedback.rate);
 router.post('/history/:historyId/feedback', requirePermission('documents:search'), evaluationFeedback.submit);
 router.delete('/history', requireAnyPermission('documents:search', 'data:query'), aiController.clearAnswerHistory);
+
+const useAssistants = requirePermission('documents:search');
+const manageAssistants = requirePermission('workspace:manage');
+router.get('/assistants', useAssistants, teamAssistants.list);
+router.post('/assistants', useAssistants, manageAssistants, teamAssistants.save);
+router.put('/assistants/:id', useAssistants, manageAssistants, teamAssistants.save);
+router.delete('/assistants/:id', useAssistants, manageAssistants, teamAssistants.remove);
 
 // Upload and process a document (ingestion pipeline)
 router.post(

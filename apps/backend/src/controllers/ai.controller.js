@@ -494,13 +494,6 @@ async function ask(req, res) {
   try {
     const rbac = { ...rbacFromReq(req), user_id: req.user.user_id };
     const url = `${AI_SERVICE_URL}/ask`;
-    const requestId = req.body.request_id;
-    if (typeof requestId !== 'string' || !/^[\w-]{1,100}$/.test(requestId)) {
-      return res.status(400).json({ error: 'A valid request_id is required' });
-    }
-    if (typeof req.body.query !== 'string' || !req.body.query.trim() || req.body.query.trim().length > 2000) {
-      return res.status(400).json({ error: 'Enter a question of up to 2,000 characters.' });
-    }
     let assistant;
     let assistantDocumentIds;
     if (req.body.assistant_id != null) {
@@ -512,6 +505,13 @@ async function ask(req, res) {
         return res.status(404).json({ error: 'Assistant or its authorized documents are unavailable.' });
       }
       assistantDocumentIds = new Set(assistant.sources.map(({ document_id }) => document_id));
+    }
+    const requestId = req.body.request_id;
+    if (typeof requestId !== 'string' || !/^[\w-]{1,100}$/.test(requestId)) {
+      return res.status(400).json({ error: 'A valid request_id is required' });
+    }
+    if (typeof req.body.query !== 'string' || !req.body.query.trim() || req.body.query.trim().length > 2000) {
+      return res.status(400).json({ error: 'Enter a question of up to 2,000 characters.' });
     }
     const conversation = await resolveConversation(req, req.body.conversation_id, req.body.query);
     if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
@@ -534,15 +534,15 @@ async function ask(req, res) {
 
     const payload = {
       query: req.body.query,
+      ...(assistant && { assistant: {
+        instructions: assistant.instructions, model: assistant.model, document_ids: [...assistantDocumentIds],
+      } }),
       stream: streaming,
       rbac,
       token: req.headers['x-ai-token'] || '',
       request_id: requestId,
       versioned_search: true,
       verify_claim: req.body.verify_claim === true,
-      ...(assistant && { assistant: {
-        instructions: assistant.instructions, model: assistant.model, document_ids: [...assistantDocumentIds],
-      } }),
     };
     const contextWithinScope = (ids) => !assistantDocumentIds || ids.every((id) => assistantDocumentIds.has(id));
 
