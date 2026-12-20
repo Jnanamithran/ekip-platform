@@ -26,7 +26,7 @@ async function authenticate(req, res, next) {
       where: { id: claims.user_id },
       select: principalSelect,
     });
-    if (!user || !user.active) {
+    if (!user || !user.active || (claims.session_version ?? 0) !== (user.session_version ?? 0)) {
       return res.status(401).json({ error: 'Invalid or inactive account' });
     }
     const principal = principalFromUser(user);

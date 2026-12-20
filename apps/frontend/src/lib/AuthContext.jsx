@@ -33,13 +33,20 @@ export function AuthProvider({ children }) {
     return me;
   }
 
+  async function doCompleteSso(connection, ticket) {
+    await api.completeSso(connection, ticket);
+    const me = await api.getMe();
+    setUser(me);
+    return me;
+  }
+
   async function doLogout() {
     await api.logout();
     setUser(null);
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, login: doLogin, logout: doLogout }}>
+    <AuthContext.Provider value={{ user, loading, login: doLogin, completeSso: doCompleteSso, logout: doLogout }}>
       {children}
     </AuthContext.Provider>
   );
