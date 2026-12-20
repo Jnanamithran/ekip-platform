@@ -1314,7 +1314,7 @@ async function ingestDocument({
           document: { ...existing, status: 'Processing', stage, progress: 5 },
           disposition: published ? 'replacement_queued' : 'queued',
           discardedSource: job?.replacement_storage_key,
-        });
+        }));
       }
 
       await saveSource();
