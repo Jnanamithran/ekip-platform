@@ -34,6 +34,8 @@ app.use(express.json({ limit: '100kb' }));
 
 // Authentication and RBAC routes
 app.use('/auth', require('./routes/auth.routes'));
+app.use('/sso', require('./routes/sso.routes'));
+app.use('/scim/v2', require('./routes/scim.routes'));
 app.use('/admin', require('./routes/admin.routes'));
 app.use('/roles', require('./routes/roles.routes'));
 app.use('/organizations', require('./routes/organization.routes'));

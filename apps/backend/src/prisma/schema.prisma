@@ -72,6 +72,8 @@ model User {
   email                  String                     @unique
   password_hash          String
   active                 Boolean                    @default(true)
+  session_version        Int                        @default(0)
+  federated_identity     FederatedIdentity?
   failed_login_attempts  Int                        @default(0)
   locked_until           DateTime?
   department             Department                 @relation(fields: [department_id], references: [id])
@@ -83,6 +85,25 @@ model User {
   integration_tokens     IntegrationToken[]
 
   @@index([role_id])
+}
+
+model FederatedIdentity {
+  user_id        String @id
+  connection     String
+  subject        String
+  user           User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([connection, subject])
+}
+
+model SsoExchange {
+  digest      String   @id
+  connection  String
+  purpose     String
+  payload     Json
+  expires_at  DateTime
+
+  @@index([expires_at])
 }
 
 model Document {
@@ -435,6 +456,7 @@ model RetrievalTrace {
 }
 
 model RefreshToken {
+  session_version Int @default(0)
   id         String   @id @default(uuid())
   user_id    String
   token_hash String   @unique

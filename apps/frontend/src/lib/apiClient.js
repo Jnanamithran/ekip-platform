@@ -119,6 +119,31 @@ export async function apiFetch(path, options = {}) {
 }
 
 
+export async function startSso(connection) {
+    if (!/^[a-z0-9-]{1,40}$/.test(connection)) throw new Error("Enter a valid organization SSO code.");
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const proof = btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(proof));
+    const challenge = [...new Uint8Array(digest)].map((part) => part.toString(16).padStart(2, "0")).join("");
+    sessionStorage.setItem("ekip-sso-proof", JSON.stringify({ connection, proof }));
+    window.location.assign(API_URL.replace(/\/$/, "") + "/sso/" + encodeURIComponent(connection) + "/start?challenge=" + challenge);
+}
+
+export async function completeSso(connection, ticket) {
+    const saved = sessionStorage.getItem("ekip-sso-proof");
+    sessionStorage.removeItem("ekip-sso-proof");
+    const request = saved ? JSON.parse(saved) : null;
+    if (request?.connection !== connection) throw new Error("Start single sign-on again from this browser tab.");
+    const response = await fetch(API_URL.replace(/\/$/, "") + "/sso/" + encodeURIComponent(connection) + "/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proof: request.proof, ticket }),
+    });
+    const data = await parseJsonSafe(response);
+    if (!response.ok) throw new Error(data?.error || "Could not complete single sign-on.");
+    setTokens(data);
+}
+
 export async function login(email, password) {
     const res = await fetch(API_URL + '/auth/login', {
         method: 'POST',

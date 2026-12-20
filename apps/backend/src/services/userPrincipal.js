@@ -4,6 +4,7 @@ const principalSelect = {
   id: true,
   email: true,
   active: true,
+  session_version: true,
   role_id: true,
   department_id: true,
   role: {

@@ -18,20 +18,31 @@ const withOrg = { department: { include: { workspace: true } } };
 
 // Builds the access token with the agreed field names
 function buildAccessToken(user) {
-  return signAccessToken({ user_id: user.id });
+  return signAccessToken({
+    user_id: user.id,
+    ...(user.session_version > 0 && { session_version: user.session_version }),
+  });
 }
 
 // Creates a refresh token, stores only its hash, returns the real one
-async function createRefreshToken(userId) {
+async function createRefreshToken(userId, sessionVersion = 0, db = prisma) {
   const token = generateRefreshToken();
-  await prisma.refreshToken.create({
+  await db.refreshToken.create({
     data: {
       user_id: userId,
+      ...(sessionVersion > 0 && { session_version: sessionVersion }),
       token_hash: hashToken(token),
       expires_at: refreshExpiry(),
     },
   });
   return token;
+}
+
+async function issueSession(user, db = prisma) {
+  return {
+    access_token: buildAccessToken(user),
+    refresh_token: await createRefreshToken(user.id, user.session_version, db),
+  };
 }
 
 // Account lockout: after this many failed attempts the account is locked...
@@ -70,8 +81,12 @@ async function login(req, res) {
 
     const user = await prisma.user.findUnique({
       where: { email: email.toLowerCase() },
-      include: withOrg,
+      include: { ...withOrg, federated_identity: { select: { user_id: true } } },
     });
+    if (user?.federated_identity) {
+      await auditLogin(req, user, 'failure', { reason: 'federated_account' });
+      return rejectLogin(res, 'federated_account');
+    }
 
     const ok = await bcrypt.compare(password, user ? user.password_hash : DUMMY_PASSWORD_HASH);
     if (!user) {
@@ -121,10 +136,7 @@ async function login(req, res) {
       });
     }
 
-    const tokens = {
-      access_token: buildAccessToken(user),
-      refresh_token: await createRefreshToken(user.id),
-    };
+    const tokens = await issueSession(user);
     await auditLogin(req, user, 'success');
     res.json(tokens);
   } catch (err) {
@@ -164,9 +176,11 @@ async function changePassword(req, res) {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.user.user_id },
-      select: { id: true, password_hash: true },
+      select: { id: true, password_hash: true, session_version: true,
+        federated_identity: { select: { user_id: true } } },
     });
     if (!user) return res.status(404).json({ error: 'User not found' });
+    if (user.federated_identity) return res.status(403).json({ error: 'Manage your password through your identity provider' });
     if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
       return res.status(400).json({ error: 'Current password is incorrect' });
     }
@@ -187,8 +201,7 @@ async function changePassword(req, res) {
     await audit.log(req, 'auth.password_change', { type: 'user', id: user.id });
 
     res.json({
-      access_token: buildAccessToken(user),
-      refresh_token: await createRefreshToken(user.id),
+      ...await issueSession(user),
       message: 'Password changed successfully.',
     });
   } catch (err) {
@@ -225,7 +238,7 @@ async function refresh(req, res) {
     if (record.expires_at < new Date()) {
       return res.status(401).json({ error: 'Refresh token expired' });
     }
-    if (!record.user.active) {
+    if (!record.user.active || (record.session_version ?? 0) !== (record.user.session_version ?? 0)) {
       return res.status(403).json({
         error: 'Account deactivated. Contact your administrator.',
         code: 'ACCOUNT_DEACTIVATED',
@@ -233,10 +246,7 @@ async function refresh(req, res) {
     }
     // The user is re-read from the database, so a changed role or
     // department shows up in the new access token
-    res.json({
-      access_token: buildAccessToken(record.user),
-      refresh_token: await createRefreshToken(record.user_id),
-    });
+    res.json(await issueSession(record.user));
   } catch (err) {
     logInternalError('[auth] session refresh failed', err);
     res.status(500).json({ error: 'Something went wrong' });
@@ -276,4 +286,4 @@ async function logout(req, res) {
   }
 }
 
-module.exports = { login, getMe, refresh, logout, changePassword };
+module.exports = { issueSession, login, getMe, refresh, logout, changePassword };
