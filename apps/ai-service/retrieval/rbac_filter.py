@@ -120,7 +120,9 @@ def build_access_filter(
         should=version_conditions,
         must_not=[
             FieldCondition(key="index_pending", match=MatchValue(value=True)),
-            *(scope.exclude if scope is not None else []),
+            *(scope.exclude if scope is not None else [
+                FieldCondition(key="source_acl_managed", match=MatchValue(value=True)),
+            ]),
         ],
     )
 

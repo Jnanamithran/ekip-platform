@@ -1,5 +1,6 @@
 const { logInternalError } = require('../utils/logging');
 const path = require('path');
+const { randomUUID } = require('node:crypto');
 const { google } = require('googleapis');
 const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
@@ -50,8 +51,8 @@ const tokenKey = (userId) => ({ user_id_provider: { user_id: userId, provider: P
 
 // Builds a Drive client for this user from their stored (encrypted) tokens.
 // Returns null if they have not connected Google Drive.
-async function getDrive(userId) {
-  const record = await prisma.integrationToken.findUnique({ where: tokenKey(userId) });
+async function getDrive(userId, credential) {
+  const record = credential || await prisma.integrationToken.findUnique({ where: tokenKey(userId) });
   if (!record) return null;
 
   const client = newOAuthClient();
@@ -65,8 +66,8 @@ async function getDrive(userId) {
   client.on('tokens', (t) => {
     if (!t.access_token) return;
     prisma.integrationToken
-      .update({
-        where: tokenKey(userId),
+      .updateMany({
+        where: { user_id: userId, provider: PROVIDER, connection_revision: record.connection_revision },
         data: {
           access_token: encryptToken(t.access_token),
           expires_at: t.expiry_date ? new Date(t.expiry_date) : null,
@@ -83,8 +84,30 @@ function isConnectionExpired(err) {
   return String(err?.message || '').includes('invalid_grant') || err?.code === 401;
 }
 
+async function removeDriveConnection(userId) {
+  return prisma.$transaction(async (db) => {
+    const { count } = await db.integrationToken.deleteMany({ where: { user_id: userId, provider: PROVIDER } });
+    if (!count) return 0;
+    const sources = await db.connectorSource.findMany({
+      where: { owner_id: userId, kind: 'drive' }, select: { id: true },
+    });
+    const ids = sources.map(({ id }) => id);
+    if (ids.length) {
+      await db.connectorSource.updateMany({
+        where: { id: { in: ids } },
+        data: { lease_id: null, lease_until: null },
+      });
+      await db.document.updateMany({
+        where: { source_acl_source_id: { in: ids }, source_acl_expires_at: { not: null } },
+        data: { source_acl_expires_at: null, access_version: { increment: 1 } },
+      });
+    }
+    return count;
+  });
+}
+
 async function replyReconnect(res, userId) {
-  await prisma.integrationToken.deleteMany({ where: { user_id: userId, provider: PROVIDER } });
+  await removeDriveConnection(userId);
   return res.status(400).json({
     error: 'Google Drive connection expired. Please reconnect.',
     code: 'GOOGLE_RECONNECT_REQUIRED',
@@ -148,6 +171,8 @@ async function callback(req, res) {
 
     const { tokens } = await newOAuthClient().getToken(String(code));
     const data = {
+      connection_revision: randomUUID(),
+      drive_permission_id: null, drive_org_id: null, drive_workspace_id: null,
       access_token: encryptToken(tokens.access_token),
       expires_at: tokens.expiry_date ? new Date(tokens.expiry_date) : null,
       ...(tokens.refresh_token && { refresh_token: encryptToken(tokens.refresh_token) }),
@@ -176,9 +201,34 @@ async function callback(req, res) {
 async function status(req, res) {
   const record = await prisma.integrationToken.findUnique({
     where: tokenKey(req.user.user_id),
-    select: { id: true },
+    select: { id: true, drive_permission_id: true, drive_org_id: true, drive_workspace_id: true },
   });
-  res.json({ connected: Boolean(record) });
+  res.json({ connected: Boolean(record), identity_verified: Boolean(record?.drive_permission_id &&
+    record.drive_org_id === req.user.org_id && record.drive_workspace_id === req.user.workspace_id) });
+}
+
+async function verifyDriveIdentity(req, res) {
+  try {
+    const record = await prisma.integrationToken.findUnique({ where: tokenKey(req.user.user_id) });
+    if (!record) return res.status(409).json({ error: 'Connect Google Drive first' });
+    const drive = await getDrive(req.user.user_id, record);
+    const identity = (await drive.about.get({ fields: 'user(permissionId)' }, { timeout: 30000 })).data.user?.permissionId;
+    if (typeof identity !== 'string' || !identity || identity.length > 250) {
+      return res.status(502).json({ error: 'Google Drive could not verify the connected identity' });
+    }
+    const updated = await prisma.integrationToken.updateMany({
+      where: { user_id: req.user.user_id, provider: PROVIDER, connection_revision: record.connection_revision },
+      data: {
+        drive_permission_id: identity, drive_org_id: req.user.org_id, drive_workspace_id: req.user.workspace_id,
+      },
+    });
+    if (!updated.count) return res.status(409).json({ error: 'Drive connection changed. Verify it again.' });
+    return res.json({ identity_verified: true });
+  } catch (error) {
+    if (isConnectionExpired(error)) return replyReconnect(res, req.user.user_id);
+    logInternalError('[integrations] Drive identity verification failed', error);
+    return res.status(502).json({ error: 'Could not verify the connected Drive identity' });
+  }
 }
 
 function driveParentQuery(parentId) {
@@ -442,9 +492,7 @@ async function importFiles(req, res) {
 // DELETE /integrations/google/disconnect
 async function disconnect(req, res) {
   try {
-    const { count } = await prisma.integrationToken.deleteMany({
-      where: { user_id: req.user.user_id, provider: PROVIDER },
-    });
+    const count = await removeDriveConnection(req.user.user_id);
     if (count > 0) {
       await audit.log(req, 'drive.disconnect', { type: 'integration', id: PROVIDER });
     }
@@ -468,4 +516,5 @@ module.exports = {
   driveParentQuery,
   MIME_TO_EXT,
   FOLDER_MIME_TYPE,
+  verifyDriveIdentity,
 };

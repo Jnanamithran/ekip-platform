@@ -31,9 +31,24 @@ connecting account's encrypted read-only credentials. It walks the full
 folder tree, compares stable file IDs and Drive revisions, and retires files
 that leave a complete snapshot. A failure to list a folder leaves the
 previous index in place. The Integrations page lists each source's status,
-tracked files, last successful scan and next scheduled scan. This branch
-uses configured EKIP roles for scheduled copies. ACL mirroring is tracked
-separately. [Drive file discovery](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list)
+tracked files, last successful scan and next scheduled scan.
+[Drive file discovery](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list)
+
+### Permissions on scheduled copies
+
+A reader connects Drive and verifies their connected identity in
+Integrations. EKIP obtains the opaque Google permission ID from that
+credential. A scheduled file requires both the configured EKIP role and
+department grants and a fresh, matching direct Google user grant. An owner
+also needs the matching source identity. Group, domain, public and unmapped
+grants do not confer EKIP access. An incomplete permission scan hides the
+affected copy, and access expires if sync stops refreshing it. Disconnecting
+the syncing account hides its scheduled copies.
+[Google Drive permissions](https://developers.google.com/workspace/drive/api/reference/rest/v3/permissions/list) |
+[Google Drive account information](https://developers.google.com/workspace/drive/api/reference/rest/v3/about)
+
+Manual imports use the grants selected at import. Only scheduled Drive
+copies are covered by the automatic mirror.
 
 ## Register and monitor
 

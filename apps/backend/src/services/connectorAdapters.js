@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const { constants } = require('node:fs');
 const path = require('node:path');
 const { folderSegments } = require('./documentFolders');
+const { drivePermissionSnapshot } = require('./drivePermissions');
 
 const MAX_BYTES = 50 * 1024 * 1024;
 const expectedTypes = new Set(['.pdf', '.docx', '.xlsx', '.csv', '.txt']);
@@ -139,6 +140,25 @@ async function googleDrive(source) {
   if (!drive) throw new Error('The source owner must reconnect Google Drive');
   const { folder_id } = source.configuration;
   const options = { timeout: 30000 };
+  async function permissionSnapshot(fileId) {
+    const rows = [];
+    let pageToken;
+    let pages = 0;
+    try {
+      do {
+        if (++pages > 10) throw new Error('Drive permissions listing exceeded 10 pages');
+        const { data } = await drive.permissions.list({
+          fileId, pageToken, pageSize: 100, supportsAllDrives: true,
+          fields: 'nextPageToken, permissions(id,type,role,deleted,expirationTime)',
+        }, options);
+        rows.push(...(data.permissions || []));
+        pageToken = data.nextPageToken;
+      } while (pageToken);
+      return { ...drivePermissionSnapshot(rows, Date.now(), source.interval_secs), complete: true };
+    } catch {
+      return { identities: [], expiresAt: null, complete: false };
+    }
+  }
   const metadataFields = 'id, name, mimeType, size, version, driveId, trashed';
   const metadata = async (fileId) => (await drive.files.get({
     fileId, supportsAllDrives: true, fields: metadataFields,
@@ -191,6 +211,7 @@ async function googleDrive(source) {
       }
       return files;
     },
+    permissionSnapshot,
     async read(file) {
       const data = await downloadDriveFile(drive, file.id, MAX_BYTES, true);
       const current = await metadata(file.id);

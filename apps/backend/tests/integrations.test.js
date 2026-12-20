@@ -3,6 +3,8 @@ const mockPrisma = {
   user: { findUnique: jest.fn() },
   integrationToken: { findUnique: jest.fn(), upsert: jest.fn(), deleteMany: jest.fn() },
   auditLog: { create: jest.fn() },
+  connectorSource: { findMany: jest.fn().mockResolvedValue([]) },
+  $transaction: jest.fn((operation) => operation(mockPrisma)),
 };
 const mockGetToken = jest.fn();
 const mockGetFile = jest.fn();

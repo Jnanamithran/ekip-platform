@@ -4,11 +4,43 @@ const { PrismaClient } = require('@prisma/client');
 const { principalSelect, principalFromUser } = require('./userPrincipal');
 const { adapters, offline } = require('./connectorAdapters');
 const { ingestDocument, removeConnectorDocument } = require('../controllers/ai.controller');
+const { queueDocumentIndexOperation } = require('./documentIndexOperations');
 const { validateAllowedRoleIds, validateDocumentDepartment } = require('./documentAuthorization');
 const { logInternalError } = require('../utils/logging');
 
 const prisma = new PrismaClient();
 const leaseMs = 120000;
+
+async function refreshSourceAcl(user, documentId, source, acl) {
+  const sourceId = source.id;
+  await prisma.$transaction(async (db) => {
+    const owned = await db.connectorSource.updateMany({
+      where: { id: source.id, lease_id: source.lease_id, enabled: true, lease_until: { gt: new Date() } },
+      data: { lease_until: new Date(Date.now() + leaseMs) },
+    });
+    if (!owned.count) throw new Error('The Drive sync lease expired');
+    const document = await db.document.findFirst({
+      where: {
+        id: documentId, source_acl_source_id: sourceId,
+        department: { workspace: { id: user.workspace_id, org_id: user.org_id } },
+      },
+      select: { source_acl_identities: true, source_acl_expires_at: true, access_version: true },
+    });
+    if (!document) return;
+    const changed = JSON.stringify(document.source_acl_identities) !== JSON.stringify(acl.identities) ||
+      Boolean(document.source_acl_expires_at) !== Boolean(acl.expiresAt);
+    const updated = await db.document.updateMany({
+      where: { id: documentId, source_acl_source_id: sourceId, access_version: document.access_version },
+      data: {
+        source_acl_identities: acl.identities, source_acl_expires_at: acl.expiresAt,
+        ...(changed && { access_version: { increment: 1 } }),
+      },
+    });
+    if (changed && updated.count) await queueDocumentIndexOperation(db, {
+      org_id: user.org_id, workspace_id: user.workspace_id, document_id: documentId,
+    }, 'Access');
+  });
+}
 
 async function syncSource(source, renew) {
   const account = await prisma.user.findUnique({ where: { id: source.owner_id }, select: principalSelect });
@@ -44,10 +76,21 @@ async function syncSource(source, renew) {
   });
   const byDocument = new Map(documents.map((document) => [document.id, document]));
 
+  let incompletePermissions = 0;
   for (const file of snapshot) {
     await renew();
     const record = byExternalId.get(file.id);
     const document = byDocument.get(record?.document_id);
+    const acl = adapter.permissionSnapshot ? await adapter.permissionSnapshot(file.id) : null;
+    if (acl) {
+      await renew();
+      if (record) await refreshSourceAcl(user, record.document_id, source, acl);
+      if (!acl.complete) {
+        incompletePermissions++;
+        continue;
+      }
+      if (!acl.identities.length) continue;
+    }
     if (document && document.status === 'Indexed' && document.stage === 'Complete' &&
         record.source_version === file.version && record.relative_path === file.path) continue;
     if (document?.status === 'Processing') continue;
@@ -58,6 +101,7 @@ async function syncSource(source, renew) {
     const result = await ingestDocument({
       user, buffer, filename: path.posix.basename(file.path), folderPath,
       allowedRoleIds: source.role_ids, departmentId: source.department_id,
+      ...(acl && { sourceAcl: { ...acl, sourceId: source.id, leaseId: source.lease_id } }),
     });
     if (result.status >= 400) throw new Error('Could not queue document indexing for the connector');
     if (record && record.document_id !== result.body.document_id &&
@@ -83,6 +127,7 @@ async function syncSource(source, renew) {
       where: { source_id: source.id, external_id: file.external_id, document_id: file.document_id },
     });
   }
+  return incompletePermissions;
 }
 
 async function nextConnectorSync() {
@@ -108,10 +153,25 @@ async function nextConnectorSync() {
 
   let result;
   try {
-    await syncSource(source, renew);
-    result = { last_success: new Date(), last_error: null };
+    const incomplete = await syncSource({ ...source, lease_id }, renew);
+    result = incomplete
+      ? { last_error: "Drive permissions could not be verified for " + incomplete + " files. Their copies are hidden." }
+      : { last_success: new Date(), last_error: null };
   } catch (error) {
     logInternalError('[connector] synchronization failed', error);
+    if (source.kind === 'drive') {
+      await prisma.$transaction(async (db) => {
+        const current = await db.connectorSource.updateMany({
+          where: owned, data: { last_error: 'Drive permissions could not be refreshed' },
+        });
+        if (current.count) {
+          await db.document.updateMany({
+            where: { source_acl_source_id: source.id, source_acl_expires_at: { not: null } },
+            data: { source_acl_expires_at: null, access_version: { increment: 1 } },
+          });
+        }
+      });
+    }
     result = { last_error: 'Sync failed. Check source availability, permissions and pending indexing.' };
   } finally {
     await prisma.connectorSource.updateMany({
