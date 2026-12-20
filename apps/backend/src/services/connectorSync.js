@@ -19,6 +19,9 @@ async function syncSource(source, renew) {
         !['documents:upload', 'documents:delete'].every((permission) => user.permissions.includes(permission))))) {
     throw new Error('The connector owner no longer has workspace publishing permissions');
   }
+  if (source.kind === 'drive' && !user.is_owner && !user.permissions.includes('drive:import')) {
+    throw new Error('The connector owner no longer has Drive import permission');
+  }
   const department = await validateDocumentDepartment(prisma, user, source.department_id);
   const roles = await validateAllowedRoleIds(prisma, source.role_ids, user, source.department_id);
   if (department.error || roles.error) throw new Error('The connector department or role grants changed');

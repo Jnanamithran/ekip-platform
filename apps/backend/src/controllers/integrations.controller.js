@@ -189,10 +189,10 @@ function driveParentQuery(parentId) {
   return `'${id}' in parents and trashed=false`;
 }
 
-async function downloadDriveFile(drive, fileId, maxBytes = MAX_FILE_BYTES) {
+async function downloadDriveFile(drive, fileId, maxBytes = MAX_FILE_BYTES, sharedDrives = false) {
   const response = await drive.files.get(
-    { fileId, alt: 'media' },
-    { responseType: 'stream' }
+    { fileId, alt: 'media', ...(sharedDrives && { supportsAllDrives: true }) },
+    { responseType: 'stream', ...(sharedDrives && { timeout: 30000 }) }
   );
   const chunks = [];
   let size = 0;
@@ -464,4 +464,8 @@ module.exports = {
   importFiles,
   disconnect,
   downloadDriveFile,
+  getDrive,
+  driveParentQuery,
+  MIME_TO_EXT,
+  FOLDER_MIME_TYPE,
 };

@@ -5,11 +5,16 @@ const {
   requireAnyPermission,
 } = require('../middleware/auth.middleware');
 const { importLimiter } = require('../middleware/rateLimiter');
+const { offline } = require('../services/connectorAdapters');
 const {
   connect, callback, status, listFolders, listFiles, importFiles, disconnect,
 } = require('../controllers/integrations.controller');
 
 const router = express.Router();
+router.use('/google', (req, res, next) => {
+  if (offline()) return res.status(503).json({ error: 'Google Drive is disabled in offline mode' });
+  return next();
+});
 
 // Google sends the browser here with no login token, so this is the ONE
 // route that is not behind authenticate. Its identity comes from the signed state.
