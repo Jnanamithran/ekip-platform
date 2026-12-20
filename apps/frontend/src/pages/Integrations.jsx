@@ -100,6 +100,8 @@ export default function Integrations() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [connected, setConnected] = useState(false);
+  const [identityVerified, setIdentityVerified] = useState(false);
+  const [verifyingIdentity, setVerifyingIdentity] = useState(false);
   const [checking, setChecking] = useState(true);
   const [driveFiles, setDriveFiles] = useState([]);
   const [driveFolders, setDriveFolders] = useState([]);
@@ -209,6 +211,7 @@ export default function Integrations() {
         if (!active) return;
         const isConnected = Boolean(res.connected);
         setConnected(isConnected);
+        setIdentityVerified(Boolean(res.identity_verified));
         if (isConnected) {
           const roleRequest =
             user?.is_owner || user?.permissions?.includes("documents:manage_access")
@@ -354,6 +357,19 @@ export default function Integrations() {
     }
   }
 
+  async function verifyDriveIdentity() {
+    setVerifyingIdentity(true);
+    setError("");
+    try {
+      const { identity_verified } = await apiFetch("/integrations/google/verify-identity", { method: "POST" });
+      setIdentityVerified(Boolean(identity_verified));
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setVerifyingIdentity(false);
+    }
+  }
+
   async function handleDisconnect() {
     if (!window.confirm("Disconnect Google Drive? Imported documents stay searchable.")) return;
     setError("");
@@ -361,6 +377,7 @@ export default function Integrations() {
     try {
       await disconnectDrive();
       setConnected(false);
+      setIdentityVerified(false);
       setDriveFiles([]);
       setDriveFolders([]);
       setFolderStack([]);
@@ -442,7 +459,8 @@ export default function Integrations() {
       )}
 
       {canManageSync && <ScheduledDriveSync connected={connected} canSchedule={canSchedule}
-        folder={folderStack.at(-1)} departmentId={selectedDepartmentId} roleId={user.role_id} />}
+        folder={folderStack.at(-1)} departmentId={selectedDepartmentId} roleId={user.role_id}
+        identityVerified={identityVerified} roleOptions={getRolesForDepartment(selectedDepartmentId)} />}
 
       <Card className="p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
@@ -470,6 +488,13 @@ export default function Integrations() {
 
         {connected && (
           <div>
+            <div className="mb-3 flex items-center gap-2">
+              {identityVerified
+                ? <Badge tone="success">Drive identity verified</Badge>
+                : <Button size="sm" variant="secondary" disabled={verifyingIdentity} onClick={verifyDriveIdentity}>
+                    Verify Drive identity
+                  </Button>}
+            </div>
             <p className="notice mb-4 bg-background text-muted">
               EKIP requests read-only access to files in your Google Drive. Imports are limited to
               files and folders you select here, and are organized by department. EKIP roles govern manually imported copies.

@@ -6,9 +6,11 @@ import Card from "../ui/Card";
 import Select from "../ui/Select";
 import StatusBanner from "../ui/StatusBanner";
 
-export default function ScheduledDriveSync({ connected, canSchedule, folder, departmentId, roleId }) {
+export default function ScheduledDriveSync({ connected, canSchedule, folder, departmentId, roleId, identityVerified, roleOptions }) {
   const [report, setReport] = useState(null);
   const [interval, setIntervalSeconds] = useState("300");
+  const [extraRoles, setExtraRoles] = useState([]);
+  const selectedRoles = [roleId, ...extraRoles.filter((id) => roleOptions.some((role) => role.id === id))];
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -52,7 +54,7 @@ export default function ScheduledDriveSync({ connected, canSchedule, folder, dep
       folder_id: folder.id,
       interval_secs: Number(interval),
       department_id: departmentId,
-      role_ids: [roleId],
+      role_ids: selectedRoles,
     });
   }
 
@@ -61,7 +63,10 @@ export default function ScheduledDriveSync({ connected, canSchedule, folder, dep
       <h2 className="text-sm font-semibold text-content">Scheduled Drive sync</h2>
       {error && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
       {report?.offline && <p className="text-sm text-secondary">Online sync is disabled in offline mode.</p>}
-      {connected && canSchedule && report && !report.offline && (
+      {connected && canSchedule && !identityVerified && <p className="text-sm text-secondary">
+        Verify your Drive identity before scheduling sync.
+      </p>}
+      {connected && identityVerified && canSchedule && report && !report.offline && (
         <form className="flex flex-wrap items-end gap-2" onSubmit={schedule}>
           <Select id="drive-sync-interval" label="Sync frequency" value={interval}
             onChange={(event) => setIntervalSeconds(event.target.value)}>
@@ -69,6 +74,19 @@ export default function ScheduledDriveSync({ connected, canSchedule, folder, dep
             <option value="900">Every 15 minutes</option>
             <option value="3600">Every hour</option>
           </Select>
+          {roleOptions.some((role) => role.id !== roleId) && (
+            <fieldset className="rounded-md border border-line px-3 py-2 text-xs text-content">
+              <legend>Additional EKIP roles</legend>
+              {roleOptions.filter((role) => role.id !== roleId).map((role) => (
+                <label className="flex items-center gap-2" key={role.id}>
+                  <input type="checkbox" checked={extraRoles.includes(role.id)} onChange={(event) =>
+                    setExtraRoles((ids) => event.target.checked ? [...ids, role.id] : ids.filter((id) => id !== role.id))
+                  } />
+                  {role.name}
+                </label>
+              ))}
+            </fieldset>
+          )}
           <Button size="sm" type="submit" disabled={pending || !folder || !departmentId || !roleId}>
             {folder ? "Schedule " + folder.name : "Open a folder to schedule"}
           </Button>

@@ -21,6 +21,7 @@ const user = {
 describe('document authorization with scoped roles', () => {
   it('requires both an authorized department and an explicit role grant', () => {
     expect(documentAccessWhere(user)).toEqual({
+      source_acl_source_id: null,
       department: {
         workspace: { id: 'workspace-1', org_id: 'org-1' },
       },
@@ -63,6 +64,7 @@ describe('document authorization with scoped roles', () => {
     };
 
     expect(documentAccessWhere(manager, { manageAccess: true })).toEqual({
+      source_acl_source_id: null,
       department: {
         workspace: { id: 'workspace-1', org_id: 'org-1' },
       },

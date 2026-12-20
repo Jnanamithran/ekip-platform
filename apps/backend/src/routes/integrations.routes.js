@@ -7,7 +7,7 @@ const {
 const { importLimiter } = require('../middleware/rateLimiter');
 const { offline } = require('../services/connectorAdapters');
 const {
-  connect, callback, status, listFolders, listFiles, importFiles, disconnect,
+  connect, callback, status, listFolders, listFiles, importFiles, disconnect, verifyDriveIdentity,
 } = require('../controllers/integrations.controller');
 
 const router = express.Router();
@@ -24,6 +24,7 @@ router.use(authenticate);
 
 router.get('/google/connect', requirePermission('drive:connect'), connect);
 router.get('/google/status', requireAnyPermission('drive:connect', 'drive:import'), status);
+router.post('/google/verify-identity', requireAnyPermission('drive:connect', 'drive:import'), verifyDriveIdentity);
 router.get('/google/folders', requirePermission('drive:import'), listFolders);
 router.get('/google/files', requirePermission('drive:import'), listFiles);
 router.post('/google/import', requirePermission('drive:import'), importLimiter, importFiles);

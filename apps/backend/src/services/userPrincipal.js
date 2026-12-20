@@ -6,6 +6,10 @@ const principalSelect = {
   active: true,
   role_id: true,
   department_id: true,
+  integration_tokens: {
+    where: { provider: 'google' },
+    select: { drive_permission_id: true, drive_org_id: true, drive_workspace_id: true },
+  },
   role: {
     select: {
       id: true, name: true, permissions: true, is_owner: true, scope: true,
@@ -34,8 +38,12 @@ function principalFromUser(user) {
       departmentIds.add(department.id);
     }
   }
+  const identity = user.integration_tokens?.find((token) =>
+    token.drive_org_id === orgId && token.drive_workspace_id === workspaceId && token.drive_permission_id
+  );
   return {
     user_id: user.id,
+    ...(identity && { drive_permission_id: identity.drive_permission_id }),
     email: user.email,
     org_id: orgId,
     workspace_id: workspaceId,

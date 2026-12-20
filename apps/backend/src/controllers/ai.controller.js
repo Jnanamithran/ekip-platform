@@ -1003,6 +1003,7 @@ async function ingestDocument({
   allowedRoleIds,
   departmentId,
   folderPath,
+  sourceAcl,
 }) {
   const department = await validateDocumentDepartment(prisma, user, departmentId);
   if (department.error) {
@@ -1034,6 +1035,16 @@ async function ingestDocument({
 
   try {
     const result = await prisma.$transaction(async (db) => {
+      if (sourceAcl) {
+        const stillActive = await db.connectorSource.updateMany({
+          where: {
+            id: sourceAcl.sourceId, lease_id: sourceAcl.leaseId, enabled: true, lease_until: { gt: new Date() },
+            workspace_id: user.workspace_id, org_id: user.org_id, owner_id: user.user_id,
+          },
+          data: { lease_until: new Date(Date.now() + 120000) },
+        });
+        if (!stillActive.count) return { status: 409, error: 'Drive sync authorization changed' };
+      }
       if (folderPath) await lockDocumentFolders(db, targetDepartmentId);
       const folder = await resolveDocumentFolder(db, {
         workspaceId: user.workspace_id, departmentId: targetDepartmentId,
@@ -1047,7 +1058,10 @@ async function ingestDocument({
       // Coordinate concurrent uploads to the same location and grants across backend replicas.
       const lockKey = JSON.stringify([scope, effectiveRoleIds]);
       await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`;
-      const accessWhere = documentAccessWhere(user);
+      const accessWhere = {
+        ...documentAccessWhere(user, { ignoreSourceAcl: true }),
+        source_acl_source_id: sourceAcl?.sourceId || null,
+      };
       const existing = await db.document.findFirst({
         where: {
           ...accessWhere,
@@ -1097,6 +1111,11 @@ async function ingestDocument({
           progress: 5,
           storage_key: storageKey,
           content_sha256: hash,
+          ...(sourceAcl && {
+            source_acl_source_id: sourceAcl.sourceId,
+            source_acl_identities: sourceAcl.identities,
+            source_acl_expires_at: sourceAcl.expiresAt,
+          }),
           allowed_roles: { create: effectiveRoleIds.map((role_id) => ({ role_id })) },
           ingestion_job: { create: {} },
         },
@@ -1290,6 +1309,7 @@ async function applyDocumentIndexOperation(db, job) {
       where: { id, department: { workspace: { id: workspaceId, org_id: orgId } } },
       select: {
         department_id: true, inherits_folder_permissions: true, access_version: true,
+        source_acl_source_id: true,
         allowed_roles: { select: { role_id: true } },
         folder: { select: { allowed_roles: { select: { role_id: true } } } },
       },
@@ -1299,6 +1319,7 @@ async function applyDocumentIndexOperation(db, job) {
       department_id: document.department_id,
       allowed_role_ids: effectiveDocumentRoles(document),
       acl_revision: document.access_version,
+      ...(document.source_acl_source_id && { source_acl_managed: true }),
     };
     operations = DOCUMENT_VECTOR_COLLECTIONS.map((collection) =>
       writeDocumentVectorPayload(collection, id, orgId, payload, null, workspaceId));
@@ -1363,7 +1384,7 @@ async function listDocumentFolders(req, res) {
         permissions_inherited: true,
         allowed_roles: { select: { role_id: true } },
         _count: { select: {
-          documents: canManage ? true : { where: documentAccessWhere(user) },
+          documents: { where: documentAccessWhere(user, { manageAccess: true }) },
           children: canManage ? true : { where: deleteWhere },
         } },
       },
@@ -1779,6 +1800,7 @@ async function processIngestAttempt(job, { renew, complete }) {
           department_id: document.department_id,
           allowed_role_ids: roleIds,
           acl_revision: (document.access_version ?? 1) + Number(replacesIndex),
+          ...(document.source_acl_source_id && { source_acl_managed: true }),
         }, version);
       }
     }, retired, edition);
@@ -2255,8 +2277,9 @@ async function removeConnectorDocument(user, sourceId, id) {
   if (!user.is_owner && !user.permissions.includes('documents:delete')) return false;
   const root = 'Connector ' + sourceId;
   const access = {
-    AND: [documentAccessWhere(user), {
+    AND: [documentAccessWhere(user, { ignoreSourceAcl: true }), {
       uploaded_by: user.user_id,
+      OR: [{ source_acl_source_id: null }, { source_acl_source_id: sourceId }],
       folder: { OR: [{ relative_path: root }, { relative_path: { startsWith: root + '/' } }] },
     }],
   };

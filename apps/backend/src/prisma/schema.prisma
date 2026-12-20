@@ -100,6 +100,9 @@ model Document {
   index_version String?
   version_number Int                 @default(1)
   content_sha256 String?
+  source_acl_source_id String?
+  source_acl_identities String[] @default([])
+  source_acl_expires_at DateTime?
   storage_key   String?
   uploaded_by   String
   created_at    DateTime             @default(now())
@@ -485,6 +488,10 @@ model IntegrationToken {
   access_token  String
   refresh_token String?
   expires_at    DateTime?
+  connection_revision String @default("legacy")
+  drive_permission_id String?
+  drive_org_id String?
+  drive_workspace_id String?
   created_at    DateTime  @default(now())
   user          User      @relation(fields: [user_id], references: [id])
 

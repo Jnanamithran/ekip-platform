@@ -1,4 +1,6 @@
-function documentAccessWhere(user, { manageAccess = false } = {}) {
+const { sourceAclWhere } = require('./drivePermissions');
+
+function documentAccessWhere(user, { manageAccess = false, ignoreSourceAcl = false } = {}) {
   const canManageAccess =
     manageAccess &&
     (user.is_owner || user.permissions.includes('documents:manage_access'));
@@ -13,6 +15,7 @@ function documentAccessWhere(user, { manageAccess = false } = {}) {
     [user.department_id];
 
   return {
+    ...(!ignoreSourceAcl && sourceAclWhere(user)),
     department: {
       workspace: { id: user.workspace_id, org_id: user.org_id },
     },

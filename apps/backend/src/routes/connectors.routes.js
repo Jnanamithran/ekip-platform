@@ -53,10 +53,16 @@ router.post('/', requirePermission('documents:upload'), requirePermission('docum
     return res.status(400).json({ error: 'Choose a mounted folder, public GitHub repository or an online Drive folder' });
   }
   try {
-    if (kind === 'drive' && !await prisma.integrationToken.findUnique({
-      where: { user_id_provider: { user_id: req.user.user_id, provider: 'google' } },
-      select: { id: true },
-    })) return res.status(409).json({ error: 'Connect Google Drive before scheduling a sync' });
+    if (kind === 'drive') {
+      const identity = await prisma.integrationToken.findUnique({
+        where: { user_id_provider: { user_id: req.user.user_id, provider: 'google' } },
+        select: { drive_permission_id: true, drive_org_id: true, drive_workspace_id: true },
+      });
+      if (!identity?.drive_permission_id || identity.drive_org_id !== req.user.org_id ||
+          identity.drive_workspace_id !== req.user.workspace_id) {
+        return res.status(409).json({ error: 'Verify the connected Drive identity before scheduling sync' });
+      }
+    }
     const department = await validateDocumentDepartment(prisma, req.user, department_id);
     if (department.error) return res.status(department.status).json({ error: department.error });
     const grants = await validateAllowedRoleIds(prisma, role_ids, req.user, department.departmentId);
