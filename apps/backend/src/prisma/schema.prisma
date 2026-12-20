@@ -82,25 +82,40 @@ model User {
   refresh_tokens         RefreshToken[]
   integration_tokens     IntegrationToken[]
   public_api_keys        PublicApiKey[]
+  subscriptions          KnowledgeSubscription[]
 
   @@index([role_id])
 }
 
 model PublicApiKey {
-  id           String   @id @default(uuid())
+  id           String    @id @default(uuid())
   user_id      String
   org_id       String
   workspace_id String
   role_id      String
   is_owner     Boolean
-  digest       String   @unique
+  digest       String    @unique
   name         String
-  created_at   DateTime @default(now())
+  created_at   DateTime  @default(now())
   expires_at   DateTime
   revoked_at   DateTime?
-  user         User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user         User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id, org_id, workspace_id])
+}
+
+model KnowledgeSubscription {
+  id           String   @id @default(uuid())
+  user_id      String
+  org_id       String
+  workspace_id String
+  kind         String
+  target       String
+  created_at   DateTime @default(now())
+  read_through DateTime @default(now())
+  user         User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, org_id, workspace_id, kind, target], map: "KnowledgeSubscription_scope_target_key")
 }
 
 model Document {
@@ -147,6 +162,7 @@ model DocumentVersion {
 
   @@unique([document_id, number])
   @@index([supersedes_id])
+  @@index([published_at])
 }
 
 model DocumentIngestJob {

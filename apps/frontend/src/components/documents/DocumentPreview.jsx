@@ -1,10 +1,12 @@
 import { X } from "lucide-react";
 import ModalBackdrop from "../motion/ModalBackdrop";
 import { useEffect, useState } from "react";
-import { getExtractedDocumentPreview, getPdfPreview } from "../../lib/apiClient";
+import { apiFetch, getExtractedDocumentPreview, getPdfPreview } from "../../lib/apiClient";
+import Button from "../ui/Button";
 
 export default function DocumentPreview({ documentId, filename, fileType, onClose }) {
   const [preview, setPreview] = useState(null);
+  const [follow, setFollow] = useState({});
   const isPdf = fileType?.toLowerCase() === "pdf";
 
   useEffect(() => {
@@ -40,6 +42,20 @@ export default function DocumentPreview({ documentId, filename, fileType, onClos
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
+  async function followDocument() {
+    setFollow({ id: documentId, pending: true });
+    try {
+      await apiFetch("/ai/subscriptions", {
+        method: "POST",
+        body: JSON.stringify({ kind: "document", target: documentId }),
+      });
+      setFollow({ id: documentId, active: true });
+      window.dispatchEvent(new Event("knowledge-subscriptions-updated"));
+    } catch (error) {
+      setFollow({ id: documentId, error: error.message });
+    }
+  }
+
   return (
     <ModalBackdrop
       onMouseDown={(event) => {
@@ -57,15 +73,26 @@ export default function DocumentPreview({ documentId, filename, fileType, onClos
             <h2 className="truncate font-mono text-sm font-medium text-content">{filename}</h2>
             <p className="text-xs uppercase text-muted">{fileType} preview</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close document preview"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-line text-muted transition-colors hover:bg-subtle hover:text-content"
-          >
-            <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {(preview?.url || preview?.pages) && (
+              <Button size="sm" variant="secondary" onClick={followDocument}
+                disabled={follow.id === documentId && (follow.pending || follow.active)}>
+                {follow.id === documentId && follow.active ? "Following" : "Follow document"}
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close document preview"
+              className="inline-flex size-8 items-center justify-center rounded-lg border border-line text-muted transition-colors hover:bg-subtle hover:text-content"
+            >
+              <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
         </header>
+        {follow.id === documentId && follow.error && (
+          <p role="alert" className="px-4 py-2 text-sm text-danger">{follow.error}</p>
+        )}
         {preview?.error ? (
           <p role="alert" className="m-auto max-w-lg p-6 text-center text-sm text-danger">
             {preview.error}
