@@ -8,6 +8,7 @@ const documentVersions = require('../controllers/documentVersions.controller');
 const documentImpact = require('../controllers/documentImpact.controller');
 const accessRequests = require('../controllers/accessRequests.controller');
 const conversations = require('../controllers/conversations.controller');
+const teamAssistants = require('../controllers/teamAssistants.controller');
 const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
 const prompts = require('../controllers/prompts.controller');
 const subscriptions = require('../controllers/subscriptions.controller');
@@ -104,6 +105,13 @@ router.get('/document-drafts', reviewPermissions, aiController.listDrafts);
 router.get('/document-drafts/:id/source', reviewPermissions, aiController.downloadDraft);
 router.post('/document-drafts/:id/:action', reviewPermissions, uploadLimiter, aiController.transitionDraft);
 router.delete('/document-drafts/:id', requirePermission('documents:upload'), aiController.deleteDraft);
+
+const useAssistants = requirePermission('documents:search');
+const manageAssistants = requirePermission('workspace:manage');
+router.get('/assistants', useAssistants, teamAssistants.list);
+router.post('/assistants', useAssistants, manageAssistants, teamAssistants.save);
+router.put('/assistants/:id', useAssistants, manageAssistants, teamAssistants.save);
+router.delete('/assistants/:id', useAssistants, manageAssistants, teamAssistants.remove);
 
 // Upload and process a document (ingestion pipeline)
 router.post(

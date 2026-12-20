@@ -58,7 +58,8 @@ coverage.
 - [x] Test tenant and role isolation across mixed-format demo corpus fixtures (`test_rbac_leakage.py`, `test_demo_corpus.py`)
 - [x] Lockfile-based web and backend image builds, a dedicated migration job, npm advisory checks, and a Compose startup test in CI
 - [x] Publish [deployment and security checks](10_Deployment_Handbook.md#production-deployment-checks)
-- [ ] Remaining Phase 2 items: team assistants and sandboxed spreadsheet SQL/pandas querying
+- [x] Workspace-managed Team Assistants with saved instructions, deployment model choice, and live document scope
+- [ ] Remaining Phase 2 item: sandboxed SQL querying directly over spreadsheets
 - [ ] Phase 3 governance, depth, operations, and release items (items 37–68)
 - [ ] Validate backups, restore, shared rate limiting, connector egress, and
   inference capacity on the intended production infrastructure

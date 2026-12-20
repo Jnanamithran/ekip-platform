@@ -7,6 +7,7 @@ const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const { logInternalError } = require('../utils/logging');
 const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
+const { resolveForAsk } = require('./teamAssistants.controller');
 const { resolveDocumentFolder, lockDocumentFolders } = require('../services/documentFolders');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
 const { transitions, matchesDraftBase } = require('../services/documentApproval');
@@ -572,6 +573,18 @@ async function ask(req, res) {
     const rbac = { ...rbacFromReq(req), user_id: req.user.user_id };
     const research = req.body.research === true && req.body.verify_claim !== true;
     const url = AI_SERVICE_URL + (research ? '/research' : '/ask');
+    let assistant;
+    let assistantDocumentIds;
+    if (req.body.assistant_id != null) {
+      if (typeof req.body.assistant_id !== 'string' || !/^[\w-]{1,100}$/.test(req.body.assistant_id)) {
+        return res.status(400).json({ error: 'A valid assistant is required.' });
+      }
+      assistant = await resolveForAsk(prisma, req.user, req.body.assistant_id);
+      if (!assistant?.sources.length) {
+        return res.status(404).json({ error: 'Assistant or its authorized documents are unavailable.' });
+      }
+      assistantDocumentIds = new Set(assistant.sources.map(({ document_id }) => document_id));
+    }
     const requestId = req.body.request_id;
     if (typeof requestId !== 'string' || !/^[\w-]{1,100}$/.test(requestId)) {
       return res.status(400).json({ error: 'A valid request_id is required' });
@@ -608,6 +621,12 @@ async function ask(req, res) {
       versioned_search: true,
       verify_claim: req.body.verify_claim === true,
     };
+    if (assistant) {
+      payload.assistant = {
+        instructions: assistant.instructions, model: assistant.model, document_ids: [...assistantDocumentIds],
+      };
+    }
+    const contextWithinScope = (ids) => !assistantDocumentIds || ids.every((id) => assistantDocumentIds.has(id));
 
     failureMessage = 'Failed to reach AI service';
     const resp = await axios.post(url, payload, {
@@ -635,7 +654,8 @@ async function ask(req, res) {
           if (event === 'event: error') return fail(502, 'Document search failed. Please retry.');
           if (event === 'event: context') {
             if (!isJsonObject(data) || !Object.keys(data).length || Object.keys(data).length > 100 ||
-                Object.values(data).some((v) => !Number.isInteger(v) || v < 1)) {
+                Object.values(data).some((v) => !Number.isInteger(v) || v < 1) ||
+                !contextWithinScope(Object.keys(data))) {
               return fail(502, 'Invalid document authorization metadata.');
             }
             versions = data;
@@ -679,6 +699,7 @@ async function ask(req, res) {
     if (
       !isJsonObject(contextVersions) ||
       Object.keys(contextVersions).length > 100 ||
+      !contextWithinScope(Object.keys(contextVersions)) ||
       Object.entries(contextVersions).some(
         ([id, version]) => !id || !Number.isInteger(version) || version < 1
       )

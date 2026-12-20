@@ -21,6 +21,7 @@ import DataSources from "./pages/DataSources";
 import Integrations from "./pages/Integrations";
 import AccountSettings from "./pages/AccountSettings";
 import PromptLibrary from "./pages/PromptLibrary";
+import TeamAssistants from "./pages/TeamAssistants";
 import CompareFiles from "./pages/CompareFiles";
 import AdminConsole from "./pages/AdminConsole";
 
@@ -93,6 +94,15 @@ function AppRoutes() {
           element={
             <RequirePermission path="/app/prompts">
               <PromptLibrary />
+            </RequirePermission>
+          }
+        />
+
+        <Route
+          path="assistants"
+          element={
+            <RequirePermission path="/app/assistants">
+              <TeamAssistants />
             </RequirePermission>
           }
         />

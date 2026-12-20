@@ -84,4 +84,4 @@ function requireAnyPermission(...permissions) {
   };
 }
 
-module.exports = { authenticate, requirePermission, requireAnyPermission };
+module.exports = { authenticate, hasEffectivePermission, requirePermission, requireAnyPermission };

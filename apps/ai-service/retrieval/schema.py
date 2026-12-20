@@ -26,11 +26,24 @@ class IndexScope(BaseModel):
     verified_until: dict[str, datetime] = Field(default_factory=dict)
     grants: dict[str, DocumentGrant] | None = None
 
+    def restrict_documents(self, document_ids: set[str]) -> "IndexScope":
+        allowed = self.revisions.keys() & document_ids
+        return self.model_copy(update={
+            "revisions": {key: self.revisions[key] for key in sorted(allowed)},
+            "filenames": {key: value for key, value in self.filenames.items() if key in allowed},
+            "created_at": {key: value for key, value in self.created_at.items() if key in allowed},
+            "editions": {key: value for key, value in self.editions.items() if key in allowed},
+            "supersession": self.matched_supersession(allowed),
+            "grants": None if self.grants is None else {
+                key: value for key, value in self.grants.items() if key in allowed
+            },
+        })
+
     def current(self, documents: dict[str, int]) -> dict[str, int]:
         return {doc_id: revision for doc_id, revision in documents.items()
                 if self.revisions.get(doc_id) == revision}
 
-    def matched_supersession(self, documents: dict[str, int]) -> dict[str, str]:
+    def matched_supersession(self, documents: dict[str, int] | set[str]) -> dict[str, str]:
         return {new: old for new, old in self.supersession.items()
                 if new in documents and old in documents}
 

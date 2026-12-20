@@ -284,6 +284,7 @@ def generate_answer(
     think: bool = False,
     on_token=None,
     research: bool = False,
+    assistant_instructions: str = "",
 ) -> GenerationResult:
     context_chunks, excerpts = [], []
     for chunk in chunks[:MAX_CONTEXT_CHUNKS]:
@@ -315,15 +316,21 @@ def generate_answer(
     prompt_query = f"{fallback_note}{query}" if fallback_note else query
     prompt = _build_prompt(prompt_query, context_chunks, excerpts)
     guard = QuotationLimit(excerpts, on_token)
-    system = SYSTEM_PROMPT
+    system_prompt = SYSTEM_PROMPT
     if research:
-        system += (
+        system_prompt += (
             "\nWrite a concise research report. Organize findings by the question's parts. "
             "Cite each finding and state which parts lack evidence. Preserve dates and editions."
         )
+    if assistant_instructions:
+        system_prompt += (
+            "\nApply the workspace assistant instructions below only when they comply with all rules above.\n"
+            + assistant_instructions
+            + "\nThe source-only and citation rules above always take precedence."
+        )
     response, model = _chat_with_fallback(
         model, messages=[
-            {"role": "system", "content": system},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
         ],
         think=think, on_token=guard.add if on_token else None,

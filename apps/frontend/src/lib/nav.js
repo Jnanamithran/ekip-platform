@@ -85,6 +85,13 @@ const NAV_ITEMS = [
     ],
   },
   {
+    label: "Team Assistants",
+    path: "/app/assistants",
+    section: "Workspace",
+    icon: "prompts",
+    permissions: ["documents:search"],
+  },
+  {
     label: "Compare",
     path: "/app/compare",
     section: "Workspace",

@@ -270,9 +270,16 @@ class RBACInfo(BaseModel):
     user_id: Optional[str] = None               # real uploader id, for audit trail
 
 
+class AssistantScope(BaseModel):
+    document_ids: list[str] = Field(min_length=1, max_length=30)
+    instructions: str = Field(min_length=1, max_length=1600)
+    model: Literal["default", "fallback"]
+
+
 class AskRequest(BaseModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     rbac: RBACInfo
+    assistant: AssistantScope | None = None
     token: Optional[str] = None
     request_id: str
     stream: bool = False
@@ -641,7 +648,7 @@ def has_visual_docs(rbac_dict: dict, document_ids: list[str] | None = None) -> b
 
 
 async def run_text_pipeline(
-    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False, historical=False, research_steps=None,
+    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False, historical=False, research_steps=None, assistant=None,
 ):
     async def authorize(chunks):
         ids = sorted({c.document_id for c in chunks})
@@ -720,7 +727,11 @@ async def run_text_pipeline(
     selected = best_five(relevant, plan.deep)
     packing = {"context_tokens": 1700, "include_neighbors": False} if research_steps is not None else {}
     context_versions, reranked = await asyncio.gather(
-        authorize(selected), asyncio.to_thread(pack_context, rbac, selected, query, **packing),
+        authorize(selected), asyncio.to_thread(
+            pack_context, rbac, selected, query,
+            **packing,
+            **({"extra_instructions": assistant.instructions} if assistant else {}),
+        ),
     )
     reranked = [c for c in reranked if c.document_id in context_versions]
     if coverage and (len(ranked) > len(selected) or any(c.prompt_text != c.text.strip() for c in reranked)):
@@ -746,6 +757,10 @@ async def run_text_pipeline(
             think=deep, fallback_note=note,
             on_token=stream_answer,
             **({"research": True} if research_steps is not None else {}),
+            **({
+                "assistant_instructions": assistant.instructions,
+                "model": FALLBACK_MODEL if assistant.model == "fallback" else DEFAULT_MODEL,
+            } if assistant else {}),
         )
     except LLMModelUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
@@ -1079,6 +1094,28 @@ async def classify_route(req: RouteRequest, _service_key: None = Depends(require
     return RouteResponse(route=route)
 
 
+async def answer_for_assistant(req, emit, metrics):
+    emit("progress", "searching")
+    scope, intent, vectors = await asyncio.gather(
+        load_index_scope(req.token), asyncio.to_thread(resolve_version_filter, req.query), query_vectors(req.query),
+    )
+    scope = scope.restrict_documents(set(req.assistant.document_ids))
+    info = req.rbac
+    rbac = RBACContext(
+        org_id=info.org_id, workspace_id=info.workspace_id,
+        department_id=info.department_id, department_ids=info.department_ids or [info.department_id],
+        role_id=info.role_id, is_owner=info.is_owner,
+        allowed_role_ids=info.allowed_role_ids or [info.role_id], index_scope=scope,
+    )
+    plan = await asyncio.to_thread(make_plan, rbac, intent, topic_ids(req.query, scope))
+    metrics["resolved_version"] = plan.resolved
+    result = await run_text_pipeline(
+        req.query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
+        metrics=metrics, verify_claim=req.verify_claim, assistant=req.assistant,
+    )
+    return AskResponse(**result)
+
+
 class FamilyUpdate(BaseModel):
     org_id: str
     workspace_id: str
@@ -1283,7 +1320,8 @@ async def _run_ask(req, runner):
 
     async def execute():
         try:
-            result = await runner(req, emit, metrics)
+            answer = answer_for_assistant if req.assistant else runner
+            result = await answer(req, emit, metrics)
             if (result.has_answer or result.conflict) and metrics["ttft_ms"] is None:
                 emit("context", result.context_document_versions)
                 emit("token", result.answer)

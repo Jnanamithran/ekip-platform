@@ -718,6 +718,46 @@ def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stu
     assert events[-1][1]['sources'][0]['source_num'] == 1
 
 
+def test_assistant_ask_intersects_source_scope_before_retrieval(monkeypatch, sql_ask_client):
+    workspace_answer = AsyncMock()
+    monkeypatch.setattr(main, 'answer_request', workspace_answer)
+    scope = main.IndexScope(exclude=[], revisions={'allowed': 1, 'outside': 3},
+                            filenames={'allowed': 'Policy.pdf', 'outside': 'Outside.pdf'})
+    monkeypatch.setattr(main, 'load_index_scope', AsyncMock(return_value=scope))
+    monkeypatch.setattr(main, 'query_vectors', AsyncMock(return_value=([], None)))
+    monkeypatch.setattr(main, 'authorize_document_context', AsyncMock(return_value={
+        'allowed': 1, 'outside': 3,
+    }))
+    make_plan = Mock(side_effect=lambda rbac, intent, ids: main.Plan(ids, [None], '1', False))
+    monkeypatch.setattr(main, 'make_plan', make_plan)
+    candidate = RetrievedChunk(
+        chunk_id='allowed-chunk', document_id='allowed', filename='Policy.pdf',
+        page_num=1, text='Review the policy monthly.', score=1,
+    )
+    monkeypatch.setattr(main, 'search', AsyncMock(return_value=[candidate]))
+    monkeypatch.setattr(main, 'pack_context', lambda _rbac, chunks, _query, **_kwargs: chunks)
+    monkeypatch.setattr(main, 'rerank', lambda query, chunks, top_n: chunks)
+    generate = Mock(return_value=SimpleNamespace(
+        answer='Review the policy monthly. [S1]', context_chunks=[candidate], model=main.FALLBACK_MODEL,
+    ))
+    monkeypatch.setattr(main, 'generate_answer', generate)
+    response = sql_ask_client.post('/ask', json={
+        'query': 'When do I review the policy?',
+        'rbac': {'org_id': 'org-1', 'workspace_id': 'workspace-1', 'department_id': 'department-1',
+                 'role_id': 'viewer', 'is_owner': False},
+        'token': 'caller',
+        'request_id': 'assistant-test',
+        'assistant': {'instructions': 'Use one bullet.', 'model': 'fallback', 'document_ids': ['allowed', 'revoked']},
+    })
+    assert response.status_code == 200
+    assert response.json()['context_document_versions'] == {'allowed': 1}
+    assert make_plan.call_args.args[0].index_scope.revisions == {'allowed': 1}
+    assert make_plan.call_args.args[2] == ['allowed']
+    assert generate.call_args.kwargs['model'] == main.FALLBACK_MODEL
+    assert generate.call_args.kwargs['assistant_instructions'] == 'Use one bullet.'
+    workspace_answer.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     ('answer', 'has_citation', 'expected_has_answer'),
     [

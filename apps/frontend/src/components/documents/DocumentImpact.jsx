@@ -49,6 +49,16 @@ export default function DocumentImpact({ documentId }) {
           ))}
         </ul>
       ) : <p className="text-xs text-muted">No visible co-citations.</p>}
+      <h3 className="font-semibold text-content">Team assistants using this document</h3>
+      {report.assistants?.length ? (
+        <ul className="list-disc pl-4 text-xs">
+          {report.assistants.map(({ id, name }) => (
+            <li key={id}>
+              <Link className="text-accent underline" to={"/app/assistants?id=" + encodeURIComponent(id)}>{name}</Link>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-xs text-muted">No visible assistant depends on this document.</p>}
       <p className="text-xs text-muted">Based on up to 100 recent answers in your own or shared conversations.</p>
     </section>
   );
