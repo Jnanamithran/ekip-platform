@@ -19,6 +19,9 @@
 
 > **Deployment** · EKIP is a self-hosted platform. Complete the [production deployment checks](docs/10_Deployment_Handbook.md#production-deployment-checks) before admitting tenant data.
 
+[Project demonstration and measured results](docs/project/README.md) |
+[Phase 3 release report](docs/PHASE_3_RELEASE.md)
+
 ## What you can do
 
 | Feature | What it does |
