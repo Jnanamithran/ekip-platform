@@ -138,6 +138,8 @@ flowchart LR
 | [`apps/ai-service`](apps/ai-service/) | Ingestion, sanitization, hybrid retrieval, citations, comparison, routing, and NL-to-SQL | 8000 |
 | [`apps/ai-service-visual`](apps/ai-service-visual/) | Optional scanned-page embeddings and visual Q&A | 8001 |
 
+See the [text RAG evaluation results](docs/RAG_Evaluation_Results.md) for reproducible retrieval, answer quality and access-isolation measurements.
+
 Explore the RAG evaluation harness in [`baseline/README.md`](baseline/README.md) (`evaluate.py`, `compare_metrics.py`) and the PostgreSQL text-to-SQL benchmark in [`apps/ai-service/benchmarks/text_to_sql/README.md`](apps/ai-service/benchmarks/text_to_sql/README.md).
 
 ## Checks
