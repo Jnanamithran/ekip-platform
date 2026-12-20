@@ -29,10 +29,11 @@ export default function CompareFiles() {
 
   const loadDocuments = useCallback(async (nextCursor = null) => {
     setError("");
+    setLoading(true);
     try {
       const result = await getDocumentsPage(nextCursor, { status: "Indexed", limit: 100 });
       setDocuments((current) => (nextCursor ? [...current, ...result.documents] : result.documents));
-      setCursor(result.next_cursor || null);
+      setCursor(result.nextCursor || null);
       setLeftId((current) => current || result.documents[0]?.id || "");
       setRightId(
         (current) =>
