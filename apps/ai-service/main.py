@@ -16,6 +16,7 @@ if os.path.exists(_env_file):
 
 import json
 import hashlib
+import math
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -45,7 +46,8 @@ from retrieval.ask import Plan, best_five, make_plan, pack_context, query_vector
 from embeddings.versions import VERSION, family_id, latest_ids, refresh_latest, version_number
 from reranking.reranker import rerank
 from generation.generator import (
-    DEFAULT_MODEL, LLMModelUnavailable, NO_DOCUMENT_ANSWER, OLLAMA_URL, generate_answer, generate_comparison, rewrite_query,
+    DEFAULT_MODEL, FALLBACK_MODEL, LLMModelUnavailable, NO_DOCUMENT_ANSWER, OLLAMA_URL,
+    generate_answer, generate_comparison, rewrite_query,
     classify_query_route,
 )
 from generation.structured_comparison import compare_spreadsheet_rows
@@ -1051,8 +1053,8 @@ def update_latest(req: FamilyUpdate):
     return {"ok": True}
 
 
-# Cache only completed answers, keyed by the complete authorized index snapshot.
-# A permission revision, newly accessible document or replacement changes the key.
+# Both the live authorized index and the installed model digests must match.
+# Semantic matches are limited to polite rewordings with identical question text.
 @dataclass
 class CachedAnswer:
     created: float
@@ -1060,6 +1062,8 @@ class CachedAnswer:
     version: str
     score: float | None
     fingerprint: bytes
+    query: str
+    vector: tuple[float, ...]
 
 
 _answers: OrderedDict[bytes, CachedAnswer] = OrderedDict()
@@ -1067,6 +1071,34 @@ _answers: OrderedDict[bytes, CachedAnswer] = OrderedDict()
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).digest()
+
+
+def semantic_question(query):
+    return re.sub(r"^(?:please tell me |could you tell me |can you tell me )", "", query, flags=re.I)
+
+
+def query_similarity(left, right):
+    if len(left) != len(right):
+        return 0.0
+    weight = math.sqrt(sum(value * value for value in left) * sum(value * value for value in right))
+    return sum(a * b for a, b in zip(left, right)) / weight if weight else 0.0
+
+
+def model_tag(name):
+    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+
+async def cache_model_revisions():
+    try:
+        async with backend_connection() as client:
+            response = await client.get(f"{OLLAMA_URL.rstrip('/')}/api/tags")
+            response.raise_for_status()
+        return {
+            row["name"]: row["digest"] for row in response.json()["models"]
+            if row["name"] in {model_tag(DEFAULT_MODEL), model_tag(FALLBACK_MODEL)} and row["digest"]
+        }
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return {}
 
 
 async def answer_request(req, emit, metrics):
@@ -1081,30 +1113,39 @@ async def answer_request(req, emit, metrics):
         scope = await load_index_scope(req.token)
         return historical_scope(scope, cutoff) if cutoff else scope
 
-    key = digest([" ".join(query.casefold().split()), req.rbac.model_dump(), req.verify_claim])
-    cached = _answers.get(key)
+    cacheable = bool(req.rbac.user_id and not req.verify_claim and not req.conversation_context)
+    key = digest([semantic_question(query), req.rbac.model_dump(), req.versioned_search, str(cutoff) if cutoff else None])
+    cached = _answers.get(key) if cacheable else None
     if cached and perf_counter() - cached.created >= 300:
         _answers.pop(key)
         cached = None
-
-    if cached:
-        scope = await read_scope()
-        if cached.fingerprint == digest([key.hex(), cached.version, scope.model_dump(mode="json")]):
-            versions = cached.response.context_document_versions
-            try:
-                current = await authorize_document_context(req.token, sorted(versions))
-            except (httpx.HTTPError, ValueError) as error:
-                raise HTTPException(503, "Document authorization is unavailable") from error
-            if current == versions:
-                metrics.update(resolved_version=cached.version, top_rerank_score=cached.score, cache_hit=True)
-                emit("context", versions)
-                emit("token", cached.response.answer)
-                return cached.response
-        intent, vectors = await asyncio.gather(asyncio.to_thread(resolve_version_filter, query), query_vectors(query))
-    else:
-        scope, intent, vectors = await asyncio.gather(
-            read_scope(), asyncio.to_thread(resolve_version_filter, query), query_vectors(query),
-        )
+    exact = bool(cached and cached.query == query)
+    scope, intent, vectors, models = await asyncio.gather(
+        read_scope(), asyncio.to_thread(resolve_version_filter, query),
+        query_vectors(query) if not exact else asyncio.sleep(0),
+        cache_model_revisions() if cacheable else asyncio.sleep(0, result={}),
+    )
+    fingerprint = digest([scope.model_dump(mode="json"), models, intent.versions, intent.compare]) if models else None
+    vector = tuple(vectors[0]) if vectors is not None else ()
+    if (
+        fingerprint and cached and cached.fingerprint == fingerprint
+        and (cached.query == query or query_similarity(vector, cached.vector) >= 0.98)
+    ):
+        versions = cached.response.context_document_versions
+        try:
+            current = await authorize_document_context(req.token, sorted(versions))
+        except (httpx.HTTPError, ValueError) as error:
+            raise HTTPException(503, "Document authorization is unavailable") from error
+        if current == versions:
+            metrics.update(resolved_version=cached.version, top_rerank_score=cached.score, cache_hit=True,
+                           semantic_cache_hit=cached.query != query)
+            emit("context", versions)
+            emit("token", cached.response.answer)
+            return cached.response
+        _answers.pop(key, None)
+    if exact:
+        vectors = await query_vectors(query)
+        vector = tuple(vectors[0]) if vectors is not None else ()
     rbac = RBACContext(
         org_id=req.rbac.org_id, workspace_id=req.rbac.workspace_id,
         department_id=req.rbac.department_id, department_ids=req.rbac.department_ids or [req.rbac.department_id],
@@ -1141,11 +1182,14 @@ async def answer_request(req, emit, metrics):
         answer = await visual_fallback(req, rbac, ids, result, intent.compare)
     else:
         answer = AskResponse(**result)
-    if answer.has_answer and answer.context_document_versions:
-        version = metrics["resolved_version"]
+    if (
+        fingerprint and answer.has_answer and not answer.conflict
+        and answer.pipeline == "text" and answer.context_document_versions
+        and model_tag(answer.model) in models and await cache_model_revisions() == models
+    ):
         _answers[key] = CachedAnswer(
-            perf_counter(), answer, version, metrics["top_rerank_score"],
-            digest([key.hex(), version, scope.model_dump(mode="json")]),
+            perf_counter(), answer, metrics["resolved_version"], metrics["top_rerank_score"],
+            fingerprint, query, vector,
         )
         if len(_answers) > 256:
             _answers.popitem(last=False)
