@@ -1053,6 +1053,28 @@ async def classify_route(req: RouteRequest, _service_key: None = Depends(require
     return RouteResponse(route=route)
 
 
+async def answer_for_assistant(req, emit, metrics):
+    emit("progress", "searching")
+    scope, intent, vectors = await asyncio.gather(
+        load_index_scope(req.token), asyncio.to_thread(resolve_version_filter, req.query), query_vectors(req.query),
+    )
+    scope = scope.restrict_documents(set(req.assistant.document_ids))
+    info = req.rbac
+    rbac = RBACContext(
+        org_id=info.org_id, workspace_id=info.workspace_id,
+        department_id=info.department_id, department_ids=info.department_ids or [info.department_id],
+        role_id=info.role_id, is_owner=info.is_owner,
+        allowed_role_ids=info.allowed_role_ids or [info.role_id], index_scope=scope,
+    )
+    plan = await asyncio.to_thread(make_plan, rbac, intent, topic_ids(req.query, scope))
+    metrics["resolved_version"] = plan.resolved
+    result = await run_text_pipeline(
+        req.query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
+        metrics=metrics, verify_claim=req.verify_claim, assistant=req.assistant,
+    )
+    return AskResponse(**result)
+
+
 class FamilyUpdate(BaseModel):
     org_id: str
     workspace_id: str
@@ -1081,28 +1103,6 @@ _answers: OrderedDict[bytes, CachedAnswer] = OrderedDict()
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).digest()
-
-
-async def answer_for_assistant(req, emit, metrics):
-    emit("progress", "searching")
-    scope, intent, vectors = await asyncio.gather(
-        load_index_scope(req.token), asyncio.to_thread(resolve_version_filter, req.query), query_vectors(req.query),
-    )
-    scope = scope.restrict_documents(set(req.assistant.document_ids))
-    info = req.rbac
-    rbac = RBACContext(
-        org_id=info.org_id, workspace_id=info.workspace_id,
-        department_id=info.department_id, department_ids=info.department_ids or [info.department_id],
-        role_id=info.role_id, is_owner=info.is_owner,
-        allowed_role_ids=info.allowed_role_ids or [info.role_id], index_scope=scope,
-    )
-    plan = await asyncio.to_thread(make_plan, rbac, intent, topic_ids(req.query, scope))
-    metrics["resolved_version"] = plan.resolved
-    result = await run_text_pipeline(
-        req.query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
-        metrics=metrics, verify_claim=req.verify_claim, assistant=req.assistant,
-    )
-    return AskResponse(**result)
 
 
 async def answer_request(req, emit, metrics):

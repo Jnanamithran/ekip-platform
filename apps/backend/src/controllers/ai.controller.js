@@ -534,9 +534,6 @@ async function ask(req, res) {
 
     const payload = {
       query: req.body.query,
-      ...(assistant && { assistant: {
-        instructions: assistant.instructions, model: assistant.model, document_ids: [...assistantDocumentIds],
-      } }),
       stream: streaming,
       rbac,
       token: req.headers['x-ai-token'] || '',
@@ -544,6 +541,11 @@ async function ask(req, res) {
       versioned_search: true,
       verify_claim: req.body.verify_claim === true,
     };
+    if (assistant) {
+      payload.assistant = {
+        instructions: assistant.instructions, model: assistant.model, document_ids: [...assistantDocumentIds],
+      };
+    }
     const contextWithinScope = (ids) => !assistantDocumentIds || ids.every((id) => assistantDocumentIds.has(id));
 
     failureMessage = 'Failed to reach AI service';

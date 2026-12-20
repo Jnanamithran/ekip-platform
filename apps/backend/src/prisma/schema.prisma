@@ -22,10 +22,10 @@ model Workspace {
   org_id       String
   name         String
   organization Organization @relation(fields: [org_id], references: [id])
+  team_assistants TeamAssistant[]
   departments  Department[]
   data_sources DataSource[]
   folders      DocumentFolder[]
-  team_assistants TeamAssistant[]
 }
 
 model DataSource {
