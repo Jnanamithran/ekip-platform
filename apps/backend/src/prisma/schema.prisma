@@ -168,6 +168,7 @@ model Document {
   index_cleanups DocumentIndexCleanup[]
   versions      DocumentVersion[]
   knowledge_page KnowledgePage?
+  access_requests DocumentAccessRequest[]
 
   @@index([department_id])
   @@index([folder_id])
@@ -231,6 +232,26 @@ model ConnectorFile {
   source         ConnectorSource @relation(fields: [source_id], references: [id], onDelete: Cascade)
 
   @@id([source_id, external_id])
+}
+
+model DocumentAccessRequest {
+  id           String    @id @default(uuid())
+  org_id       String
+  workspace_id String
+  requester_id String
+  history_id   String
+  question     String
+  document_id  String?
+  classified   Boolean   @default(false)
+  state        String    @default("Pending")
+  decided_by   String?
+  decided_at   DateTime?
+  created_at   DateTime  @default(now())
+  document     Document? @relation(fields: [document_id], references: [id], onDelete: SetNull)
+
+  @@unique([requester_id, history_id])
+  @@index([org_id, workspace_id, state, created_at])
+  @@index([document_id, requester_id, state])
 }
 
 model DocumentVersion {

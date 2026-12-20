@@ -533,6 +533,16 @@ describe('POST /ai/authorize-context', () => {
             inherits_folder_permissions: false,
             allowed_roles: { some: { role_id: 'role-manager' } },
           },
+          {
+            access_requests: {
+              some: {
+                requester_id: 'user-1',
+                org_id: 'org-1',
+                workspace_id: 'ws-1',
+                state: 'Approved',
+              },
+            },
+          },
         ],
       },
       select: { id: true, access_version: true },

@@ -19,6 +19,7 @@ import { useAuth } from "../lib/AuthContext";
 import DocumentLibrary from "../components/documents/DocumentLibrary";
 import KnowledgeCanvas from "../components/documents/KnowledgeCanvas";
 import DocumentReviews from "../components/documents/DocumentReviews";
+import AccessRequestInbox from "../components/documents/AccessRequestInbox";
 import DocumentPreview from "../components/documents/DocumentPreview";
 import DocumentVersions from "../components/documents/DocumentVersions";
 import Button from "../components/ui/Button";
@@ -42,6 +43,7 @@ export default function Upload() {
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [requireReview, setRequireReview] = useState(false);
+  const [requestsOpen, setRequestsOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [readingDrop, setReadingDrop] = useState(false);
   const [pendingFiles, setPendingFiles] = useState([]);
@@ -548,6 +550,9 @@ export default function Upload() {
           {(canUpload || canManageAccess) && (
             <Button type="button" variant="secondary" onClick={() => setReviewOpen(true)}>Document reviews</Button>
           )}
+          {canSearch && (canUpload || canManageAccess) && (
+            <Button type="button" variant="secondary" onClick={() => setRequestsOpen(true)}>Access requests</Button>
+          )}
           {canUpload && (
             <Button type="button" variant="secondary" onClick={() => setCanvasOpen(true)}>Knowledge canvas</Button>
           )}
@@ -567,6 +572,8 @@ export default function Upload() {
       )}
 
       {reviewOpen && <DocumentReviews onClose={() => setReviewOpen(false)} onApproved={refreshDocuments} />}
+
+      {requestsOpen && <AccessRequestInbox onClose={() => setRequestsOpen(false)} />}
       {notice && (
         <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />
       )}
