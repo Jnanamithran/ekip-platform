@@ -6,6 +6,7 @@ const helmet = require('helmet');
 const { MulterError } = require('multer');
 const { isIP } = require('node:net');
 const { logInternalError } = require('./utils/logging');
+const operationalMetrics = require('./services/operationalMetrics');
 
 const app = express();
 const trustedProxies = (process.env.TRUST_PROXY || '').split(',').map((entry) => entry.trim()).filter(Boolean);
@@ -30,7 +31,9 @@ const frontendOrigins = (
 
 app.use(helmet());
 app.use(cors({ origin: frontendOrigins }));
+app.use(operationalMetrics.observe);
 app.use(express.json({ limit: '100kb' }));
+app.get('/ops/metrics', operationalMetrics.snapshot);
 
 // Authentication and RBAC routes
 app.use('/auth', require('./routes/auth.routes'));
