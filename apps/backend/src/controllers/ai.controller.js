@@ -192,6 +192,7 @@ function sanitizeConversationHistory(turns) {
 }
 
 async function askSql(req, res) {
+  const started = performance.now();
   const {
     question,
     data_source_id: dataSourceId,
@@ -329,6 +330,9 @@ async function askSql(req, res) {
         sources: [],
         model: '',
         has_answer: !result.cannot_answer_reason,
+        query_role_id: req.user.role_id,
+        query_department_id: req.user.department_id,
+        latency_ms: Math.round(performance.now() - started),
       },
       select: { id: true, created_at: true },
     });
@@ -506,6 +510,7 @@ async function compareFiles(req, res) {
 }
 
 async function ask(req, res) {
+  const started = performance.now();
   let auditEntry;
   const streaming = req.get?.('accept') === 'text/event-stream';
   const controller = new AbortController();
@@ -676,6 +681,9 @@ async function ask(req, res) {
         sources,
         model: resp.data.model,
         has_answer: resp.data.has_answer,
+        query_role_id: req.user.role_id,
+        query_department_id: req.user.department_id,
+        latency_ms: Math.round(performance.now() - started),
         org_id: req.user.org_id ?? null,
         workspace_id: req.user.workspace_id ?? null,
       },
@@ -874,6 +882,7 @@ async function listAnswerHistory(req, res) {
           answer: entry.answer,
           sources,
           model: entry.model,
+          ...(entry.latency_ms != null && { latency_ms: entry.latency_ms }),
           has_answer: entry.has_answer,
           ...(entry.sql ? {
             sql: entry.sql,

@@ -24,6 +24,7 @@ const {
   listKnowledgeGaps,
   queryAnalytics,
   retrievalAnalytics,
+  usageAnalytics,
   listAuditLogs,
   exportAuditLogs,
 } = require('../controllers/admin.controller');
@@ -50,6 +51,7 @@ router.get('/evaluation-candidates/export', requireAnyPermission('evaluations:ma
 router.patch('/evaluation-candidates/:id', requireAnyPermission('evaluations:manage', 'workspace:manage'), evaluationFeedback.review);
 router.get('/analytics/queries', requirePermission('analytics:view'), queryAnalytics);
 router.get('/knowledge-gaps', requireAnyPermission('knowledge_gaps:view', 'workspace:manage'), listKnowledgeGaps);
+router.get('/analytics/usage', requirePermission('analytics:view'), usageAnalytics);
 router.get('/analytics/retrieval', requirePermission('analytics:view'), retrievalAnalytics);
 router.post('/users', createUser);
 router.get('/users', requirePermission('users:manage'), listUsers);

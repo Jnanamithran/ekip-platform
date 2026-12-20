@@ -207,6 +207,9 @@ describe('POST /ai/sql/ask', () => {
         request_id: expect.any(String), conversation_id: 'conversation-1',
         user_id: 'user-1', question: body.question,
         answer: result.summary, sql: result.sql, org_id: 'org-1', workspace_id: 'ws-1',
+        query_department_id: 'dept-1',
+        query_role_id: 'role-manager',
+        latency_ms: expect.any(Number),
         sql_result: {
           columns: result.columns,
           rows: result.rows,

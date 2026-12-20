@@ -336,10 +336,14 @@ model AiAnswerHistory {
   sql_result    Json?
   org_id        String?
   workspace_id  String?
+  query_role_id String?
+  query_department_id String?
+  latency_ms    Int?
   created_at    DateTime @default(now())
   conversation  AiConversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
   evaluation_feedback AiEvaluationFeedback?
 
+  @@index([org_id, workspace_id, created_at])
   @@index([user_id, created_at])
   @@index([conversation_id, created_at])
 }
