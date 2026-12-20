@@ -434,7 +434,7 @@ function sendDocumentUpload(formData, token, onProgress) {
     });
 }
 
-export async function uploadDocument(file, onProgress = () => { }, allowedRoleIds, departmentId, folderPath) {
+export async function uploadDocument(file, onProgress = () => { }, allowedRoleIds, departmentId, folderPath, requireReview = false) {
     let formData;
     if (file instanceof FormData) {
         formData = file;
@@ -452,6 +452,7 @@ export async function uploadDocument(file, onProgress = () => { }, allowedRoleId
         formData.append('folder_path', folderPath);
     }
 
+    if (requireReview) formData.set('require_review', 'true');
     try {
         return await sendDocumentUpload(formData, accessToken, onProgress);
     } catch (err) {
@@ -459,6 +460,20 @@ export async function uploadDocument(file, onProgress = () => { }, allowedRoleId
         const newToken = await refreshAccessToken();
         return sendDocumentUpload(formData, newToken, onProgress);
     }
+}
+
+export async function downloadDocumentDraft(id) {
+    const path = '/ai/document-drafts/' + encodeURIComponent(id) + '/source';
+    const send = (token) => fetch(API_URL + path, {
+        headers: token ? { Authorization: 'Bearer ' + token } : {},
+    });
+    let response = await send(accessToken);
+    if (response.status === 401) response = await send(await refreshAccessToken());
+    if (!response.ok) {
+        const data = await parseJsonSafe(response);
+        throw new Error(data?.error ?? 'Could not download review copy');
+    }
+    return response.blob();
 }
 
 export function getDocumentsPage(cursor, filters = {}, signal) {

@@ -95,6 +95,12 @@ router.post('/history/:historyId/rating', requirePermission('documents:search'),
 router.post('/history/:historyId/feedback', requirePermission('documents:search'), evaluationFeedback.submit);
 router.delete('/history', requireAnyPermission('documents:search', 'data:query'), aiController.clearAnswerHistory);
 
+const reviewPermissions = requireAnyPermission('documents:upload', 'documents:manage_access');
+router.get('/document-drafts', reviewPermissions, aiController.listDrafts);
+router.get('/document-drafts/:id/source', reviewPermissions, aiController.downloadDraft);
+router.post('/document-drafts/:id/:action', reviewPermissions, uploadLimiter, aiController.transitionDraft);
+router.delete('/document-drafts/:id', requirePermission('documents:upload'), aiController.deleteDraft);
+
 // Upload and process a document (ingestion pipeline)
 router.post(
   '/ingest',
