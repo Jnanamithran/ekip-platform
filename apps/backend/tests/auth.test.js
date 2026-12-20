@@ -16,6 +16,7 @@ const mockPrisma = {
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   dataSource: { findFirst: jest.fn(), findMany: jest.fn() },
   document: { findMany: jest.fn() },
+  teamAssistant: { findFirst: jest.fn() },
   user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
   organization: { findFirst: jest.fn() },
   auditLog: { create: jest.fn(), findMany: jest.fn() },
@@ -492,6 +493,45 @@ describe('POST /ai/sql/ask', () => {
       expect(post.mock.calls[0][1].conversation_history).toEqual([historyTurn]);
       expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
       expect(mockPrisma.aiAnswerHistory.create).toHaveBeenCalledTimes(1);
+    } finally {
+      post.mockRestore();
+    }
+  });
+});
+
+describe('Team Assistant Ask', () => {
+  const ask = () => request(app).post('/ai/ask')
+    .set('Authorization', 'Bearer ' + sign(payload))
+    .send({ request_id: 'assistant-test', query: 'What is the policy?', assistant_id: 'assistant-1',
+      assistant: { document_ids: ['out-of-scope'] } });
+
+  test('refuses an assistant with no visible indexed documents', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+    mockPrisma.teamAssistant.findFirst.mockResolvedValue({ sources: [] });
+
+    await ask().expect(404);
+    const { where, select } = mockPrisma.teamAssistant.findFirst.mock.calls.at(-1)[0];
+    expect(where).toEqual({ id: 'assistant-1', workspace: { id: 'ws-1', org_id: 'org-1' } });
+    expect(select.sources.where.document).toMatchObject({
+      department_id: { in: ['dept-1'] }, status: 'Indexed', index_version: { not: null },
+    });
+    expect(mockPrisma.aiConversation.create).not.toHaveBeenCalled();
+  });
+
+  test('uses the stored scope and rejects a response from outside it', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+    mockPrisma.teamAssistant.findFirst.mockResolvedValue({
+      instructions: 'Use bullet points.', model: 'fallback', sources: [{ document_id: 'doc-1' }],
+    });
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({
+      data: { answer: 'Out of scope.', sources: [], context_document_versions: { 'out-of-scope': 1 } },
+    });
+    try {
+      await ask().expect(502);
+      expect(post.mock.calls[0][1].assistant).toEqual({
+        instructions: 'Use bullet points.', model: 'fallback', document_ids: ['doc-1'],
+      });
+      expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
     } finally {
       post.mockRestore();
     }

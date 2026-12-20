@@ -7,6 +7,7 @@ const permissionSimulator = require('../controllers/permissionSimulator.controll
 const documentVersions = require('../controllers/documentVersions.controller');
 const documentImpact = require('../controllers/documentImpact.controller');
 const conversations = require('../controllers/conversations.controller');
+const teamAssistants = require('../controllers/teamAssistants.controller');
 const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
 const prompts = require('../controllers/prompts.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
@@ -33,6 +34,12 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+const useAssistants = requirePermission('documents:search');
+const manageAssistants = requirePermission('workspace:manage');
+router.get('/assistants', useAssistants, teamAssistants.list);
+router.post('/assistants', useAssistants, manageAssistants, teamAssistants.save);
+router.put('/assistants/:id', useAssistants, manageAssistants, teamAssistants.save);
+router.delete('/assistants/:id', useAssistants, manageAssistants, teamAssistants.remove);
 router.post('/route/classify', requireAnyPermission('documents:search', 'data:query'), queryLimiter, aiController.classifyAskRoute);
 router.get('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.list);
 router.post('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.create);

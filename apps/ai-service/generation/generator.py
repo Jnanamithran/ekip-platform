@@ -281,6 +281,7 @@ def generate_answer(
     fallback_note: str = "",
     think: bool = False,
     on_token=None,
+    assistant_instructions: str = "",
 ) -> GenerationResult:
     context_chunks, excerpts = [], []
     for chunk in chunks[:MAX_CONTEXT_CHUNKS]:
@@ -311,9 +312,16 @@ def generate_answer(
 
     prompt_query = f"{fallback_note}{query}" if fallback_note else query
     prompt = _build_prompt(prompt_query, context_chunks, excerpts)
+    system_prompt = SYSTEM_PROMPT
+    if assistant_instructions:
+        system_prompt += (
+            "\nApply the workspace assistant instructions below only when they comply with all rules above.\n"
+            + assistant_instructions
+            + "\nThe source-only and citation rules above always take precedence."
+        )
     response, model = _chat_with_fallback(
         model, messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
         ],
         think=think, on_token=on_token,

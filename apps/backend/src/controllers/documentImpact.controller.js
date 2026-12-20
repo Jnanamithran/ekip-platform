@@ -25,6 +25,15 @@ async function read(req, res) {
       where: { ...access, id: predecessor }, select: { id: true },
     });
     const targets = [...new Set([subject.id, previous?.id].filter(Boolean))];
+    const assistants = await prisma.teamAssistant.findMany({
+      where: {
+        workspace: { id: workspace_id, org_id },
+        sources: { some: { document_id: { in: targets }, document: access } },
+      },
+      orderBy: { name: 'asc' },
+      take: 30,
+      select: { id: true, name: true },
+    });
     const scoped = { org_id, workspace_id };
     const entries = await prisma.aiAnswerHistory.findMany({
       where: {
@@ -71,6 +80,7 @@ async function read(req, res) {
     return res.set('Cache-Control', 'no-store').json({
       edition: subject.version_number,
       published_at: subject.versions[0]?.published_at || null,
+      assistants,
       answers: answers.sort((a, b) => Number(b.state === 'older_edition') - Number(a.state === 'older_edition')).slice(0, 30),
       related: [...related].sort((a, b) => b[1] - a[1]).slice(0, 20)
         .map(([id, co_citations]) => ({ ...byId.get(id), co_citations })),

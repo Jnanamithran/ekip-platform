@@ -44,7 +44,7 @@ from retrieval.ask import Plan, best_five, make_plan, pack_context, query_vector
 from embeddings.versions import VERSION, family_id, latest_ids, refresh_latest, version_number
 from reranking.reranker import rerank
 from generation.generator import (
-    DEFAULT_MODEL, LLMModelUnavailable, NO_DOCUMENT_ANSWER, OLLAMA_URL, generate_answer, generate_comparison, rewrite_query,
+    DEFAULT_MODEL, FALLBACK_MODEL, LLMModelUnavailable, NO_DOCUMENT_ANSWER, OLLAMA_URL, generate_answer, generate_comparison, rewrite_query,
     classify_query_route,
 )
 from generation.structured_comparison import compare_spreadsheet_rows
@@ -265,6 +265,12 @@ class RBACInfo(BaseModel):
     user_id: Optional[str] = None               # real uploader id, for audit trail
 
 
+class AssistantScope(BaseModel):
+    document_ids: list[str] = Field(min_length=1, max_length=30)
+    instructions: str = Field(min_length=1, max_length=1600)
+    model: Literal["default", "fallback"]
+
+
 class AskRequest(BaseModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     rbac: RBACInfo
@@ -274,6 +280,7 @@ class AskRequest(BaseModel):
     versioned_search: bool = True
     conversation_context: List[Annotated[str, StringConstraints(max_length=500)]] = Field(default_factory=list, max_length=6)
     verify_claim: bool = False
+    assistant: AssistantScope | None = None
 
 
 class RouteRequest(BaseModel):
@@ -636,7 +643,7 @@ def has_visual_docs(rbac_dict: dict, document_ids: list[str] | None = None) -> b
 
 
 async def run_text_pipeline(
-    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False,
+    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False, assistant=None,
 ):
     async def authorize(chunks):
         ids = sorted({c.document_id for c in chunks})
@@ -683,7 +690,10 @@ async def run_text_pipeline(
     metrics["top_rerank_score"] = top_rerank_score
     selected = best_five([c for c in ranked if c.score >= -6], plan.deep)
     context_versions, reranked = await asyncio.gather(
-        authorize(selected), asyncio.to_thread(pack_context, rbac, selected, query),
+        authorize(selected), asyncio.to_thread(
+            pack_context, rbac, selected, query,
+            **({"extra_instructions": assistant.instructions} if assistant else {}),
+        ),
     )
     reranked = [c for c in reranked if c.document_id in context_versions]
     if not reranked:
@@ -706,6 +716,10 @@ async def run_text_pipeline(
             generate_answer, query=query, chunks=reranked, verify_claim=verify_claim,
             think=deep, fallback_note=note,
             on_token=stream_answer,
+            **({
+                "assistant_instructions": assistant.instructions,
+                "model": FALLBACK_MODEL if assistant.model == "fallback" else DEFAULT_MODEL,
+            } if assistant else {}),
         )
     except LLMModelUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
@@ -1072,7 +1086,8 @@ async def answer_request(req, emit, metrics):
     emit("progress", "searching")
     query = req.query
     key = digest([" ".join(query.casefold().split()), req.rbac.model_dump(), req.verify_claim])
-    cached = _answers.get(key)
+    assistant = getattr(req, "assistant", None)
+    cached = _answers.get(key) if assistant is None else None
     if cached and perf_counter() - cached.created >= 300:
         _answers.pop(key)
         cached = None
@@ -1095,6 +1110,8 @@ async def answer_request(req, emit, metrics):
         scope, intent, vectors = await asyncio.gather(
             load_index_scope(req.token), asyncio.to_thread(resolve_version_filter, query), query_vectors(query),
         )
+    if assistant:
+        scope = scope.restrict_documents(set(assistant.document_ids))
     rbac = RBACContext(
         org_id=req.rbac.org_id, workspace_id=req.rbac.workspace_id,
         department_id=req.rbac.department_id, department_ids=req.rbac.department_ids or [req.rbac.department_id],
@@ -1107,8 +1124,9 @@ async def answer_request(req, emit, metrics):
     result = await run_text_pipeline(
         query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
         metrics=metrics, verify_claim=req.verify_claim,
+        **({"assistant": assistant} if assistant else {}),
     )
-    if not req.verify_claim and not (result.get("has_answer") or result.get("conflict")):
+    if not assistant and not req.verify_claim and not (result.get("has_answer") or result.get("conflict")):
         # Scans may have no text points. Apply the same version intent to
         # authorized filenames before the visual service scores any pages.
         rows = []
@@ -1125,7 +1143,7 @@ async def answer_request(req, emit, metrics):
         answer = await visual_fallback(req, rbac, ids, result, intent.compare)
     else:
         answer = AskResponse(**result)
-    if answer.has_answer and answer.context_document_versions:
+    if not assistant and answer.has_answer and answer.context_document_versions:
         version = metrics["resolved_version"]
         _answers[key] = CachedAnswer(
             perf_counter(), answer, version, metrics["top_rerank_score"],
