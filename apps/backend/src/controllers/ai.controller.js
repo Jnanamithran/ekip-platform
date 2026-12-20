@@ -75,6 +75,9 @@ const DOCUMENT_MIME_TYPES = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   csv: 'text/csv',
   txt: 'text/plain',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  md: 'text/markdown',
+  markdown: 'text/markdown',
 };
 const UPLOAD_STORAGE_DIR = path.resolve(
   process.env.UPLOAD_STORAGE_DIR || path.join(__dirname, '../../uploads')
@@ -1019,8 +1022,8 @@ async function ingestDocument({
   const filename = path.basename(String(rawFilename).replace(/\\/g, '/'));
   const extension = path.extname(filename).toLowerCase();
   const fileType = extension.slice(1);
-  if (!['.pdf', '.docx', '.xlsx', '.csv', '.txt'].includes(extension)) {
-    return { status: 400, body: { error: 'Supported file types are PDF, DOCX, XLSX, CSV, and TXT' } };
+  if (!['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.pptx', '.md', '.markdown'].includes(extension)) {
+    return { status: 400, body: { error: 'Supported file types are PDF, DOCX, XLSX, CSV, TXT, PPTX, and Markdown' } };
   }
   const hash = sourceHash(buffer);
   const id = randomUUID();

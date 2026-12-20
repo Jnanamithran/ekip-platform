@@ -92,7 +92,7 @@ export default function DocumentPreview({ documentId, filename, fileType, onClos
                   >
                     {preview.pages.length > 1 && (
                       <h3 className="mb-2 text-xs font-semibold text-muted">
-                        {fileType?.toLowerCase() === "xlsx" || fileType?.toLowerCase() === "csv" ? "Row" : "Section"} {page.page_num}
+                        {fileType?.toLowerCase() === "xlsx" || fileType?.toLowerCase() === "csv" ? "Row" : fileType === "pptx" ? "Slide" : fileType === "md" ? "Line" : "Section"} {page.page_num}
                       </h3>
                     )}
                     <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-6 text-content">

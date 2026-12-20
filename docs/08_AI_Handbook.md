@@ -60,7 +60,7 @@ Retrieval skips staged text and visual points. Uploads and text queries can run
 while an indexing attempt parses and embeds a document. Visual queries share
 the accelerator with indexing and can acquire it between page embeddings.
 
-The text service accepts PDF, DOCX, XLSX, CSV, and TXT. The detector checks file
+The text service accepts PDF, DOCX, XLSX, CSV, TXT, PPTX, and Markdown. PPTX citations identify the original slide number. Markdown citations identify the section start line. The detector checks file
 type signatures in addition to the filename extension (`%PDF` for PDF, `PK\x03\x04`
 for DOCX/XLSX). Parsers extract page, table, or sheet-row content (with delimiter
 sniffing for CSV and `sheet_name` / `cell_range` locations for XLSX and CSV).

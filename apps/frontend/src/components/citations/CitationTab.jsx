@@ -25,7 +25,9 @@ export default function CitationTab({
         ? [source.sheet_name, source.cell_range || `Row ${source.page}`]
             .filter(Boolean)
             .join(" · ")
-        : `p.${source.page}`;
+        : /\.pptx$/i.test(source.filename) ? `Slide ${source.page}`
+          : /\.(md|markdown)$/i.test(source.filename) ? `Line ${source.page}`
+            : `p.${source.page}`;
 
   function handleOpen() {
     if (onSelect) {
