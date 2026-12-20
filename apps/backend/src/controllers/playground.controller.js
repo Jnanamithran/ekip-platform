@@ -1,4 +1,5 @@
 const { logInternalError } = require('../utils/logging');
+const { canViewPersonalData, maskPersonalText, maskPersonalPayload } = require('../services/piiMasking');
 const axios = require('axios');
 const { timingSafeEqual } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
@@ -117,12 +118,18 @@ async function run(req, res) {
       const fresh = await readSelection(db, caller, req.body);
       if (!fresh || !isDeepStrictEqual(stableScope(caller), stableScope(fresh.caller)) ||
           !isDeepStrictEqual(stableScope(selected), stableScope(fresh.selected))) return null;
-      return documentVersions(db, fresh.caller, fresh.selected, ids);
+      return {
+        revisions: await documentVersions(db, fresh.caller, fresh.selected, ids),
+        rawAllowed: canViewPersonalData(fresh.caller) && canViewPersonalData(fresh.selected),
+      };
     }, { isolationLevel: 'RepeatableRead' });
-    if (!current || ids.some((id) => current[id] !== versions[id])) {
+    if (!current || ids.some((id) => current.revisions[id] !== versions[id])) {
       return res.status(409).json({ error: 'Access changed while the playground was running. Run the query again.' });
     }
-    const { stages, context_chunk_ids, context_document_versions, prompt, answer, sources, model, settings, timings_ms } = response.data;
+    const redact = !current.rawAllowed;
+    const visible = redact ? maskPersonalPayload(response.data) : response.data;
+    const savedQuery = redact ? maskPersonalText(query) : query;
+    const { stages, context_chunk_ids, context_document_versions, prompt, answer, sources, model, settings, timings_ms } = visible;
     const tokenCounts = response.data.token_counts && typeof response.data.token_counts === 'object'
       ? response.data.token_counts : { prompt: null, output: null };
     const trace = {
@@ -142,7 +149,7 @@ async function run(req, res) {
         department_id: selected.is_owner ? caller.department_id : selected.department_id,
         selected_role_id: selected.role_id,
         selected_department_id: selected.is_owner ? null : selected.department_id,
-        query, trace, latency_ms: latencyMs,
+        query: savedQuery, trace, latency_ms: latencyMs,
         prompt_tokens: safeCount(tokenCounts.prompt), output_tokens: safeCount(tokenCounts.output),
         created_at: createdAt,
       } }),
@@ -150,7 +157,7 @@ async function run(req, res) {
     const publicTrace = Object.fromEntries(
       Object.entries(trace).filter(([key]) => key !== 'context_document_versions')
     );
-    return res.set('Cache-Control', 'no-store').json({ id: traceId, query, created_at: createdAt, ...publicTrace });
+    return res.set('Cache-Control', 'no-store').json({ id: traceId, query: savedQuery, created_at: createdAt, ...publicTrace });
   } catch (error) {
     const status = error.response?.status;
     if (status === 422) return res.status(400).json({ error: 'Check the playground tuning limits' });
@@ -196,9 +203,9 @@ async function getTrace(req, res) {
     if (Object.keys(versions).some((id) => current[id] !== versions[id])) {
       return res.status(404).json({ error: 'Retrieval trace is no longer accessible' });
     }
-    return res.set('Cache-Control', 'no-store').json({
-      id: record.id, query: record.query, created_at: record.created_at, ...record.trace,
-    });
+    const trace = { id: record.id, query: record.query, created_at: record.created_at, ...record.trace };
+    const rawAllowed = canViewPersonalData(selection.caller) && canViewPersonalData(selection.selected);
+    return res.set('Cache-Control', 'no-store').json(rawAllowed ? trace : maskPersonalPayload(trace));
   } catch (error) {
     logInternalError('[playground] trace lookup failed', error);
     return res.status(500).json({ error: 'Could not load retrieval trace' });

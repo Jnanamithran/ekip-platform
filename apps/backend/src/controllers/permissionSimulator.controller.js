@@ -1,4 +1,5 @@
 const { logInternalError } = require('../utils/logging');
+const { canViewPersonalData, maskPersonalPayload } = require('../services/piiMasking');
 const axios = require('axios');
 const { PrismaClient } = require('@prisma/client');
 const { documentAccessWhere } = require('../services/documentAuthorization');
@@ -176,7 +177,9 @@ async function run(req, res) {
       const current = await subject(db, freshCaller, selection);
       if (!current || searchBlock(current) !== searchBlock(selected) ||
           stableScope(current.principal) !== stableScope(selected.principal)) return null;
-      return visibleResults(db, freshCaller, current, retrieval, after);
+      const visible = await visibleResults(db, freshCaller, current, retrieval, after);
+      return canViewPersonalData(freshCaller) && canViewPersonalData(current.principal)
+        ? visible : maskPersonalPayload(visible);
     }, { isolationLevel: 'RepeatableRead' });
     if (!result) return res.status(409).json({ error: 'Access changed during the simulation. Run it again.' });
     return res.set('Cache-Control', 'no-store').json(result);

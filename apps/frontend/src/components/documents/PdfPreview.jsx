@@ -13,6 +13,10 @@ export default function PdfPreview({ documentId, filename, page = 1, versionNumb
     getPdfPreview(documentId, versionNumber)
       .then((file) => {
         if (!active) return;
+        if (!(file instanceof Blob)) {
+          setPreview({ documentId, versionNumber, pages: file.pages || [] });
+          return;
+        }
         objectUrl = URL.createObjectURL(file);
         setPreview({ documentId, versionNumber, url: objectUrl });
       })
@@ -68,6 +72,14 @@ export default function PdfPreview({ documentId, filename, page = 1, versionNumb
           <p role="alert" className="m-auto max-w-lg p-6 text-center text-sm text-danger">
             {currentPreview.error}
           </p>
+        ) : currentPreview?.pages ? (
+          <div className="flex-1 overflow-auto p-5">
+            <p className="mb-3 text-xs text-muted">Text preview with personal data masked</p>
+            <pre className="whitespace-pre-wrap break-words font-sans text-sm text-content">
+              {currentPreview.pages.find((item) => item.page_num === targetPage)?.text ||
+                "This page has no extractable text."}
+            </pre>
+          </div>
         ) : currentPreview?.url ? (
           <iframe
             title={`PDF preview: ${filename}, page ${targetPage}`}

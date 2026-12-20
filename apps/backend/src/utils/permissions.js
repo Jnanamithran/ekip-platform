@@ -10,6 +10,7 @@ const PERMISSIONS = Object.freeze([
   'documents:delete',
   'documents:reindex',
   'documents:manage_access',
+  'documents:view_pii',
   PLAYGROUND_RUN,
   SIMULATE_ROLES,
   SIMULATE_USERS,

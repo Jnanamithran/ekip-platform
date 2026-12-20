@@ -16,6 +16,7 @@ const {
   requireAnyPermission,
 } = require('../middleware/auth.middleware');
 const { queryLimiter, uploadLimiter } = require('../middleware/rateLimiter');
+const { protectDocumentResponses } = require('../services/piiMasking');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -24,7 +25,7 @@ const upload = multer({
 
 router.post('/ingestion-jobs/:id/progress', aiController.updateIngestionProgress);
 
-router.use(authenticate, (req, res, next) => {
+router.use(authenticate, protectDocumentResponses, (req, res, next) => {
   const [, token] = req.headers.authorization.split(' ');
   req.headers['x-ai-token'] = token;
   next();
