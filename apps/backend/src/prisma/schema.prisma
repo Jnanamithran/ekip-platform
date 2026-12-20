@@ -408,6 +408,7 @@ model AiAnswerHistory {
   @@index([org_id, workspace_id, created_at])
   @@index([user_id, created_at])
   @@index([conversation_id, created_at])
+  @@index([sources(ops: JsonbPathOps)], type: Gin, map: "AiAnswerHistory_sources_lookup_idx")
 }
 
 model AiConversation {

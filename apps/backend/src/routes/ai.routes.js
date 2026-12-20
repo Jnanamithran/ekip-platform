@@ -5,6 +5,7 @@ const aiController = require('../controllers/ai.controller');
 const playground = require('../controllers/playground.controller');
 const permissionSimulator = require('../controllers/permissionSimulator.controller');
 const documentVersions = require('../controllers/documentVersions.controller');
+const documentImpact = require('../controllers/documentImpact.controller');
 const conversations = require('../controllers/conversations.controller');
 const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
 const prompts = require('../controllers/prompts.controller');
@@ -57,6 +58,7 @@ router.post('/compare', requirePermission('documents:search'), queryLimiter, bul
 router.get('/index-scope', requirePermission('documents:search'), aiController.documentIndexScope);
 router.get('/documents/:id/related', requirePermission('documents:search'), queryLimiter, aiController.relatedDocuments);
 router.get('/documents/:id/versions', requirePermission('documents:search'), documentVersions.list);
+router.get('/documents/:id/impact', requirePermission('documents:search'), documentImpact.read);
 router.patch(
   '/documents/:id/supersedes', requirePermission('documents:search'),
   requirePermission('documents:reindex'), documentVersions.setSupersedes
