@@ -20,6 +20,7 @@ class IndexScope(BaseModel):
     editions: dict[str, int] = Field(default_factory=dict)
     filenames: dict[str, str] = Field(default_factory=dict)
     created_at: dict[str, str | None] = Field(default_factory=dict)
+    published_at: dict[str, str] = Field(default_factory=dict)
     supersession: dict[str, str] = Field(default_factory=dict)
     grants: dict[str, DocumentGrant] | None = None
 
