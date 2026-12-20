@@ -13,6 +13,7 @@ import { useAuth } from "../lib/AuthContext";
 import { adminTabsForUser } from "../lib/nav";
 import PageTransition from "../components/motion/PageTransition";
 import Tabs from "../components/ui/Tabs";
+import AnomalyAlerts from "../components/dashboard/AnomalyAlerts";
 import StatusBanner from "../components/ui/StatusBanner";
 import ManageUsers from "./ManageUsers";
 import RoleManagement from "./RoleManagement";
@@ -69,6 +70,7 @@ export default function AdminConsole({ defaultTab }) {
 
       {availableTabs.length > 0 ? (
         <>
+          {availableTabs.some((tab) => tab.id === "audit") && user.role_scope !== "department" && <AnomalyAlerts />}
           <Tabs
             tabs={availableTabs}
             active={activeTab}

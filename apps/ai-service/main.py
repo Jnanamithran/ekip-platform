@@ -461,11 +461,10 @@ async def authorize_document_context(
     backend_url = os.getenv('BACKEND_URL', 'http://localhost:5000').rstrip('/')
     endpoint = '/ai/authorize-context'
     payload = {'document_ids': document_ids}
-    headers = {'Authorization': f'Bearer {token}'}
+    headers = {'Authorization': f'Bearer {token}', 'x-ekip-service-key': AI_SERVICE_API_KEY}
     if playground is not None:
         endpoint = '/ai/playground/authorize-context'
         payload.update(playground)
-        headers['x-ekip-service-key'] = AI_SERVICE_API_KEY
     async with backend_connection() as client:
         response = await client.post(
             f'{backend_url}{endpoint}', json=payload, headers=headers,

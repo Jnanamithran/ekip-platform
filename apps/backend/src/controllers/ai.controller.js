@@ -792,6 +792,11 @@ async function authorizeDocumentContext(req, res) {
   }
   try {
     const documents = await getAuthorizedDocumentAccess(prisma, req.user, documentIds);
+    if (documents.length < documentIds.length && hasIngestionServiceKey(req)) {
+      await audit.log(req, 'retrieval.denied', { type: 'search' }, {
+        status: 'denied', denied_count: documentIds.length - documents.length,
+      });
+    }
     return res.json({
       documents: Object.fromEntries(documents.map(({ id, access_version }) => [id, access_version])),
     });
