@@ -124,6 +124,84 @@ async function github(source) {
   };
 }
 
-const adapters = Object.freeze({ folder: localFolder, github });
+function drivePathPart(name, id) {
+  const sanitized = String(name || 'Drive file').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_').trim().slice(0, 140);
+  const label = sanitized.replace(/[. ]+$/, '') || 'Drive file';
+  const suffix = require('node:crypto').createHash('sha256').update(id).digest('hex').slice(0, 10);
+  return label + ' (' + suffix + ')';
+}
+
+async function googleDrive(source) {
+  if (offline()) throw new Error('Online connectors are disabled');
+  const { getDrive, driveParentQuery, downloadDriveFile, MIME_TO_EXT, FOLDER_MIME_TYPE } =
+    require('../controllers/integrations.controller');
+  const drive = await getDrive(source.owner_id);
+  if (!drive) throw new Error('The source owner must reconnect Google Drive');
+  const { folder_id } = source.configuration;
+  const options = { timeout: 30000 };
+  const metadataFields = 'id, name, mimeType, size, version, driveId, trashed';
+  const metadata = async (fileId) => (await drive.files.get({
+    fileId, supportsAllDrives: true, fields: metadataFields,
+  }, options)).data;
+
+  return {
+    async discover() {
+      const folder = await metadata(folder_id);
+      if (folder.trashed || folder.mimeType !== FOLDER_MIME_TYPE) throw new Error('The Drive folder is unavailable');
+      const queue = [{ id: folder.id, prefix: '' }];
+      const visited = new Set();
+      const files = [];
+      let seen = 0;
+      while (queue.length) {
+        const { id, prefix } = queue.pop();
+        if (visited.has(id)) throw new Error('The Drive folder tree changed during discovery');
+        visited.add(id);
+        let pageToken;
+        do {
+          const { data } = await drive.files.list({
+            q: driveParentQuery(id),
+            pageSize: 100,
+            pageToken,
+            supportsAllDrives: true,
+            includeItemsFromAllDrives: true,
+            ...(folder.driveId && { corpora: 'drive', driveId: folder.driveId }),
+            fields: 'nextPageToken, incompleteSearch, files(' + metadataFields + ')',
+          }, options);
+          if (data.incompleteSearch) throw new Error('Google Drive returned incomplete discovery results');
+          for (const item of data.files || []) {
+            if (++seen > 10000) throw new Error('Drive snapshot exceeded 10,000 entries');
+            if (item.mimeType === FOLDER_MIME_TYPE) {
+              queue.push({ id: item.id, prefix: prefix + drivePathPart(item.name, item.id) + '/' });
+              continue;
+            }
+            const extension = MIME_TO_EXT[item.mimeType];
+            if (!extension) continue;
+            if (!item.version || !Number.isSafeInteger(Number(item.size)) || Number(item.size) > MAX_BYTES) {
+              throw new Error('Drive source contains a file with an unsupported size or missing revision');
+            }
+            if (files.length >= 1000) throw new Error('The Drive source exceeded 1,000 supported files');
+            const pathPart = drivePathPart(path.parse(item.name || '').name, item.id);
+            const relative = prefix + pathPart + extension;
+            if (!validFile(relative)) throw new Error('The Drive source path is too long');
+            files.push({ id: item.id, path: relative, version: item.version,
+                         access: { visibility: 'selected-drive-folder' } });
+          }
+          pageToken = data.nextPageToken;
+        } while (pageToken);
+      }
+      return files;
+    },
+    async read(file) {
+      const data = await downloadDriveFile(drive, file.id, MAX_BYTES, true);
+      const current = await metadata(file.id);
+      if (current.trashed || current.version !== file.version || Number(current.size) !== data.length) {
+        throw new Error('The Drive file changed during synchronization');
+      }
+      return data;
+    },
+  };
+}
+
+const adapters = Object.freeze({ folder: localFolder, github, drive: googleDrive });
 
 module.exports = { adapters, offline, validFile };

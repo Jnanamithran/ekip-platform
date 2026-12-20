@@ -5,16 +5,17 @@ const {
   requireAnyPermission,
 } = require('../middleware/auth.middleware');
 const { importLimiter } = require('../middleware/rateLimiter');
+const { offline } = require('../services/connectorAdapters');
 const {
   connect, callback, status, listFolders, listFiles, importFiles, disconnect,
 } = require('../controllers/integrations.controller');
 
 const router = express.Router();
 router.use((_req, res, next) => {
-  if (process.env.EKIP_OFFLINE === '1') {
+  if (process.env.EKIP_OFFLINE === '1' || offline()) {
     return res.status(503).json({ error: 'Online integrations are disabled in this deployment' });
   }
-  next();
+  return next();
 });
 
 // Google sends the browser here with no login token, so this is the ONE

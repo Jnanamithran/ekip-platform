@@ -4,6 +4,8 @@ import PageTransition from "../components/motion/PageTransition";
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../lib/AuthContext";
+import { hasPermission } from "../lib/nav";
+import ScheduledDriveSync from "../components/documents/ScheduledDriveSync";
 import {
   apiFetch,
   createDepartment,
@@ -86,6 +88,10 @@ function RoleSelector({
 
 export default function Integrations() {
   const { user } = useAuth();
+  const canManageSync = hasPermission(user, "workspace:manage");
+  const canSchedule = ["documents:upload", "documents:delete", "drive:import"].every((permission) =>
+    hasPermission(user, permission)
+  );
   const canManageDepts = Boolean(
     user?.is_owner ||
       user?.permissions?.includes("departments:manage") ||
@@ -435,6 +441,9 @@ export default function Integrations() {
         <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />
       )}
 
+      {canManageSync && <ScheduledDriveSync connected={connected} canSchedule={canSchedule}
+        folder={folderStack.at(-1)} departmentId={selectedDepartmentId} roleId={user.role_id} />}
+
       <Card className="p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
@@ -463,8 +472,7 @@ export default function Integrations() {
           <div>
             <p className="notice mb-4 bg-background text-muted">
               EKIP requests read-only access to files in your Google Drive. Imports are limited to
-              files and folders you select here, and are organized by department. Imported files are copies:
-              Google Drive sharing changes are not synchronized, and EKIP folder roles govern the imported copies.
+              files and folders you select here, and are organized by department. EKIP roles govern manually imported copies.
               You can disconnect EKIP or revoke access in your Google Account.
             </p>
 

@@ -31,7 +31,8 @@ router.get('/', async (req, res, next) => {
 });
 
 router.post('/', requirePermission('documents:upload'), requirePermission('documents:delete'), async (req, res, next) => {
-  const { kind, name, directory = '', repository, ref, interval_secs = 300, department_id, role_ids } = req.body || {};
+  const { kind, name, directory = '', repository, ref, folder_id, interval_secs = 300, department_id, role_ids } =
+    req.body || {};
   if (typeof name !== 'string' || !name.trim() || name.length > 80 ||
       !Number.isInteger(interval_secs) || interval_secs < 60 || interval_secs > 3600) {
     return res.status(400).json({ error: 'Provide a source name and a sync interval between 60 and 3600 seconds' });
@@ -43,10 +44,19 @@ router.post('/', requirePermission('documents:upload'), requirePermission('docum
              typeof repository === 'string' && /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repository) &&
              (ref === undefined || (typeof ref === 'string' && /^[A-Za-z0-9_./-]{1,120}$/.test(ref)))) {
     configuration = { repository, ...(ref && { ref }) };
+  } else if (kind === 'drive' && !offline() && typeof folder_id === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(folder_id)) {
+    if (!req.user.is_owner && !req.user.permissions.includes('drive:import')) {
+      return res.status(403).json({ error: 'Drive import permission is required' });
+    }
+    configuration = { folder_id };
   } else {
-    return res.status(400).json({ error: 'Choose a valid mounted folder or public GitHub repository' });
+    return res.status(400).json({ error: 'Choose a mounted folder, public GitHub repository or an online Drive folder' });
   }
   try {
+    if (kind === 'drive' && !await prisma.integrationToken.findUnique({
+      where: { user_id_provider: { user_id: req.user.user_id, provider: 'google' } },
+      select: { id: true },
+    })) return res.status(409).json({ error: 'Connect Google Drive before scheduling a sync' });
     const department = await validateDocumentDepartment(prisma, req.user, department_id);
     if (department.error) return res.status(department.status).json({ error: department.error });
     const grants = await validateAllowedRoleIds(prisma, role_ids, req.user, department.departmentId);
