@@ -16,7 +16,7 @@ MODEL_NAME = os.getenv("CONTEXTUALIZATION_MODEL", "llama3.2:3b")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 MAX_CONTEXT_TOKENS = 64
 MAX_PASSAGE_TOKENS = 512
-_client = Client(host=OLLAMA_URL, timeout=180)
+_client = Client(host=OLLAMA_URL, timeout=180, headers={"x-ekip-priority": "background"})
 _tokenizer = None
 logger = logging.getLogger(__name__)
 

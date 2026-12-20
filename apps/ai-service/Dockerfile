@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir --default-timeout=300 --retries 5 \
     torch torchvision
 RUN pip install --no-cache-dir --default-timeout=300 --retries 5 -r requirements.txt
 
-COPY main.py ./
+COPY main.py contextualization.py ./
 COPY chunking ./chunking
 COPY citations ./citations
 COPY data_sources ./data_sources
