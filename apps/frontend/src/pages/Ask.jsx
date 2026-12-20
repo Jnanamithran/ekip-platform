@@ -111,6 +111,7 @@ export default function Ask() {
 
   const [query, setQuery] = useState("");
   const [verifyClaim, setVerifyClaim] = useState(false);
+  const [research, setResearch] = useState(false);
   const [dataSources, setDataSources] = useState([]);
   const [sourceId, setSourceId] = useState("");
   const [loadingSources, setLoadingSources] = useState(canQueryData);
@@ -376,11 +377,14 @@ export default function Ask() {
     let targetConversationId = conversationId;
     const streamOptions = {
       signal: controller.signal,
+      research: research && !database,
       onEvent(kind, data) {
         if (controller.signal.aborted) return;
         if (kind === "progress") {
           setProcessingStage({
             searching: "Searching your documents",
+            research_plan: "Planning the research",
+            research_search: "Searching a follow-up question",
             reranking: "Ranking relevant passages",
             generating: "Writing your answer",
           }[data] || "Searching your documents");
@@ -1175,9 +1179,23 @@ export default function Ask() {
                   {canSearchDocuments && (!database || autoRoute) && (
                     <Switch
                       checked={verifyClaim}
-                      onChange={setVerifyClaim}
+                      onChange={(checked) => {
+                        if (checked) setResearch(false);
+                        setVerifyClaim(checked);
+                      }}
                       label="Verify claim"
                       icon={ShieldCheck}
+                    />
+                  )}
+                  {canSearchDocuments && !database && (
+                    <Switch
+                      checked={research}
+                      onChange={(checked) => {
+                        if (checked) setVerifyClaim(false);
+                        setResearch(checked);
+                      }}
+                      label="Deep Research"
+                      icon={Sparkles}
                     />
                   )}
                 </div>
