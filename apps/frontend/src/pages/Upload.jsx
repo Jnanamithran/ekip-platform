@@ -17,6 +17,7 @@ import {
 import { droppedDocumentFiles, selectedDocumentFiles } from "../lib/documentDrop";
 import { useAuth } from "../lib/AuthContext";
 import DocumentLibrary from "../components/documents/DocumentLibrary";
+import KnowledgeCanvas from "../components/documents/KnowledgeCanvas";
 import DocumentPreview from "../components/documents/DocumentPreview";
 import DocumentVersions from "../components/documents/DocumentVersions";
 import Button from "../components/ui/Button";
@@ -37,6 +38,7 @@ export default function Upload() {
   const fileInput = useRef(null);
   const folderInput = useRef(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [canvasOpen, setCanvasOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [readingDrop, setReadingDrop] = useState(false);
   const [pendingFiles, setPendingFiles] = useState([]);
@@ -538,13 +540,21 @@ export default function Upload() {
           </p>
         </div>
         {canUpload && (
-          <Button type="button" aria-expanded={uploadOpen} aria-controls="document-upload-panel"
-            disabled={uploadingFiles || readingDrop} onClick={() => setUploadOpen(!uploadOpen)}>
-            <UploadIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            {uploadOpen ? "Close upload" : "Upload files or folders"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" onClick={() => setCanvasOpen(true)}>Knowledge canvas</Button>
+            <Button type="button" aria-expanded={uploadOpen} aria-controls="document-upload-panel"
+              disabled={uploadingFiles || readingDrop} onClick={() => setUploadOpen(!uploadOpen)}>
+              <UploadIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              {uploadOpen ? "Close upload" : "Upload files or folders"}
+            </Button>
+          </div>
         )}
       </div>
+
+      {canvasOpen && (
+        <KnowledgeCanvas user={user} departments={departments} roles={roles} canManageAccess={canManageAccess}
+          onClose={() => setCanvasOpen(false)} onPublish={() => refreshDocuments()} />
+      )}
 
       {notice && (
         <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />

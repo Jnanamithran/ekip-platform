@@ -83,6 +83,7 @@ model User {
   integration_tokens     IntegrationToken[]
   public_api_keys        PublicApiKey[]
   subscriptions          KnowledgeSubscription[]
+  knowledge_pages        KnowledgePage[]
 
   @@index([role_id])
 }
@@ -118,6 +119,25 @@ model KnowledgeSubscription {
   @@unique([user_id, org_id, workspace_id, kind, target], map: "KnowledgeSubscription_scope_target_key")
 }
 
+model KnowledgePage {
+  id                 String    @id @default(uuid())
+  org_id             String
+  workspace_id       String
+  user_id            String
+  department_id      String
+  role_ids           String[]
+  title              String
+  body               String
+  revision           Int       @default(1)
+  published_revision Int?
+  document_id        String?   @unique
+  updated_at         DateTime  @updatedAt
+  user               User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  document           Document? @relation(fields: [document_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id, workspace_id, id])
+}
+
 model Document {
   id            String               @id @default(uuid())
   department_id String
@@ -147,6 +167,7 @@ model Document {
   ingestion_job DocumentIngestJob?
   index_cleanups DocumentIndexCleanup[]
   versions      DocumentVersion[]
+  knowledge_page KnowledgePage?
 
   @@index([department_id])
   @@index([folder_id])
