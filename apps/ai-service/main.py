@@ -51,6 +51,7 @@ from generation.generator import (
     generate_answer, generate_comparison, rewrite_query,
     classify_query_route, research_subqueries,
 )
+from generation.configuration import approved_models, configuration_key, model_configuration, model_tag
 from generation.structured_comparison import compare_spreadsheet_rows
 from generation.schema_prompt import filter_schema_by_grants
 from generation.sql_intent import (
@@ -286,6 +287,7 @@ class AskRequest(BaseModel):
     versioned_search: bool = True
     conversation_context: List[Annotated[str, StringConstraints(max_length=500)]] = Field(default_factory=list, max_length=6)
     verify_claim: bool = False
+    model: Annotated[str, StringConstraints(max_length=200)] | None = None
 
 
 class RouteRequest(BaseModel):
@@ -342,6 +344,8 @@ class AskResponse(BaseModel):
     unsupported_sentences: list[str] = Field(default_factory=list)
     pipeline: str = "text"   # "text" | "visual" | "hybrid"
     context_document_versions: dict[str, int] = Field(default_factory=dict)
+    model_config_key: str | None = None
+    cache_hit: bool = False
 
 
 class ComparisonPairOut(BaseModel):
@@ -648,7 +652,7 @@ def has_visual_docs(rbac_dict: dict, document_ids: list[str] | None = None) -> b
 
 
 async def run_text_pipeline(
-    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False, historical=False, research_steps=None, assistant=None,
+    query, rbac, token, *, plan, vectors, emit, metrics, verify_claim=False, historical=False, research_steps=None, assistant=None, selected_model=None,
 ):
     async def authorize(chunks):
         ids = sorted({c.document_id for c in chunks})
@@ -760,7 +764,7 @@ async def run_text_pipeline(
             **({
                 "assistant_instructions": assistant.instructions,
                 "model": FALLBACK_MODEL if assistant.model == "fallback" else DEFAULT_MODEL,
-            } if assistant else {}),
+            } if assistant else ({"model": selected_model} if selected_model else {})),
         )
     except LLMModelUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
@@ -803,6 +807,7 @@ async def run_text_pipeline(
         '_top_rerank_score': top_rerank_score,
         **({"unsupported_reason": "model_returned_not_found"} if not cited.has_answer else {}),
         '_context_chunks': [chunk.model_dump() for chunk in reranked],
+        '_standard_generation': bool(getattr(generation_result, "prompt", None) and not verify_claim and not deep),
         **coverage,
     }
 
@@ -1159,21 +1164,30 @@ def query_similarity(left, right):
     return sum(a * b for a, b in zip(left, right)) / weight if weight else 0.0
 
 
-def model_tag(name):
-    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
-
-
-async def cache_model_revisions():
+async def installed_ollama_models():
     try:
         async with backend_connection() as client:
             response = await client.get(f"{OLLAMA_URL.rstrip('/')}/api/tags")
             response.raise_for_status()
         return {
-            row["name"]: row["digest"] for row in response.json()["models"]
-            if row["name"] in {model_tag(DEFAULT_MODEL), model_tag(FALLBACK_MODEL)} and row["digest"]
+            row["name"]: row["digest"] for row in response.json()["models"] if row["digest"]
         }
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return {}
+
+
+@app.get("/models", dependencies=[Depends(require_backend_service_key)])
+async def list_models():
+    installed = await installed_ollama_models()
+    if not installed:
+        raise HTTPException(503, "No installed Ollama models are available")
+    approved = approved_models()
+    models = []
+    for name, revision in sorted(installed.items()):
+        config = model_configuration(name, revision)
+        models.append({"name": name, "approved": name in approved, "config": config,
+                       "config_key": configuration_key(config)})
+    return {"default_model": model_tag(DEFAULT_MODEL), "models": models}
 
 
 async def answer_request(req, emit, metrics):
@@ -1188,8 +1202,11 @@ async def answer_request(req, emit, metrics):
         scope = await load_index_scope(req.token)
         return historical_scope(scope, cutoff) if cutoff else scope
 
+    if req.model and model_tag(req.model) not in approved_models():
+        raise HTTPException(400, "This model is not approved for document Ask")
+    requested_model = model_tag(req.model) if req.model else None
     cacheable = bool(req.rbac.user_id and not req.verify_claim and not req.conversation_context)
-    key = digest([semantic_question(query), req.rbac.model_dump(), req.versioned_search, str(cutoff) if cutoff else None])
+    key = digest([semantic_question(query), req.rbac.model_dump(), req.versioned_search, str(cutoff) if cutoff else None, requested_model])
     cached = _answers.get(key) if cacheable else None
     if cached and perf_counter() - cached.created >= 300:
         _answers.pop(key)
@@ -1198,8 +1215,10 @@ async def answer_request(req, emit, metrics):
     scope, intent, vectors, models = await asyncio.gather(
         read_scope(), asyncio.to_thread(resolve_version_filter, query),
         query_vectors(query) if not exact else asyncio.sleep(0),
-        cache_model_revisions() if cacheable else asyncio.sleep(0, result={}),
+        installed_ollama_models() if cacheable else asyncio.sleep(0, result={}),
     )
+    tags = {model_tag(DEFAULT_MODEL), model_tag(FALLBACK_MODEL), requested_model}
+    models = {name: revision for name, revision in models.items() if name in tags}
     fingerprint = digest([scope.model_dump(mode="json"), models, intent.versions, intent.compare]) if models else None
     vector = tuple(vectors[0]) if vectors is not None else ()
     if (
@@ -1216,7 +1235,7 @@ async def answer_request(req, emit, metrics):
                            semantic_cache_hit=cached.query != query)
             emit("context", versions)
             emit("token", cached.response.answer)
-            return cached.response
+            return cached.response.model_copy(update={"cache_hit": True})
         _answers.pop(key, None)
     if exact:
         vectors = await query_vectors(query)
@@ -1232,7 +1251,7 @@ async def answer_request(req, emit, metrics):
     metrics["resolved_version"] = plan.resolved
     result = await run_text_pipeline(
         query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
-        metrics=metrics, verify_claim=req.verify_claim, historical=cutoff is not None,
+        metrics=metrics, verify_claim=req.verify_claim, historical=cutoff is not None, selected_model=requested_model,
     )
     if cutoff and not (result.get("has_answer") or result.get("conflict")):
         result["unsupported_reason"] = "historical_evidence_unavailable"
@@ -1257,10 +1276,16 @@ async def answer_request(req, emit, metrics):
         answer = await visual_fallback(req, rbac, ids, result, intent.compare)
     else:
         answer = AskResponse(**result)
+    actual_model = model_tag(answer.model)
+    stable_runtime = False
+    if models and answer.pipeline == "text" and result.get("_standard_generation") and actual_model in models:
+        current_models = await installed_ollama_models()
+        stable_runtime = all(current_models.get(name) == models.get(name) for name in tags if name)
+        if stable_runtime:
+            answer.model_config_key = configuration_key(model_configuration(actual_model, models[actual_model]))
     if (
-        fingerprint and answer.has_answer and not answer.conflict
-        and answer.pipeline == "text" and answer.context_document_versions
-        and model_tag(answer.model) in models and await cache_model_revisions() == models
+        fingerprint and stable_runtime and answer.has_answer and not answer.conflict
+        and answer.context_document_versions
     ):
         _answers[key] = CachedAnswer(
             perf_counter(), answer, metrics["resolved_version"], metrics["top_rerank_score"],

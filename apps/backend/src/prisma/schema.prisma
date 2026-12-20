@@ -26,6 +26,19 @@ model Workspace {
   departments  Department[]
   data_sources DataSource[]
   folders      DocumentFolder[]
+  chat_model   String?
+  model_evaluations ModelEvaluation[]
+}
+
+model ModelEvaluation {
+  workspace_id String
+  config_key   String
+  fixture_sha  String
+  scores       Json
+  updated_at   DateTime  @updatedAt
+  workspace    Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+
+  @@id([workspace_id, config_key, fixture_sha])
 }
 
 model DataSource {
@@ -514,6 +527,8 @@ model AiAnswerHistory {
   answer        String
   sources       Json
   model         String
+  model_config_key String?
+  model_latency_ms Int?
   has_answer    Boolean
   conflict      Boolean  @default(false)
   rating        String?

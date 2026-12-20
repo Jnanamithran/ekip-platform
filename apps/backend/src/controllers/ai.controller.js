@@ -612,8 +612,10 @@ async function ask(req, res) {
       });
     }
 
+    const modelStartedAt = performance.now();
     const payload = {
       query: req.body.query,
+      ...(req.user.chat_model && { model: req.user.chat_model }),
       stream: streaming,
       rbac,
       token: req.headers['x-ai-token'] || '',
@@ -680,6 +682,10 @@ async function ask(req, res) {
       resp.data = completed;
     }
 
+    const modelLatencyMs = Math.round(performance.now() - modelStartedAt);
+    const modelConfigKey = typeof resp.data.model_config_key === 'string' &&
+      /^[a-f0-9]{64}$/.test(resp.data.model_config_key) && !resp.data.cache_hit
+      ? resp.data.model_config_key : null;
     // Transform the AI service's citation shape to match the frontend contract
     const sources = resp.data.sources.map((s) => ({
       id: s.id,
@@ -745,6 +751,7 @@ async function ask(req, res) {
         answer: resp.data.answer,
         sources,
         model: resp.data.model,
+        ...(modelConfigKey && { model_config_key: modelConfigKey, model_latency_ms: modelLatencyMs }),
         has_answer: resp.data.has_answer,
         query_role_id: req.user.role_id,
         query_department_id: req.user.department_id,

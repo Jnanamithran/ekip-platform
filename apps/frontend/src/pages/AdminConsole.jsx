@@ -24,6 +24,7 @@ import KnowledgeHealth from "./KnowledgeHealth";
 import AuditLog from "./AuditLog";
 import EvaluationCandidates from "./EvaluationCandidates";
 import DocumentAccessAudit from "./DocumentAccessAudit";
+import Models from "./Models";
 
 const TAB_ICONS = {
   users: Users,
@@ -34,6 +35,7 @@ const TAB_ICONS = {
   "knowledge-health": ClipboardCheck,
   audit: ScrollText,
   "document-access": Shield,
+  models: BarChart3,
   "evaluation-candidates": ClipboardCheck,
 };
 
@@ -91,6 +93,7 @@ export default function AdminConsole({ defaultTab }) {
             {activeTab === "knowledge-health" && <KnowledgeHealth />}
             {activeTab === "audit" && <AuditLog embedded />}
             {activeTab === "document-access" && <DocumentAccessAudit />}
+            {activeTab === "models" && <Models />}
             {activeTab === "evaluation-candidates" && <EvaluationCandidates embedded />}
           </div>
         </>

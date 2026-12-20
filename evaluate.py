@@ -578,6 +578,11 @@ def evaluate(args, fixture, digest):
 
     metadata = {"schema": 1, "mode": args.mode, "fixture_sha256": digest,
                 "fixture_version": fixture["version"], "k": args.k, "repeats": args.repeats, "models": model_info}
+    if not fixture_mode:
+        from generation.configuration import configuration_key, model_configuration
+        config = model_configuration(model_info["generator"], model_info["generator_digest"])
+        metadata["runtime"] = config
+        metadata["runtime_key"] = configuration_key(config)
     if context_cost is not None:
         metadata["context_generation"] = context_cost
     if not fixture_mode:
