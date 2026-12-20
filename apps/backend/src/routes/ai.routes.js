@@ -15,7 +15,7 @@ const {
   requirePermission,
   requireAnyPermission,
 } = require('../middleware/auth.middleware');
-const { queryLimiter, uploadLimiter } = require('../middleware/rateLimiter');
+const { queryLimiter, uploadLimiter, bulkExtractionLimiter } = require('../middleware/rateLimiter');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -31,14 +31,14 @@ router.use(authenticate, (req, res, next) => {
 });
 
 // Query the knowledge base (retrieval + generation + citations)
-router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+router.post('/ask', requirePermission('documents:search'), queryLimiter, bulkExtractionLimiter, aiController.ask);
 router.post('/route/classify', requireAnyPermission('documents:search', 'data:query'), queryLimiter, aiController.classifyAskRoute);
 router.get('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.list);
 router.post('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.create);
 router.patch('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.update);
 router.delete('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.remove);
-router.post('/extract-table', requirePermission('documents:search'), queryLimiter, aiController.extractTable);
-router.post('/compare', requirePermission('documents:search'), queryLimiter, aiController.compareFiles);
+router.post('/extract-table', requirePermission('documents:search'), queryLimiter, bulkExtractionLimiter, aiController.extractTable);
+router.post('/compare', requirePermission('documents:search'), queryLimiter, bulkExtractionLimiter, aiController.compareFiles);
 router.get('/index-scope', requirePermission('documents:search'), aiController.documentIndexScope);
 router.get('/documents/:id/related', requirePermission('documents:search'), queryLimiter, aiController.relatedDocuments);
 router.get('/documents/:id/versions', requirePermission('documents:search'), documentVersions.list);
