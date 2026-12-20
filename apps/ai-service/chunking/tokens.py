@@ -1,5 +1,8 @@
 """Count model tokens with a local BPE approximation, preserving UTF-8 boundaries."""
 from functools import lru_cache
+from hashlib import sha1, sha256
+import os
+from pathlib import Path
 import re
 
 import tiktoken
@@ -7,6 +10,12 @@ import tiktoken
 
 @lru_cache(maxsize=1)
 def encoding():
+    if os.getenv("EKIP_OFFLINE") == "1":
+        url = "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
+        digest = "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7"
+        cache_path = Path(os.environ["TIKTOKEN_CACHE_DIR"]) / sha1(url.encode()).hexdigest()
+        if not cache_path.is_file() or sha256(cache_path.read_bytes()).hexdigest() != digest:
+            raise RuntimeError("The offline bundle is missing the verified cl100k_base tokenizer.")
     return tiktoken.get_encoding("cl100k_base")
 
 

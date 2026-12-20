@@ -10,6 +10,12 @@ const {
 } = require('../controllers/integrations.controller');
 
 const router = express.Router();
+router.use((_req, res, next) => {
+  if (process.env.EKIP_OFFLINE === '1') {
+    return res.status(503).json({ error: 'Online integrations are disabled in this deployment' });
+  }
+  next();
+});
 
 // Google sends the browser here with no login token, so this is the ONE
 // route that is not behind authenticate. Its identity comes from the signed state.

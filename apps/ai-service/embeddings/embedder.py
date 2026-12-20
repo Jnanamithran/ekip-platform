@@ -14,6 +14,7 @@ Model: BAAI/bge-small-en-v1.5
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from typing import List
 from typing import TYPE_CHECKING
@@ -72,6 +73,8 @@ def sparse_model():
     try:
         return SparseTextEmbedding("Qdrant/bm25", providers=["CPUExecutionProvider"], local_files_only=True)
     except (OSError, ValueError):
+        if os.getenv("EKIP_OFFLINE") == "1":
+            raise
         return SparseTextEmbedding("Qdrant/bm25", providers=["CPUExecutionProvider"])
 
 
