@@ -388,6 +388,36 @@ async function currentAskDocumentAccess(user, documentIds) {
   }, { isolationLevel: 'RepeatableRead' });
 }
 
+async function relatedDocuments(req, res) {
+  try {
+    const id = req.params.id;
+    const upstream = await axios.post(AI_SERVICE_URL + '/related-documents', {
+      document_id: id, token: req.headers['x-ai-token'], rbac: rbacFromReq(req),
+    }, { headers: AI_SERVICE_HEADERS, timeout: 15_000 });
+    const ids = upstream.data?.document_ids;
+    const revisions = upstream.data?.context_document_versions;
+    if (!Array.isArray(ids) || ids.length > 6 || !isJsonObject(revisions)) {
+      return res.status(502).json({ error: 'Invalid related document response' });
+    }
+    const live = await currentAskDocumentAccess(req.user, [id, ...ids]);
+    const allowed = new Set(live.filter((doc) => revisions[doc.id] === doc.access_version).map((doc) => doc.id));
+    if (!allowed.has(id)) return res.status(404).json({ error: 'Document not found' });
+    const documents = await prisma.document.findMany({
+      where: { id: { in: ids.filter((docId) => allowed.has(docId)) }, ...documentAccessWhere(req.user) },
+      select: { id: true, filename: true, file_type: true, access_version: true },
+    });
+    const mapped = new Map(documents.filter((doc) => revisions[doc.id] === doc.access_version)
+      .map(({ id: documentId, filename, file_type }) => [documentId, { id: documentId, filename, file_type }]));
+    return res.set('Cache-Control', 'private, no-store').json({
+      documents: ids.flatMap((docId) => mapped.has(docId) ? [mapped.get(docId)] : []),
+    });
+  } catch (error) {
+    if (error.response?.status === 404) return res.status(404).json({ error: 'Document not found' });
+    logInternalError('[ai] related documents failed', error);
+    return res.status(502).json({ error: 'Could not load related documents' });
+  }
+}
+
 async function compareFiles(req, res) {
   const documentIds = req.body?.document_ids;
   const query = req.body?.query;
@@ -2369,6 +2399,7 @@ async function updateIngestionProgress(req, res) {
 }
 
 module.exports = {
+  relatedDocuments,
   health,
   compareFiles,
   ask,
