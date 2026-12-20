@@ -1,5 +1,27 @@
 # Visual retrieval benchmarks
 
+## Live visual pipeline smoke check
+
+Start EKIP with its visual service and models on the deployment you want
+to verify. Use a disposable workspace with an Owner and a reader in the
+Owner's department. The reader needs document search and a different role.
+Supply those accounts through these environment variables.
+
+- `EKIP_VISUAL_SMOKE_OWNER_EMAIL` and `EKIP_VISUAL_SMOKE_OWNER_PASSWORD`
+- `EKIP_VISUAL_SMOKE_READER_EMAIL` and `EKIP_VISUAL_SMOKE_READER_PASSWORD`
+
+Run from `apps/ai-service-visual` with the visual dependencies available.
+
+```sh
+python -m benchmarks.smoke_visual_pipeline --api-url http://localhost:5000
+```
+
+The script uploads a synthetic image-only PDF and waits for the indexing
+worker. It checks the answer, visual citation, and preview for the Owner.
+It repeats the question and preview request as the reader to check access
+isolation. It deletes the fixture after the run. Use the reported times
+with the target hardware and model details when recording a live result.
+
 ## Image-only page retrieval
 
 `evaluate_visual_pages` creates six synthetic image-only PDF pages: two
