@@ -368,7 +368,7 @@ export async function getPdfPreview(documentId, versionNumber) {
         const data = await parseJsonSafe(response);
         throw new Error(data?.error ?? 'Could not load PDF preview (' + response.status + ')');
     }
-    return response.blob();
+    return response.headers.get('content-type')?.includes('application/json') ? response.json() : response.blob();
 }
 
 export async function getExtractedDocumentPreview(documentId) {

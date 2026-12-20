@@ -6,6 +6,7 @@ const { createHash, randomUUID, timingSafeEqual } = require('crypto');
 const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const { logInternalError } = require('../utils/logging');
+const { canViewPersonalData, maskPersonalText, maskPersonalPayload } = require('../services/piiMasking');
 const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
 const { resolveForAsk } = require('./teamAssistants.controller');
 const { resolveDocumentFolder, lockDocumentFolders } = require('../services/documentFolders');
@@ -378,14 +379,15 @@ async function classifyAskRoute(req, res) {
 
 // --- Ask a question (full RAG pipeline) ---
 
-async function currentAskDocumentAccess(user, documentIds) {
+async function currentAskDocumentAccess(user, documentIds, { requirePersonalData = false } = {}) {
   if (!documentIds.length) return [];
 
   return prisma.$transaction(async (db) => {
     const record = await db.user.findUnique({ where: { id: user.user_id }, select: principalSelect });
     if (!record?.active) return [];
     const current = principalFromUser(record);
-    if (current.org_id !== user.org_id || current.workspace_id !== user.workspace_id ||
+    if ((requirePersonalData && !canViewPersonalData(current)) ||
+        current.org_id !== user.org_id || current.workspace_id !== user.workspace_id ||
         (!current.is_owner && (current.role_scope_review_required || !current.permissions.includes('documents:search')))) {
       return [];
     }
@@ -531,7 +533,9 @@ async function compareFiles(req, res) {
       }
     }
     const current = new Map(authorized.map(({ id, access_version, version_number }) => [id, { access_version, version_number }]));
-    const finalAccess = await currentAskDocumentAccess(req.user, documentIds);
+    const finalAccess = await currentAskDocumentAccess(req.user, documentIds, {
+      requirePersonalData: canViewPersonalData(req.user),
+    });
     if (finalAccess.length !== 2 || documentIds.some((id) =>
       finalAccess.find((document) => document.id === id)?.access_version !== contextVersions[id])) {
       return res.status(409).json({ error: 'Document access changed during comparison. Run it again.' });
@@ -541,7 +545,8 @@ async function compareFiles(req, res) {
       if (edition) source.version_number = edition;
     }
     await audit.log(req, 'search', { type: 'document_comparison', id: documentIds.join(',') }, {
-      question: query.trim(), cited_document_ids: documentIds, has_answer: sources.length > 0,
+      question: canViewPersonalData(req.user) ? query.trim() : maskPersonalText(query.trim()),
+      cited_document_ids: documentIds, has_answer: sources.length > 0,
     });
     return res.json({ ...result, sources });
   } catch (err) {
@@ -554,6 +559,7 @@ async function ask(req, res) {
   const started = performance.now();
   let auditEntry;
   const streaming = req.get?.('accept') === 'text/event-stream';
+  const redactPersonalData = !canViewPersonalData(req.user);
   const controller = new AbortController();
   if (streaming) res.on('close', () => controller.abort());
   const send = (kind, data) => {
@@ -592,11 +598,12 @@ async function ask(req, res) {
     if (typeof req.body.query !== 'string' || !req.body.query.trim() || req.body.query.trim().length > 2000) {
       return res.status(400).json({ error: 'Enter a question of up to 2,000 characters.' });
     }
-    const conversation = await resolveConversation(req, req.body.conversation_id, req.body.query);
+    const savedQuestion = redactPersonalData ? maskPersonalText(req.body.query) : req.body.query;
+    const conversation = await resolveConversation(req, req.body.conversation_id, savedQuestion);
     if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
     if (typeof req.body.query === 'string') {
       auditEntry = {
-        question: req.body.query,
+        question: savedQuestion,
         ...(req.publicApiKeyId && { public_api_key_id: req.publicApiKeyId }),
         cited_document_ids: [],
         has_answer: false,
@@ -622,6 +629,7 @@ async function ask(req, res) {
       request_id: requestId,
       versioned_search: true,
       verify_claim: req.body.verify_claim === true,
+      ...(redactPersonalData && { redact_personal_data: true }),
     };
     if (assistant) {
       payload.assistant = {
@@ -669,9 +677,9 @@ async function ask(req, res) {
           if (event === 'event: citations') completed = data;
         }
         // Coalesce queued tokens and check the current principal before each release.
-        if (tokens) {
+        if (tokens && !redactPersonalData) {
           const ids = Object.keys(versions);
-          const active = await currentAskDocumentAccess(req.user, ids);
+          const active = await currentAskDocumentAccess(req.user, ids, { requirePersonalData: true });
           if (active.length !== ids.length || active.some((doc) => versions[doc.id] !== doc.access_version)) {
             return fail(409, 'Document access changed. Please try again.');
           }
@@ -686,6 +694,7 @@ async function ask(req, res) {
     const modelConfigKey = typeof resp.data.model_config_key === 'string' &&
       /^[a-f0-9]{64}$/.test(resp.data.model_config_key) && !resp.data.cache_hit
       ? resp.data.model_config_key : null;
+    if (redactPersonalData) resp.data = maskPersonalPayload(resp.data);
     // Transform the AI service's citation shape to match the frontend contract
     const sources = resp.data.sources.map((s) => ({
       id: s.id,
@@ -717,7 +726,9 @@ async function ask(req, res) {
       return fail(502, 'AI service cited a document outside the authorized context');
     }
     failureMessage = 'Could not verify document access before releasing the answer';
-    const authorizedDocuments = await currentAskDocumentAccess(req.user, contextDocumentIds);
+    const authorizedDocuments = await currentAskDocumentAccess(req.user, contextDocumentIds, {
+      requirePersonalData: !redactPersonalData,
+    });
     const authorizedVersions = new Map(
       authorizedDocuments.map((document) => [document.id, document.access_version])
     );
@@ -747,7 +758,7 @@ async function ask(req, res) {
         request_id: requestId,
         conversation_id: conversation.id,
         user_id: req.user.user_id,
-        question: req.body.query,
+        question: savedQuestion,
         answer: resp.data.answer,
         sources,
         model: resp.data.model,
@@ -762,7 +773,7 @@ async function ask(req, res) {
       },
       select: { id: true, created_at: true },
     });
-    await touchConversation(req, conversation.id, req.body.query);
+    await touchConversation(req, conversation.id, savedQuestion);
 
     const result = {
       history_id: historyEntry.id,
@@ -2410,7 +2421,7 @@ async function previewDocument(req, res) {
 
     const filePath = storedDocumentPath(document.storage_key);
     await fs.access(filePath);
-    if (document.file_type !== 'pdf') {
+    if (document.file_type !== 'pdf' || !canViewPersonalData(req.user)) {
       const contentType = DOCUMENT_MIME_TYPES[document.file_type];
       if (!contentType) {
         return res.status(415).json({ error: 'Preview is not supported for this file type' });
@@ -2426,7 +2437,7 @@ async function previewDocument(req, res) {
       });
       await audit.log(req, 'document.preview', resource, { page: null });
       res.set('Cache-Control', 'private, no-store');
-      return res.json(response.data);
+      return res.json(!canViewPersonalData(req.user) ? maskPersonalPayload(response.data) : response.data);
     }
 
     const safeFilename = document.filename.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -2470,6 +2481,9 @@ async function getDocumentPageImage(req, res) {
   const pageNum = Number(pageParam);
   const edition = previewEditionWhere(req.query?.version);
   if (!edition) return res.status(400).json({ error: 'Invalid document version' });
+  if (!canViewPersonalData(req.user)) {
+    return res.status(403).json({ error: 'Page images require permission to view personal data. Use the text citation instead.' });
+  }
   if (!UUID_RE.test(id) || !Number.isInteger(pageNum) || pageNum < 1) {
     return res.status(400).json({ error: 'Invalid document id or page number' });
   }

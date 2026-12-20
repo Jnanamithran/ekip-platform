@@ -15,6 +15,7 @@ export default function DocumentPreview({ documentId, filename, fileType, onClos
 
     const loadPreview = isPdf
       ? getPdfPreview(documentId).then((file) => {
+          if (!active || !(file instanceof Blob)) return file;
           objectUrl = URL.createObjectURL(file);
           return { url: objectUrl };
         })

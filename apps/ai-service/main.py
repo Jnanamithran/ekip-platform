@@ -288,6 +288,7 @@ class AskRequest(BaseModel):
     conversation_context: List[Annotated[str, StringConstraints(max_length=500)]] = Field(default_factory=list, max_length=6)
     verify_claim: bool = False
     model: Annotated[str, StringConstraints(max_length=200)] | None = None
+    redact_personal_data: bool = False
 
 
 class RouteRequest(BaseModel):
@@ -1205,7 +1206,8 @@ async def answer_request(req, emit, metrics):
     if req.model and model_tag(req.model) not in approved_models():
         raise HTTPException(400, "This model is not approved for document Ask")
     requested_model = model_tag(req.model) if req.model else None
-    cacheable = bool(req.rbac.user_id and not req.verify_claim and not req.conversation_context)
+    cacheable = bool(req.rbac.user_id and not req.verify_claim
+                     and not req.conversation_context and not req.redact_personal_data)
     key = digest([semantic_question(query), req.rbac.model_dump(), req.versioned_search, str(cutoff) if cutoff else None, requested_model])
     cached = _answers.get(key) if cacheable else None
     if cached and perf_counter() - cached.created >= 300:

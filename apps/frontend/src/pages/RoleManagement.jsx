@@ -57,6 +57,11 @@ const PERMISSION_DETAILS = {
     group: "Documents",
     description: "Re-run text/visual pipeline on existing documents",
   },
+  "documents:view_pii": {
+    label: "View personal data",
+    group: "Documents",
+    description: "Read unmasked document answers, excerpts and original previews",
+  },
   "documents:manage_access": {
     label: "Manage folder and document access",
     group: "Documents",

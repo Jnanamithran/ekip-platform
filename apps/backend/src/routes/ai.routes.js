@@ -21,6 +21,7 @@ const {
 } = require('../middleware/auth.middleware');
 const { queryLimiter, uploadLimiter, bulkExtractionLimiter } = require('../middleware/rateLimiter');
 const { authenticatePublicApi, getApiToken } = require('../middleware/publicApiAuth');
+const { protectDocumentResponses } = require('../services/piiMasking');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -38,7 +39,7 @@ function authenticateAiRequest(req, res, next) {
   return authenticate(req, res, next);
 }
 
-router.use(authenticateAiRequest, (req, res, next) => {
+router.use(authenticateAiRequest, protectDocumentResponses, (req, res, next) => {
   const [, token] = req.headers.authorization.split(' ');
   req.headers['x-ai-token'] = token;
   next();
