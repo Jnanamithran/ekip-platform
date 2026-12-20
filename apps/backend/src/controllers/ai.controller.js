@@ -18,7 +18,6 @@ const {
   qdrantAccessFilter,
   validateDocumentDepartment,
   validateAllowedRoleIds,
-  getAuthorizedDocumentIds,
   getAuthorizedDocumentAccess,
   effectiveDocumentRoles,
 } = require('../services/documentAuthorization');
@@ -826,6 +825,7 @@ async function documentIndexScope(req, res) {
       orderBy: { id: 'asc' },
       select: {
         id: true, filename: true, index_version: true, access_version: true, version_number: true, created_at: true,
+        status: true, review_by: true, verified_version: true,
         versions: {
           orderBy: { number: 'desc' }, take: 1, select: { id: true, supersedes_id: true, published_at: true },
         },
@@ -866,6 +866,10 @@ async function documentIndexScope(req, res) {
       revisions: Object.fromEntries(documents.map(({ id, access_version }) => [id, access_version])),
       editions: Object.fromEntries(documents.map(({ id, version_number }) => [id, version_number])),
       filenames: Object.fromEntries(documents.map(({ id, filename }) => [id, filename])),
+      verified_until: Object.fromEntries(documents.flatMap((doc) =>
+        doc.status === 'Indexed' && doc.verified_version === doc.version_number && doc.review_by > new Date()
+          ? [[doc.id, doc.review_by.toISOString()]] : []
+      )),
       created_at: Object.fromEntries(documents.map(({ id, created_at }) => [id, created_at?.toISOString?.() ?? null])),
       published_at: Object.fromEntries(documents.flatMap(({ id, versions }) =>
         versions[0]?.published_at ? [[id, versions[0].published_at.toISOString()]] : [])),
@@ -911,20 +915,22 @@ async function listAnswerHistory(req, res) {
     const sourcefulEntries = entries.filter(
       (entry) => Array.isArray(entry.sources) && entry.sources.length > 0
     );
-    const authorizedDocumentIds = await getAuthorizedDocumentIds(
+    const visibleSources = await getAuthorizedDocumentAccess(
       prisma,
       req.user,
       sourcefulEntries.flatMap((entry) =>
         entry.sources.map((source) => source?.document_id)
-      )
+      ),
+      { includeEdition: true }
     );
+    const authorizedEditions = new Map(visibleSources.map((document) => [document.id, document.version_number]));
     const visibleEntries = entries.filter((entry) => {
       if (!Array.isArray(entry.sources)) return false;
       const sources = entry.sources;
       return sources.every(
         (source) =>
           typeof source?.document_id === 'string' &&
-          authorizedDocumentIds.has(source.document_id)
+          authorizedEditions.has(source.document_id)
       );
     });
     res.json({
@@ -938,6 +944,14 @@ async function listAnswerHistory(req, res) {
           model: entry.model,
           ...(entry.latency_ms != null && { latency_ms: entry.latency_ms }),
           has_answer: entry.has_answer,
+          ...(entry.verified_at && entry.review_by && {
+            verification: {
+              status: entry.review_by > new Date() && sources.every(({ document_id, version_number }) =>
+                !version_number || version_number === authorizedEditions.get(document_id)
+              ) ? 'verified' : 'expired',
+              verified_at: entry.verified_at, review_by: entry.review_by,
+            },
+          }),
           ...(entry.sql ? {
             sql: entry.sql,
             summary: entry.answer,

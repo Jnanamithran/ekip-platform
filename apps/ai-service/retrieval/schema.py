@@ -3,6 +3,7 @@ Contracts for the retrieval layer. RBACContext is the query-time counterpart
 to embeddings.RBACMetadata, which is attached to every vector at write time.
 """
 
+from datetime import datetime
 from typing import List
 import re
 from pydantic import BaseModel, Field, field_validator
@@ -22,6 +23,7 @@ class IndexScope(BaseModel):
     created_at: dict[str, str | None] = Field(default_factory=dict)
     published_at: dict[str, str] = Field(default_factory=dict)
     supersession: dict[str, str] = Field(default_factory=dict)
+    verified_until: dict[str, datetime] = Field(default_factory=dict)
     grants: dict[str, DocumentGrant] | None = None
 
     def current(self, documents: dict[str, int]) -> dict[str, int]:

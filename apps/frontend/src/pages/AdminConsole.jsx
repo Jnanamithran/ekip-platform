@@ -20,6 +20,7 @@ import RoleManagement from "./RoleManagement";
 import DepartmentEdit from "./DepartmentEdit";
 import Analytics from "./Analytics";
 import KnowledgeGaps from "./KnowledgeGaps";
+import KnowledgeHealth from "./KnowledgeHealth";
 import AuditLog from "./AuditLog";
 import EvaluationCandidates from "./EvaluationCandidates";
 import DocumentAccessAudit from "./DocumentAccessAudit";
@@ -30,6 +31,7 @@ const TAB_ICONS = {
   departments: Building2,
   analytics: BarChart3,
   "knowledge-gaps": SearchX,
+  "knowledge-health": ClipboardCheck,
   audit: ScrollText,
   "document-access": Shield,
   "evaluation-candidates": ClipboardCheck,
@@ -86,6 +88,7 @@ export default function AdminConsole({ defaultTab }) {
             {activeTab === "departments" && <DepartmentEdit embedded />}
             {activeTab === "analytics" && <Analytics embedded />}
             {activeTab === "knowledge-gaps" && <KnowledgeGaps embedded />}
+            {activeTab === "knowledge-health" && <KnowledgeHealth />}
             {activeTab === "audit" && <AuditLog embedded />}
             {activeTab === "document-access" && <DocumentAccessAudit />}
             {activeTab === "evaluation-candidates" && <EvaluationCandidates embedded />}

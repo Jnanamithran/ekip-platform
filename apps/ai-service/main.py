@@ -20,6 +20,7 @@ import math
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import logging
 import re
 import secrets
@@ -710,7 +711,13 @@ async def run_text_pipeline(
 
     top_rerank_score = max((chunk.score for chunk in ranked), default=None)
     metrics["top_rerank_score"] = top_rerank_score
-    selected = best_five([c for c in ranked if c.score >= -6], plan.deep)
+    relevant = [c for c in ranked if c.score >= -6]
+    if relevant and rbac.index_scope.verified_until:
+        now = datetime.now(timezone.utc)
+        active = {doc_id for doc_id, deadline in rbac.index_scope.verified_until.items() if deadline > now}
+        threshold = max(-2.5, top_rerank_score - 2)
+        relevant.sort(key=lambda c: (not (c.document_id in active and c.score >= threshold), -c.score))
+    selected = best_five(relevant, plan.deep)
     packing = {"context_tokens": 1700, "include_neighbors": False} if research_steps is not None else {}
     context_versions, reranked = await asyncio.gather(
         authorize(selected), asyncio.to_thread(pack_context, rbac, selected, query, **packing),
