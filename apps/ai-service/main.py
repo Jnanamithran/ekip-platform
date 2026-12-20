@@ -1289,6 +1289,53 @@ async def related_documents(req: RelatedDocumentsRequest):
             "context_document_versions": current}
 
 
+class ExtractRequest(BaseModel):
+    document_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=100)]] = Field(min_length=2, max_length=6)
+    fields: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]] = Field(min_length=1, max_length=6)
+    rbac: RBACInfo
+    token: str
+
+
+@app.post('/extract-table', dependencies=[Depends(require_backend_service_key)])
+async def extract_table(req: ExtractRequest):
+    from generation.extraction import extract_cells
+
+    ids = req.document_ids
+    if len(set(ids)) != len(ids) or len({item.casefold() for item in req.fields}) != len(req.fields):
+        raise HTTPException(400, "Choose distinct documents and fields")
+    scope = await load_index_scope(req.token)
+    if any(doc not in scope.revisions for doc in ids):
+        raise HTTPException(404, "A selected document is unavailable")
+    initial = scope.current(await authorize_document_context(req.token, ids))
+    if set(initial) != set(ids):
+        raise HTTPException(409, "Document access or editions changed")
+    rbac = RBACContext(**req.rbac.model_dump(exclude_none=True), index_scope=scope)
+    queries = await asyncio.gather(*(query_vectors(field) for field in req.fields))
+    rows = []
+    for doc in ids:
+        groups = await asyncio.gather(*[
+            asyncio.to_thread(hybrid_retrieve, field, rbac, top_k=6, document_ids=[doc], vectors=vectors)
+            for field, vectors in zip(req.fields, queries, strict=True)
+        ])
+        ranked = await asyncio.gather(*[
+            asyncio.to_thread(rerank, field, candidates, top_n=2)
+            for field, candidates in zip(req.fields, groups, strict=True)
+        ])
+        chunks = {}
+        for index in range(2):
+            for group in ranked:
+                if index < len(group) and group[index].document_id == doc:
+                    chunks.setdefault(group[index].chunk_id, group[index])
+        if await authorize_document_context(req.token, ids) != initial:
+            raise HTTPException(409, "Document access or editions changed")
+        # Bound per-model-call input while keeping one high rank per field.
+        selected = list(chunks.values())[:6]
+        rows.append({"document_id": doc, "cells": await asyncio.to_thread(extract_cells, req.fields, selected)})
+    if await authorize_document_context(req.token, ids) != initial:
+        raise HTTPException(409, "Document access or editions changed")
+    return {"rows": rows, "context_document_versions": initial}
+
+
 @app.post('/compare', response_model=CompareResponse)
 async def compare_files(req: CompareRequest, _service_key: None = Depends(require_backend_service_key)):
     if len(set(req.document_ids)) != 2 or any(not document_id for document_id in req.document_ids):

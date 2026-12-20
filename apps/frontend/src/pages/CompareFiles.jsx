@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GitCompareArrows } from "lucide-react";
+import ExtractionTable from "../components/documents/ExtractionTable";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Select from "../components/ui/Select";
@@ -165,6 +166,8 @@ export default function CompareFiles() {
           </div>
         </form>
       </Card>
+
+      <ExtractionTable documents={documents} />
 
       {comparison && (
         <>
