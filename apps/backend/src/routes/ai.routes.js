@@ -5,6 +5,7 @@ const aiController = require('../controllers/ai.controller');
 const playground = require('../controllers/playground.controller');
 const permissionSimulator = require('../controllers/permissionSimulator.controller');
 const documentVersions = require('../controllers/documentVersions.controller');
+const accessRequests = require('../controllers/accessRequests.controller');
 const conversations = require('../controllers/conversations.controller');
 const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
 const prompts = require('../controllers/prompts.controller');
@@ -32,6 +33,9 @@ router.use(authenticate, (req, res, next) => {
 
 // Query the knowledge base (retrieval + generation + citations)
 router.post('/ask', requirePermission('documents:search'), queryLimiter, aiController.ask);
+router.post('/access-requests', requirePermission('documents:search'), queryLimiter, accessRequests.requestAccess);
+router.get('/access-requests/inbox', requirePermission('documents:search'), queryLimiter, accessRequests.listInbox);
+router.patch('/access-requests/:id', requirePermission('documents:search'), queryLimiter, accessRequests.decide);
 router.post('/route/classify', requireAnyPermission('documents:search', 'data:query'), queryLimiter, aiController.classifyAskRoute);
 router.get('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.list);
 router.post('/prompts', requireAnyPermission('documents:search', 'data:query'), prompts.create);

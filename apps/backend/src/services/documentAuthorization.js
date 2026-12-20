@@ -31,6 +31,9 @@ function documentAccessWhere(user, { manageAccess = false } = {}) {
           inherits_folder_permissions: false,
           allowed_roles: { some: { role_id: user.role_id } },
         },
+        ...(user.user_id ? [{ access_requests: { some: {
+          requester_id: user.user_id, org_id: user.org_id, workspace_id: user.workspace_id, state: 'Approved',
+        } } }] : []),
       ],
     }),
     ...(!user.is_owner && canManageAccess && scopedDepartments && {

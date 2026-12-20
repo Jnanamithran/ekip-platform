@@ -17,7 +17,7 @@ import Select from "../ui/Select";
 import Checkbox from "../ui/Checkbox";
 import StatusBanner from "../ui/StatusBanner";
 import CitationTab from "./CitationTab";
-import { rateAnswer, submitEvaluationFeedback } from "../../lib/apiClient";
+import { apiFetch, rateAnswer, submitEvaluationFeedback } from "../../lib/apiClient";
 
 const CLAIM_META = {
   supported: { label: "Claim supported", tone: "success", icon: CheckCircle2 },
@@ -46,6 +46,25 @@ export default function AnswerResult({
   const [ratingState, setRatingState] = useState(rating || "");
   const [ratingBusy, setRatingBusy] = useState(false);
   const [sqlExpanded, setSqlExpanded] = useState(false);
+  const [accessRequest, setAccessRequest] = useState("");
+  const [accessPending, setAccessPending] = useState(false);
+  const [accessError, setAccessError] = useState("");
+
+  async function requestAccess() {
+    setAccessPending(true);
+    setAccessError("");
+    try {
+      const { state } = await apiFetch("/ai/access-requests", {
+        method: "POST",
+        body: JSON.stringify({ history_id: historyId }),
+      });
+      setAccessRequest(state);
+    } catch (error) {
+      setAccessError(error.message);
+    } finally {
+      setAccessPending(false);
+    }
+  }
 
   async function rate(value) {
     setFeedbackError("");
@@ -233,6 +252,20 @@ export default function AnswerResult({
                 Explore {filename.slice(0, 40)}
               </button>
             ))}
+        </div>
+      )}
+
+      {historyId && !result.has_answer && !result.conflict && !result.sql && !sources.length && (
+        <div className="mt-4 space-y-2">
+          {accessRequest && <p className="text-xs text-secondary" role="status">
+            {{ Pending: "Access request pending review.", Approved: "Access approved. Ask the question again.",
+              Denied: "Access request declined.", Revoked: "Access request revoked." }[accessRequest]}
+          </p>}
+          {!accessRequest && <p className="text-xs text-secondary">Share this question with a reviewer to request access.</p>}
+          <Button type="button" variant="secondary" size="sm" disabled={accessPending} onClick={requestAccess}>
+            {accessRequest ? "Check request status" : "Request access"}
+          </Button>
+          {accessError && <StatusBanner tone="error" message={accessError} />}
         </div>
       )}
 
