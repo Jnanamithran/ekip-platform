@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import PageTransition from "../components/motion/PageTransition";
 import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
@@ -98,13 +99,14 @@ function Chunks({ chunks }) {
 }
 
 export default function PermissionSimulator() {
+  const [params] = useSearchParams();
   const [options, setOptions] = useState(null);
   const [kind, setKind] = useState("");
   const [roleId, setRoleId] = useState("");
   const [userId, setUserId] = useState("");
   const [departmentId, setDepartmentId] = useState("");
   const [userQuery, setUserQuery] = useState("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => params.get("query") || "");
   const [result, setResult] = useState(null);
   const [tab, setTab] = useState("documents");
   const [error, setError] = useState("");

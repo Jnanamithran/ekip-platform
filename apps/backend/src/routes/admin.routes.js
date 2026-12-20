@@ -31,6 +31,7 @@ const {
 const { createDataSource, listDataSources, deleteDataSource } = require('../controllers/dataSource.controller');
 const { getDataSourceSchema, refreshDataSourceSchema } = require('../controllers/dataSourceSchema.controller');
 const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
+const documentAccessAudit = require('../controllers/documentAccessAudit.controller');
 const {
   getDataSourcePolicy,
   updateDataSourcePolicy,
@@ -46,6 +47,7 @@ router.get('/data-sources', requireAnyPermission('data_sources:manage', 'workspa
 router.delete('/data-sources/:id', requireAnyPermission('data_sources:manage', 'workspace:manage'), deleteDataSource);
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
 router.get('/audit/alerts', requirePermission('audit:view'), require('../controllers/anomalyAlerts.controller').list);
+router.get('/audit/document-access', requirePermission('audit:view'), documentAccessAudit.list);
 router.get('/audit/export', requirePermission('audit:view'), exportAuditLogs);
 router.get('/evaluation-candidates', requireAnyPermission('evaluations:manage', 'workspace:manage'), evaluationFeedback.list);
 router.get('/evaluation-candidates/export', requireAnyPermission('evaluations:manage', 'workspace:manage'), evaluationFeedback.exportApproved);
