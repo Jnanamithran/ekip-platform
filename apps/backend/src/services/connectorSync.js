@@ -1,0 +1,134 @@
+const { randomUUID } = require('node:crypto');
+const path = require('node:path');
+const { PrismaClient } = require('@prisma/client');
+const { principalSelect, principalFromUser } = require('./userPrincipal');
+const { adapters, offline } = require('./connectorAdapters');
+const { ingestDocument, removeConnectorDocument } = require('../controllers/ai.controller');
+const { validateAllowedRoleIds, validateDocumentDepartment } = require('./documentAuthorization');
+const { logInternalError } = require('../utils/logging');
+
+const prisma = new PrismaClient();
+const leaseMs = 120000;
+
+async function syncSource(source, renew) {
+  const account = await prisma.user.findUnique({ where: { id: source.owner_id }, select: principalSelect });
+  if (!account?.active) throw new Error('The connector owner is inactive');
+  const user = principalFromUser(account);
+  if (user.org_id !== source.org_id || user.workspace_id !== source.workspace_id ||
+      (!user.is_owner && (user.role_scope_review_required ||
+        !['documents:upload', 'documents:delete'].every((permission) => user.permissions.includes(permission))))) {
+    throw new Error('The connector owner no longer has workspace publishing permissions');
+  }
+  const department = await validateDocumentDepartment(prisma, user, source.department_id);
+  const roles = await validateAllowedRoleIds(prisma, source.role_ids, user, source.department_id);
+  if (department.error || roles.error) throw new Error('The connector department or role grants changed');
+
+  const adapter = await adapters[source.kind](source);
+  const snapshot = await adapter.discover();
+  if (!Array.isArray(snapshot) || snapshot.length > 1000 ||
+      new Set(snapshot.map(({ id }) => id)).size !== snapshot.length) {
+    throw new Error('The connector snapshot is incomplete or exceeds 1,000 supported files');
+  }
+  await renew();
+  const existing = await prisma.connectorFile.findMany({ where: { source_id: source.id } });
+  const byExternalId = new Map(existing.map((file) => [file.external_id, file]));
+  const documents = await prisma.document.findMany({
+    where: {
+      id: { in: existing.map(({ document_id }) => document_id) },
+      department: { workspace: { id: user.workspace_id, org_id: user.org_id } },
+    },
+    select: { id: true, status: true, stage: true },
+  });
+  const byDocument = new Map(documents.map((document) => [document.id, document]));
+
+  for (const file of snapshot) {
+    await renew();
+    const record = byExternalId.get(file.id);
+    const document = byDocument.get(record?.document_id);
+    if (document && document.status === 'Indexed' && document.stage === 'Complete' &&
+        record.source_version === file.version && record.relative_path === file.path) continue;
+    if (document?.status === 'Processing') continue;
+    const parent = path.posix.dirname(file.path);
+    const folderPath = ['Connector ' + source.id, ...(parent === '.' ? [] : [parent])].join('/');
+    const buffer = await adapter.read(file);
+    await renew();
+    const result = await ingestDocument({
+      user, buffer, filename: path.posix.basename(file.path), folderPath,
+      allowedRoleIds: source.role_ids, departmentId: source.department_id,
+    });
+    if (result.status >= 400) throw new Error('Could not queue document indexing for the connector');
+    if (record && record.document_id !== result.body.document_id &&
+        !await removeConnectorDocument(user, source.id, record.document_id)) {
+      throw new Error('A prior source copy could not be retired');
+    }
+    const identity = { source_id: source.id, external_id: file.id };
+    const data = { relative_path: file.path, source_version: file.version,
+                   access: file.access, document_id: result.body.document_id };
+    await prisma.connectorFile.upsert({
+      where: { source_id_external_id: identity }, create: { ...identity, ...data }, update: data,
+    });
+  }
+
+  const discovered = new Set(snapshot.map(({ id }) => id));
+  for (const file of existing) {
+    if (discovered.has(file.external_id)) continue;
+    await renew();
+    if (!await removeConnectorDocument(user, source.id, file.document_id)) {
+      throw new Error('A removed source document is busy or can no longer be managed');
+    }
+    await prisma.connectorFile.deleteMany({
+      where: { source_id: source.id, external_id: file.external_id, document_id: file.document_id },
+    });
+  }
+}
+
+async function nextConnectorSync() {
+  const now = new Date();
+  const ready = {
+    enabled: true, next_sync_at: { lte: now }, ...(offline() && { kind: 'folder' }),
+    OR: [{ lease_until: null }, { lease_until: { lt: now } }],
+  };
+  const source = await prisma.connectorSource.findFirst({ where: ready, orderBy: { next_sync_at: 'asc' } });
+  if (!source) return;
+  const lease_id = randomUUID();
+  const lease_until = new Date(Date.now() + leaseMs);
+  const found = await prisma.connectorSource.updateMany({ where: { ...ready, id: source.id }, data: { lease_id, lease_until } });
+  if (!found.count) return;
+  const owned = { id: source.id, lease_id };
+  async function renew() {
+    const lease = await prisma.connectorSource.updateMany({
+      where: { ...owned, enabled: true, lease_until: { gt: new Date() } },
+      data: { lease_until: new Date(Date.now() + leaseMs) },
+    });
+    if (!lease.count) throw new Error('The connector was disabled or its sync lease expired');
+  }
+
+  let result;
+  try {
+    await syncSource(source, renew);
+    result = { last_success: new Date(), last_error: null };
+  } catch (error) {
+    logInternalError('[connector] synchronization failed', error);
+    result = { last_error: 'Sync failed. Check source availability, permissions and pending indexing.' };
+  } finally {
+    await prisma.connectorSource.updateMany({
+      where: owned,
+      data: { ...result, lease_id: null, lease_until: null, next_sync_at: new Date(Date.now() + source.interval_secs * 1000) },
+    });
+  }
+}
+
+function startConnectorWorker() {
+  async function poll() {
+    try {
+      await nextConnectorSync();
+    } catch (error) {
+      logInternalError('[connector] scheduler failed', error);
+    } finally {
+      setTimeout(poll, 15000).unref();
+    }
+  }
+  setTimeout(poll, 15000).unref();
+}
+
+module.exports = { startConnectorWorker };

@@ -2561,6 +2561,31 @@ async function hasReadableLegacyPoints(user, id) {
   return false;
 }
 
+async function removeConnectorDocument(user, sourceId, id) {
+  if (!user.is_owner && !user.permissions.includes('documents:delete')) return false;
+  const root = 'Connector ' + sourceId;
+  const access = {
+    AND: [documentAccessWhere(user), {
+      uploaded_by: user.user_id,
+      folder: { OR: [{ relative_path: root }, { relative_path: { startsWith: root + '/' } }] },
+    }],
+  };
+  const document = await prisma.document.findFirst({ where: { id, ...access }, include: documentStorageRelations });
+  if (!document) return !await prisma.document.findUnique({ where: { id }, select: { id: true } });
+  if (document.status === 'Processing') return false;
+  const scope = documentIndexScopeKey(user, id);
+  const changed = await prisma.$transaction(async (db) => {
+    const removed = await db.document.deleteMany({
+      where: { id, ...access, access_version: document.access_version, status: { not: 'Processing' } },
+    });
+    if (!removed.count) return false;
+    await queueDocumentIndexOperation(db, scope, 'Delete', documentStorageKeys(document));
+    return true;
+  });
+  if (changed) await audit.log({ user }, 'document.delete', { type: 'document', id }, { connector_id: sourceId });
+  return changed;
+}
+
 async function deleteDocument(req, res) {
   const { id } = req.params;
   const scope = documentIndexScopeKey(req.user, id);
@@ -2696,6 +2721,7 @@ module.exports = {
   downloadDraft,
   transitionDraft,
   deleteDraft,
+  removeConnectorDocument,
   validateAllowedRoleIds,
   reindexDocument,
   nextDocumentIngestion,

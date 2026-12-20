@@ -175,27 +175,62 @@ model Document {
 }
 
 model DocumentDraft {
-  id                  String   @id @default(uuid())
-  org_id              String
-  workspace_id        String
-  department_id       String
-  uploaded_by         String
-  filename            String
-  folder_path         String?
-  role_ids            String[]
-  storage_key         String?
-  content_sha256      String
-  state               String   @default("Draft")
-  base_document_id    String?
-  base_index_version  String?
-  base_access_version Int?
+  id                   String   @id @default(uuid())
+  org_id               String
+  workspace_id         String
+  department_id        String
+  uploaded_by          String
+  filename             String
+  folder_path          String?
+  role_ids             String[]
+  storage_key          String?
+  content_sha256       String
+  state                String   @default("Draft")
+  base_document_id     String?
+  base_index_version   String?
+  base_access_version  Int?
   approved_document_id String?
-  decided_by          String?
-  created_at          DateTime @default(now())
-  updated_at          DateTime @updatedAt
+  decided_by           String?
+  created_at           DateTime @default(now())
+  updated_at           DateTime @updatedAt
 
   @@index([org_id, workspace_id, state, created_at])
   @@index([uploaded_by, workspace_id, created_at])
+}
+
+model ConnectorSource {
+  id            String          @id @default(uuid())
+  org_id        String
+  workspace_id  String
+  owner_id      String
+  department_id String
+  name          String
+  kind          String
+  configuration Json
+  role_ids      String[]
+  enabled       Boolean         @default(true)
+  interval_secs Int             @default(300)
+  next_sync_at  DateTime        @default(now())
+  last_success  DateTime?
+  last_error    String?
+  lease_id      String?
+  lease_until   DateTime?
+  files         ConnectorFile[]
+
+  @@index([enabled, next_sync_at])
+  @@index([org_id, workspace_id])
+}
+
+model ConnectorFile {
+  source_id      String
+  external_id    String
+  relative_path  String
+  source_version String
+  access         Json
+  document_id    String          @unique
+  source         ConnectorSource @relation(fields: [source_id], references: [id], onDelete: Cascade)
+
+  @@id([source_id, external_id])
 }
 
 model DocumentVersion {
