@@ -2131,6 +2131,63 @@ async function previewDocument(req, res) {
   }
 }
 
+async function querySpreadsheet(req, res) {
+  if (!canViewPersonalData(req.user)) {
+    return res.status(403).json({ error: 'Permission to view unmasked document data is required.' });
+  }
+  const { sheet, sql, version_number: edition } = req.body || {};
+  if ((sheet != null && (typeof sheet !== 'string' || sheet.length > 255 || sheet.includes('\0'))) ||
+      (sql != null && (typeof sql !== 'string' || !sql.trim() || sql.length > 4000 || sql.includes('\0'))) ||
+      (edition != null && (!Number.isSafeInteger(edition) || edition < 1)) ||
+      (sql != null && edition == null)) {
+    return res.status(400).json({ error: 'Select a sheet and its current document edition, then enter one SELECT query.' });
+  }
+
+  try {
+    const document = await prisma.document.findFirst({
+      where: {
+        ...documentAccessWhere(req.user), id: req.params.id, status: 'Indexed', storage_key: { not: null },
+        file_type: { in: ['csv', 'xlsx'] },
+      },
+      select: { id: true, filename: true, file_type: true, storage_key: true, access_version: true, version_number: true },
+    });
+    if (!document) return res.status(404).json({ error: 'No retained CSV or XLSX is available for this document.' });
+    if (edition != null && edition !== document.version_number) {
+      return res.status(409).json({ error: 'The spreadsheet edition changed. Reload it before querying.' });
+    }
+
+    const filePath = storedDocumentPath(document.storage_key);
+    if ((await fs.stat(filePath)).size > 10 * 1024 * 1024) {
+      return res.status(413).json({ error: 'Spreadsheet queries support files up to 10 MiB.' });
+    }
+    const form = new FORM_DATA();
+    form.append('file', await fs.readFile(filePath), {
+      filename: document.filename,
+      contentType: DOCUMENT_MIME_TYPES[document.file_type],
+    });
+    if (sheet) form.append('sheet', sheet);
+    if (sql != null) form.append('sql', sql);
+    const { data } = await axios.post(`${AI_SERVICE_URL}/spreadsheet/query`, form, {
+      headers: { ...form.getHeaders(), ...AI_SERVICE_HEADERS },
+    });
+
+    const [current] = await currentAskDocumentAccess(req.user, [document.id], { requirePersonalData: true });
+    if (current?.access_version !== document.access_version || current?.version_number !== document.version_number) {
+      return res.status(409).json({ error: 'Document access or its edition changed. Reload the spreadsheet.' });
+    }
+    res.set('Cache-Control', 'private, no-store').json({ ...data, version_number: document.version_number });
+    if (sql != null) await audit.log(req, 'document.spreadsheet_query', { type: 'document', id: document.id }, {});
+    return;
+  } catch (error) {
+    if (error.code === 'ENOENT') return res.status(404).json({ error: 'The spreadsheet source file is unavailable.' });
+    if (error.response?.status === 422 && typeof error.response.data?.detail === 'string') {
+      return res.status(422).json({ error: error.response.data.detail });
+    }
+    logInternalError('[ai] spreadsheet query failed', error, error.response?.status);
+    return res.status(502).json({ error: 'Could not query the spreadsheet.' });
+  }
+}
+
 // --- Serve a rendered page image (visual citations for scanned PDFs) ---
 
 // Standard UUID — also guarantees the image filename built below can never
@@ -2400,6 +2457,7 @@ module.exports = {
   updateIngestionProgress,
   listDocuments,
   previewDocument,
+  querySpreadsheet,
   getDocumentPageImage,
   updateDocumentProgress,
   deleteDocument,

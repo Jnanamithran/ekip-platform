@@ -39,6 +39,7 @@ router.post('/prompts', requireAnyPermission('documents:search', 'data:query'), 
 router.patch('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.update);
 router.delete('/prompts/:id', requireAnyPermission('documents:search', 'data:query'), prompts.remove);
 router.post('/compare', requirePermission('documents:search'), queryLimiter, aiController.compareFiles);
+router.post('/documents/:id/spreadsheet-query', requirePermission('documents:search'), queryLimiter, aiController.querySpreadsheet);
 router.get('/index-scope', requirePermission('documents:search'), aiController.documentIndexScope);
 router.get('/documents/:id/versions', requirePermission('documents:search'), documentVersions.list);
 router.patch(

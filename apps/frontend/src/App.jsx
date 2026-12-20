@@ -22,6 +22,7 @@ import Integrations from "./pages/Integrations";
 import AccountSettings from "./pages/AccountSettings";
 import PromptLibrary from "./pages/PromptLibrary";
 import CompareFiles from "./pages/CompareFiles";
+import SpreadsheetQuery from "./pages/SpreadsheetQuery";
 import AdminConsole from "./pages/AdminConsole";
 
 function RequireAuth({ children }) {
@@ -107,6 +108,14 @@ function AppRoutes() {
         />
 
         <Route path="search" element={<Navigate to={ASK_PATH} replace />} />
+        <Route
+          path="spreadsheet-query"
+          element={
+            <RequirePermission path="/app/spreadsheet-query">
+              <SpreadsheetQuery />
+            </RequirePermission>
+          }
+        />
         <Route path="query-data" element={<Navigate to={ASK_PATH} replace />} />
 
         <Route

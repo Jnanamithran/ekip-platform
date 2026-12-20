@@ -15,7 +15,7 @@ const mockPrisma = {
   aiAnswerHistory: { create: jest.fn(), findMany: jest.fn() },
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   dataSource: { findFirst: jest.fn(), findMany: jest.fn() },
-  document: { findMany: jest.fn() },
+  document: { findMany: jest.fn(), findFirst: jest.fn() },
   user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
   organization: { findFirst: jest.fn() },
   auditLog: { create: jest.fn(), findMany: jest.fn() },
@@ -493,6 +493,49 @@ describe('POST /ai/sql/ask', () => {
       expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
       expect(mockPrisma.aiAnswerHistory.create).toHaveBeenCalledTimes(1);
     } finally {
+      post.mockRestore();
+    }
+  });
+});
+
+describe('CSV and XLSX query authorization', () => {
+  const query = () => request(app).post('/ai/documents/doc-1/spreadsheet-query')
+    .set('Authorization', 'Bearer ' + sign(payload))
+    .send({ sql: 'SELECT * FROM records', version_number: 2 });
+
+  test('requires the unmasked document permission before reading data', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+    mockPrisma.document.findFirst.mockClear();
+    await query().expect(403);
+    expect(mockPrisma.document.findFirst).not.toHaveBeenCalled();
+  });
+
+  test('rechecks the permission after querying the authorized retained edition', async () => {
+    const role = { ...ROLE_MANAGER, permissions: [...ROLE_MANAGER.permissions, 'documents:view_pii'] };
+    mockPrisma.user.findUnique
+      .mockResolvedValueOnce(makeUser({ role }))
+      .mockResolvedValueOnce(makeUser());
+    mockPrisma.$transaction.mockImplementationOnce((fn) => fn(mockPrisma));
+    mockPrisma.document.findFirst.mockResolvedValueOnce({
+      id: 'doc-1', filename: 'orders.csv', file_type: 'csv', version_number: 2, access_version: 5,
+      storage_key: '11111111-1111-1111-1111-111111111111.csv',
+    });
+    const fs = require('fs/promises');
+    const stat = jest.spyOn(fs, 'stat').mockResolvedValueOnce({ size: 12 });
+    const read = jest.spyOn(fs, 'readFile').mockResolvedValueOnce(Buffer.from('name\nprivate\n'));
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValueOnce({ data: { rows: [{ name: 'private' }] } });
+    try {
+      await query().expect(409);
+      expect(mockPrisma.document.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'doc-1', department: { workspace: { id: 'ws-1', org_id: 'org-1' } },
+          department_id: { in: ['dept-1'] },
+        }),
+      }));
+      expect(post).toHaveBeenCalledTimes(1);
+    } finally {
+      stat.mockRestore();
+      read.mockRestore();
       post.mockRestore();
     }
   });
