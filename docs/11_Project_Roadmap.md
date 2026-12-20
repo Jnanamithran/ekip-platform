@@ -49,7 +49,8 @@ coverage.
 - [x] Per-page scanned-PDF forwarding from text ingestion and CPU fallback (`VISUAL_DEVICE=cpu`)
 - [x] Visual retrieval benchmark (`evaluate_visual_pages.py`) and ranking comparison (`compare_colpali_rankings.py`)
 - [ ] Validate supported production hardware, runtime, memory, and timeout configurations
-- [ ] Add durable live visual-pipeline integration and end-to-end quality tests
+- [x] Add a live visual-pipeline smoke check for indexing, cited answers, previews, and access isolation
+- [ ] Record live visual smoke and benchmark results on the target deployment
 
 ## Reliability and production readiness — future work
 
