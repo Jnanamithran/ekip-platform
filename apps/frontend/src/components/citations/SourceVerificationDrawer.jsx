@@ -1,3 +1,4 @@
+import { apiFetch } from "../../lib/apiClient";
 import { useEffect, useState } from "react";
 import {
   Eye,
@@ -11,6 +12,15 @@ import { getPageImage } from "../../lib/apiClient";
 import RelatedDocuments from "./RelatedDocuments";
 import Badge from "../ui/Badge";
 import Button from "../ui/Button";
+import ModalBackdrop from "../motion/ModalBackdrop";
+
+export default function SourceVerificationDrawer(props) {
+  return (
+    <ModalBackdrop drawer onClose={props.onClose}>
+      <SourceVerificationContent {...props} />
+    </ModalBackdrop>
+  );
+}
 
 function isValidCoordinates(coords) {
   return (
@@ -33,7 +43,7 @@ function formatLocation(source) {
   return `Page ${source.page}`;
 }
 
-export default function SourceVerificationDrawer({
+function SourceVerificationContent({
   citation,
   onSelectSource,
   onClose,
@@ -48,21 +58,35 @@ export default function SourceVerificationDrawer({
   const isVisual = source?.type === "visual";
   const isWorksheet = /\.(xlsx|csv)$/i.test(source?.filename || "");
   const pageNum = source?.page ?? source?.page_num ?? 1;
+  const edition = source?.version_number ?? source?.version_num;
   const hasCoordinates = isValidCoordinates(source?.coordinates);
-  const canFetchPageImage = Boolean(source?.document_id && (isVisual || isPdf));
+  const [access, setAccess] = useState(null);
+  const sourceId = source?.document_id;
+  const answerId = citation?.answerId;
+  const accessKey = sourceId + ":" + (answerId || "");
+  const allowed = access?.id === accessKey && Boolean(access?.meta);
+  const canFetchPageImage = Boolean(allowed && access.meta.mayViewPersonalData && (isVisual || isPdf));
+
+  useEffect(() => {
+    if (!sourceId) return;
+    const controller = new AbortController();
+    const query = answerId ? "?answer=" + encodeURIComponent(answerId) : "";
+    apiFetch("/ai/documents/" + encodeURIComponent(sourceId) + "/citation-access" + query, { signal: controller.signal })
+      .then((meta) => { if (!controller.signal.aborted) setAccess({ id: accessKey, meta }); })
+      .catch((error) => { if (!controller.signal.aborted) setAccess({ id: accessKey, error: error.message }); });
+    return () => controller.abort();
+  }, [sourceId, accessKey, answerId]);
 
   const [imageState, setImageState] = useState({ key: "", url: null, loading: false, error: "" });
   const requestKey = canFetchPageImage
-    ? `${source.document_id}:${pageNum}:${source.version_number ?? ""}`
+    ? `${source.document_id}:${pageNum}:${edition ?? ""}`
     : "";
 
   useEffect(() => {
     if (!requestKey || !source?.document_id) return undefined;
     let active = true;
     let objectUrl;
-    setImageState({ key: requestKey, url: null, loading: true, error: "" });
-
-    getPageImage(source.document_id, pageNum, source.version_number)
+    getPageImage(source.document_id, pageNum, edition)
       .then((blob) => {
         if (!active) return;
         objectUrl = URL.createObjectURL(blob);
@@ -83,9 +107,21 @@ export default function SourceVerificationDrawer({
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [requestKey, source?.document_id, source?.version_number, pageNum]);
+  }, [requestKey, source?.document_id, edition, pageNum]);
 
   if (!source) return null;
+  if (!allowed) {
+    return (
+      <aside aria-label="Source verification" className="w-[min(360px,100vw)] shrink-0 border-l border-line bg-rail p-4">
+        <div className="flex items-center justify-between">
+          <h2>Source verification</h2><Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+        </div>
+        <p className="mt-3 text-sm text-secondary" role="status">
+          {access?.id === accessKey && access.error ? access.error : "Checking access?"}
+        </p>
+      </aside>
+    );
+  }
 
   const location = formatLocation(source);
   const currentImg = imageState.key === requestKey ? imageState : { url: null, loading: canFetchPageImage, error: "" };
@@ -94,7 +130,7 @@ export default function SourceVerificationDrawer({
   return (
     <aside
       aria-label="Source verification"
-      className="fixed inset-y-0 right-0 z-40 flex w-[min(360px,100vw)] shrink-0 flex-col border-l border-line bg-rail shadow-2xl md:static md:z-auto md:h-full md:w-[360px] md:shadow-none"
+      className="flex h-full w-full max-w-sm flex-col border-l border-line bg-rail"
     >
       {/* Header */}
       <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-line px-4">
@@ -155,7 +191,10 @@ export default function SourceVerificationDrawer({
               <p className="font-mono text-xs font-medium wrap-anywhere text-content">
                 {source.filename}
               </p>
+              <p className="text-xs text-secondary">{access.meta.department}</p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <Badge tone="neutral">Access confirmed</Badge>
+                {access.meta.supersedes && <Badge tone="neutral">Edition {access.meta.edition} supersedes {access.meta.supersedes}</Badge>}
                 {source.version_num != null && <Badge tone="neutral">Version {source.version_num}</Badge>}
                 {source.version_number != null && (
                   <Badge tone="neutral">Edition v{source.version_number}</Badge>
@@ -176,7 +215,7 @@ export default function SourceVerificationDrawer({
         </div>
 
         {/* Highlighted Source Excerpt */}
-        {source.excerpt && (
+        {source.excerpt && (access.meta.mayViewPersonalData || source.pii_masked) && (
           <section aria-label="Highlighted source excerpt" className="space-y-1.5">
             <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted">
               Source excerpt
@@ -223,7 +262,7 @@ export default function SourceVerificationDrawer({
                   {hasCoordinates && (
                     <span
                       aria-label="Highlighted source region"
-                      className="pointer-events-none absolute rounded-xs border-2 border-amber-500 bg-amber-400/25 shadow-[0_0_0_9999px_rgba(9,9,11,0.22)]"
+                      className="pointer-events-none absolute rounded-xs border-2 border-warning bg-warning/25 "
                       style={{
                         left: `${source.coordinates[0] * 100}%`,
                         top: `${source.coordinates[1] * 100}%`,
@@ -246,7 +285,7 @@ export default function SourceVerificationDrawer({
                           source.document_id,
                           source.filename,
                           source.page,
-                          source.version_number
+                          edition
                         )
                       }
                     >
@@ -268,7 +307,7 @@ export default function SourceVerificationDrawer({
                     source.document_id,
                     source.filename,
                     source.page,
-                    source.version_number
+                    edition
                   )
                 }
               >

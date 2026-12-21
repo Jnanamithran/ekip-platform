@@ -4,9 +4,11 @@ const { constants } = require('node:fs');
 const path = require('node:path');
 const { folderSegments } = require('./documentFolders');
 const { drivePermissionSnapshot } = require('./drivePermissions');
+const { openCredentials } = require('./remoteConnectorConfig');
+const remoteProviders = { ...require('./remoteTextConnectors'), ...require('./remoteFileConnectors') };
 
 const MAX_BYTES = 50 * 1024 * 1024;
-const expectedTypes = new Set(['.pdf', '.docx', '.xlsx', '.csv', '.txt']);
+const expectedTypes = new Set(['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.pptx', '.md', '.markdown']);
 const validFile = (name) => typeof name === 'string' && !name.includes('\\') &&
   expectedTypes.has(path.extname(name).toLowerCase()) && !!folderSegments(name)?.length;
 
@@ -223,6 +225,13 @@ async function googleDrive(source) {
   };
 }
 
-const adapters = Object.freeze({ folder: localFolder, github, drive: googleDrive });
+const remoteAdapters = Object.fromEntries(Object.entries(remoteProviders).map(([kind, connect]) => [
+  kind, (source, renew) => {
+    if (offline()) throw new Error('Online connectors are disabled');
+    return connect(source.configuration, openCredentials(source), renew, validFile);
+  },
+]));
+
+const adapters = Object.freeze({ folder: localFolder, github, drive: googleDrive, ...remoteAdapters });
 
 module.exports = { adapters, offline, validFile };

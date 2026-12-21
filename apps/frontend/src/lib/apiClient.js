@@ -10,6 +10,10 @@ const REFRESH_KEY = 'ekip_refresh_token';
 
 let accessToken = null;
 
+export function getAccessToken() {
+  return accessToken;
+}
+
 export function getRefreshToken() {
     return localStorage.getItem(REFRESH_KEY);
 }
@@ -110,6 +114,8 @@ export async function apiFetch(path, options = {}) {
     }
     const data = await parseJsonSafe(res);
     if (!res.ok) {
+        if ((res.status === 403 || ["MODEL_UNAVAILABLE", "ROLE_CHANGED"].includes(data?.code)) &&
+            !path.startsWith('/api/me/')) window.dispatchEvent(new Event('ekip:revalidate'));
         throw Object.assign(new Error(data?.error ?? 'Request failed (' + res.status + ')'), {
             status: res.status,
             code: data?.code,
@@ -200,6 +206,16 @@ export async function restoreSession() {
     return getMe();
 }
 
+export async function restoreBootstrap() {
+    await refreshAccessToken();
+    return getBootstrap();
+}
+
+export const getBootstrap = () => apiFetch('/api/me/bootstrap');
+export const savePreferences = (changes) => apiFetch('/api/me/preferences', {
+    method: 'PATCH', body: JSON.stringify(changes),
+});
+
 
 export async function registerOrganization(payload) {
     const res = await fetch(API_URL + '/organizations', {
@@ -248,7 +264,7 @@ async function readAnswerEvents(res, onEvent) {
 }
 
 export async function askQuestion(query, requestId, conversationId, verifyClaim = false, options = {}) {
-    const { research = false, ...request } = options;
+    const { research = false, settings, ...request } = options;
     return apiFetch('/ai/ask', {
         ...request,
         ...(request.onEvent && { headers: { ...request.headers, Accept: 'text/event-stream' } }),
@@ -256,6 +272,7 @@ export async function askQuestion(query, requestId, conversationId, verifyClaim 
         body: JSON.stringify({
             query, request_id: requestId, conversation_id: conversationId,
             verify_claim: verifyClaim, ...(research && { research: true }),
+            ...(settings && { ...settings, interactive: true }),
         }),
     });
 }

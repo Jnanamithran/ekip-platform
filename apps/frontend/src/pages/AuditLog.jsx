@@ -1,3 +1,4 @@
+import ModalBackdrop from "../components/motion/ModalBackdrop";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import PageTransition from "../components/motion/PageTransition";
@@ -26,14 +27,6 @@ const filterFields = [
 ];
 
 function AuditDetails({ row, onClose }) {
-  useEffect(() => {
-    function onKeyDown(event) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
   const summary = [
     ["Performed by", auditActorLabel(row)],
     ["Time", new Date(row.created_at).toLocaleString()],
@@ -55,17 +48,12 @@ function AuditDetails({ row, onClose }) {
   ];
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-overlay"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
+    <ModalBackdrop drawer onClose={onClose}>
       <section
         role="dialog"
         aria-modal="true"
         aria-labelledby="audit-event-title"
-        className="flex h-dvh w-full max-w-lg flex-col border-l border-line bg-surface text-content shadow-2xl"
+        className="flex h-dvh w-full max-w-lg flex-col border-l border-line bg-surface text-content shadow-(--menu-shadow)"
       >
         <div className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-line px-5">
           <h2 id="audit-event-title" className="font-display text-sm font-semibold">
@@ -118,7 +106,7 @@ function AuditDetails({ row, onClose }) {
           </details>
         </div>
       </section>
-    </div>
+    </ModalBackdrop>
   );
 }
 

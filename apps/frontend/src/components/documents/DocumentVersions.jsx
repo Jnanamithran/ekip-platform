@@ -1,14 +1,12 @@
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
 import { apiFetch, getDocumentVersions, setDocumentSupersedes } from "../../lib/apiClient";
 import VerificationControl from "./VerificationControl";
-import ModalBackdrop from "../motion/ModalBackdrop";
 import Button from "../ui/Button";
 import Select from "../ui/Select";
 import StatusBanner from "../ui/StatusBanner";
 import DocumentImpact from "./DocumentImpact";
 
-export default function DocumentVersions({ document, options, canEdit, onClose }) {
+export default function DocumentVersions({ document, options, canEdit }) {
   const [versions, setVersions] = useState(null);
   const [error, setError] = useState("");
   const [target, setTarget] = useState("");
@@ -39,14 +37,6 @@ export default function DocumentVersions({ document, options, canEdit, onClose }
     };
   }, [document.id]);
 
-  useEffect(() => {
-    function onKeyDown(event) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
   async function save(event) {
     event.preventDefault();
     setSaving(true);
@@ -63,34 +53,7 @@ export default function DocumentVersions({ document, options, canEdit, onClose }
   }
 
   return (
-    <ModalBackdrop
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="document-versions-title"
-        className="max-h-[90dvh] w-[min(32rem,calc(100%-2rem))] overflow-auto rounded-xl border border-line bg-surface p-5 text-content shadow-2xl"
-      >
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h2 id="document-versions-title" className="text-base font-semibold">
-              Versions
-            </h2>
-            <p className="mt-0.5 break-all font-mono text-xs text-muted">{document.filename}</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close versions"
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-content"
-          >
-            <X className="size-4" strokeWidth={1.75} />
-          </button>
-        </div>
-
+    <section aria-label="Version history" className="overflow-auto px-4 pb-5">
         {!versions && !error && <p className="mt-4 text-sm text-muted">Loading versions…</p>}
         {versions?.length === 0 && <p className="mt-4 text-sm text-muted">No published versions yet.</p>}
         {versions?.length > 0 && (
@@ -150,7 +113,6 @@ export default function DocumentVersions({ document, options, canEdit, onClose }
         )}
 
         {error && <StatusBanner tone="error" message={error} className="mt-3" />}
-      </section>
-    </ModalBackdrop>
+    </section>
   );
 }

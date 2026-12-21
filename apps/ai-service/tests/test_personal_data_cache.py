@@ -10,7 +10,7 @@ async def test_masked_answers_bypass_the_unmasked_cache(monkeypatch, stub_ask_in
     stub_ask_index("document")
     models = AsyncMock(return_value={"qwen3.5:4b": "digest"})
     original = "An unmasked answer returned only to the backend."
-    monkeypatch.setattr(main, "cache_model_revisions", models)
+    monkeypatch.setattr(main, "installed_ollama_models", models)
     monkeypatch.setattr(main, "run_text_pipeline", AsyncMock(return_value={
         "answer": original, "sources": [], "model": "qwen3.5:4b", "has_answer": True,
         "context_document_versions": {"document": 1},

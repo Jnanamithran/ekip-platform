@@ -22,11 +22,6 @@ export default function DocumentReviews({ onClose, onApproved }) {
     return () => controller.abort();
   }, [after]);
 
-  useEffect(() => {
-    const escape = (event) => { if (event.key === "Escape" && !pending) onClose(); };
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
-  }, [onClose, pending]);
 
   async function perform(operation) {
     setPending(true);

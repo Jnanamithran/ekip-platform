@@ -1,3 +1,4 @@
+import { useState } from "react";
 import Badge from "../ui/Badge";
 import Button from "../ui/Button";
 import Card from "../ui/Card";
@@ -51,10 +52,12 @@ function groupByDepartment(documents, folders, departments, { q, status }) {
   return [...groups.values()].sort((left, right) => collator.compare(left.name, right.name));
 }
 
-function DocumentRow({ document, actions, deleting, reindexing }) {
+function DocumentRow({ document, actions, deleting, reindexing, checked, onPick }) {
   const { filename, folderPath, createdAt, state, processing, progress, stage } = document;
   return (
     <li className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 transition-colors hover:bg-subtle/40">
+      {onPick && <input type="checkbox" aria-label={"Select " + filename} className="mt-1"
+        checked={checked} onChange={onPick} disabled={processing || deleting || reindexing} />}
       <div className="min-w-0 flex-[1_1_13rem]">
         <p className="font-mono text-xs font-medium wrap-anywhere text-content">{filename}</p>
         {(folderPath || createdAt) && (
@@ -178,6 +181,12 @@ export default function DocumentLibrary({
   reindexingIds,
 }) {
   const groups = groupByDepartment(documents, folders, departments, filters);
+  const [selected, setSelected] = useState([]);
+  const selectable = documents.filter(
+    (document) => !document.processing && !reindexingIds.includes(document.id) && !deletingIds.includes(document.id)
+  );
+  const picked = selectable.filter((document) => selected.includes(document.id));
+  const allSelected = selectable.length > 0 && picked.length === selectable.length;
 
   return (
     <section aria-label="Organization documents" className="space-y-3">
@@ -213,6 +222,34 @@ export default function DocumentLibrary({
           <option value="name">Name A–Z</option>
         </Select>
       </Card>
+
+      {actions.reindexMany && selectable.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-rail px-3.5 py-2 text-xs text-secondary">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-content">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={() =>
+                  setSelected(allSelected ? [] : selectable.map((document) => document.id))
+                }
+              />
+              <span>{allSelected ? "Deselect all" : "Select all"}</span>
+            </label>
+            <span className="font-mono text-[11px] text-muted">
+              {picked.length} / {selectable.length} selected
+            </span>
+          </div>
+          {picked.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="secondary" size="sm" onClick={async () => {
+                if (await actions.reindexMany(picked)) setSelected([]);
+              }}>Reindex selected</Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setSelected([])}>Clear selection</Button>
+            </div>
+          )}
+        </div>
+      )}
 
       {loadError && <StatusBanner tone="error" message={loadError} />}
       {foldersError && <StatusBanner tone="error" message={foldersError} />}
@@ -261,6 +298,9 @@ export default function DocumentLibrary({
                     actions={actions}
                     deleting={deletingIds.includes(document.id)}
                     reindexing={reindexingIds.includes(document.id)}
+                    checked={selected.includes(document.id)}
+                    onPick={actions.reindexMany ? () => setSelected((current) => current.includes(document.id)
+                      ? current.filter((id) => id !== document.id) : [...current, document.id]) : undefined}
                   />
                 ))}
               </ul>

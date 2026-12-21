@@ -30,14 +30,6 @@ export default function PdfPreview({ documentId, filename, page = 1, versionNumb
     };
   }, [documentId, versionNumber]);
 
-  useEffect(() => {
-    function closeOnEscape(event) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
-
   const targetPage = Number.isInteger(page) && page > 0 ? page : 1;
   const currentPreview = preview?.documentId === documentId && preview.versionNumber === versionNumber
     ? preview : null;

@@ -1,452 +1,341 @@
 import { useEffect, useRef, useState } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
-  BookMarked,
-  ChevronDown,
-  Database,
-  FlaskConical,
-  FolderOpen,
-  GitCompareArrows,
-  LogOut,
-  MessageSquare,
-  MoreHorizontal,
-  Search,
-  Settings,
-  Share2,
-  ShieldCheck,
-  SlidersHorizontal,
-  SquarePen,
-  Trash2,
-  Pencil,
-  User,
-  X,
+  Activity, ArrowLeft, BookOpen, Bot, BriefcaseBusiness, Building2, ClipboardCheck, CloudUpload, Cpu, Database,
+  Ellipsis, FileSearch, FileText, Folder, HeartPulse, History, KeyRound, Lock, LogOut, Menu, MessageSquare,
+  PanelLeftClose, Pin, Plug, Plus, ScrollText, Search, SearchX, Settings, ShieldCheck, SlidersHorizontal,
+  Sparkles, SquarePen, Star, UserRound, Users, Wrench,
 } from "lucide-react";
-import { ADMIN_TABS, hasPermission, navForUser } from "../lib/nav";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { adminNavigationGroupsForUser, hasPermission, isAdminArea, navForUser } from "../lib/nav";
+import { useAuth } from "../lib/AuthContext";
+import { apiFetch, deleteConversation, getAnswerHistory, getConversations, renameConversation, shareConversation } from "../lib/apiClient";
 import Avatar from "../components/ui/Avatar";
+import { PopoverMenu } from "../components/ui/Dropdown";
+import Modal from "../components/ui/Modal";
+import Button from "../components/ui/Button";
+import Select from "../components/ui/Select";
+import ProjectEditor from "../components/chat/ProjectEditor";
+import ChatActionDialog from "../components/chat/ChatActionDialog";
+import ModalBackdrop from "../components/motion/ModalBackdrop";
 
-const ICONS = {
-  ask: MessageSquare,
-  prompts: BookMarked,
-  documents: FolderOpen,
-  compare: GitCompareArrows,
+const projectIcons = { folder: Folder, book: BookOpen, briefcase: BriefcaseBusiness, star: Star };
+const adminIcons = {
+  "existing-connectors": Plug,
+  "add-connector": CloudUpload,
   "data-sources": Database,
-  playground: FlaskConical,
-  simulator: ShieldCheck,
-  admin: SlidersHorizontal,
+  integrations: Plug,
+  agents: Bot,
+  "document-sets": Folder,
+  "slack-bots": MessageSquare,
+  actions: Wrench,
+  models: Cpu,
+  "search-settings": SlidersHorizontal,
+  "document-processing": FileText,
   settings: Settings,
+  users: Users,
+  departments: Building2,
+  roles: KeyRound,
+  "api-keys": KeyRound,
+  "token-rate-limits": ShieldCheck,
+  analytics: Activity,
+  "query-history": History,
+  "knowledge-gaps": SearchX,
+  "knowledge-health": HeartPulse,
+  audit: ScrollText,
+  "document-access": Lock,
+  "evaluation-candidates": ClipboardCheck,
+  documents: Folder,
+  playground: FileSearch,
+  simulator: ShieldCheck,
 };
+const actionClass = "flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-subtle";
 
-const GROUPS = [
-  { label: "Workspace", items: ["Ask", "Prompt Library", "Documents", "Compare"] },
-  { label: "Tools", items: ["Data Sources", "RAG Playground", "Permission Simulator"] },
-  { label: "System", items: ["Admin Console", "Settings"] },
-];
-
-const ADMIN_ROUTE_PREFIXES = ["/app/admin", ...ADMIN_TABS.map((tab) => tab.path)];
-
-function displayThreadTitle(thread) {
-  const title = thread?.title?.trim();
-  if (!title || title === "New conversation") return "New Chat";
-  return title;
+function threadGroup(thread) {
+  if (thread.pinned) return "Pinned";
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const time = new Date(thread.updated_at || thread.created_at);
+  if (time >= today) return "Today";
+  today.setDate(today.getDate() - 7);
+  return time >= today ? "Previous 7 Days" : "Older";
 }
 
 export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseMobile }) {
+  const { bootstrap, updatePreferences } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const items = navForUser(user);
+  const collapsed = Boolean(bootstrap?.preferences.sidebarCollapsed) && !mobileOpen;
+  const canAdmin = bootstrap?.capabilities.canAccessAdmin ?? navForUser(user).some(({ path }) => path === "/app/admin");
+  const canChat = hasPermission(user, "documents:search") || hasPermission(user, "data:query");
+  const canAssistants = hasPermission(user, "documents:search");
+  const admin = canAdmin && isAdminArea(location.pathname);
   const [threads, setThreads] = useState([]);
+  const [projects, setProjects] = useState([]);
   const [activeThread, setActiveThread] = useState("");
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [threadMenu, setThreadMenu] = useState("");
-  const [allOpen, setAllOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const accountRef = useRef(null);
-  const threadListRef = useRef(null);
+  const [closed, setClosed] = useState([]);
+  const [menu, setMenu] = useState(null);
+  const [edit, setEdit] = useState(null);
+  const [remove, setRemove] = useState(null);
+  const [move, setMove] = useState(null);
+  const [target, setTarget] = useState("");
+  const [action, setAction] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const dragId = useRef("");
 
+  const loadProjects = () => apiFetch("/api/projects").then(({ projects: rows }) => setProjects(rows));
+  const loadThreads = () => getConversations().then(({ conversations }) => setThreads(conversations));
+  useEffect(() => {
+    if (!canChat) return;
+    loadProjects().catch(() => {});
+    loadThreads().catch(() => {});
+  }, [canChat, user.workspace_id]);
   useEffect(() => {
     const sync = (event) => {
       setThreads(event.detail?.conversations || []);
       setActiveThread(event.detail?.conversationId || "");
     };
     const activate = (event) => {
-      const { action, id } = event.detail || {};
-      if (action === "new") {
+      const { action: kind, id } = event.detail || {};
+      if (kind === "open") navigate("/app/ask?thread=" + encodeURIComponent(id));
+      if (kind === "view-all") window.dispatchEvent(new Event("ekip:command-palette"));
+    };
+    const key = (event) => {
+      if (!event.defaultPrevented && !document.querySelector("dialog[open]") &&
+          (event.ctrlKey || event.metaKey) && event.shiftKey && event.code === "KeyO" && canChat) {
+        event.preventDefault();
         navigate("/app/ask?new=1");
-        onCloseMobile?.();
       }
-      if (action === "open") {
-        navigate(`/app/ask?thread=${encodeURIComponent(id)}`);
-        onCloseMobile?.();
-      }
-      if (action === "view-all") setAllOpen(true);
     };
     window.addEventListener("ekip:threads", sync);
     window.addEventListener("ekip:thread-action", activate);
+    window.addEventListener("keydown", key);
     return () => {
       window.removeEventListener("ekip:threads", sync);
       window.removeEventListener("ekip:thread-action", activate);
+      window.removeEventListener("keydown", key);
     };
-  }, [navigate, onCloseMobile]);
+  }, [navigate, canChat]);
 
-  useEffect(() => {
-    function onKeyDown(event) {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
-        event.preventDefault();
-        if (location.pathname.includes("/ask")) {
-          window.dispatchEvent(new CustomEvent("ekip:thread-action", { detail: { action: "new" } }));
-        } else {
-          navigate("/app/ask?new=1");
-        }
-      }
-      if (event.key === "Escape") {
-        setAllOpen(false);
-        setAccountOpen(false);
-        setThreadMenu("");
-        onCloseMobile?.();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [location.pathname, navigate, onCloseMobile]);
+  function go(path) { navigate(path); onCloseMobile?.(); }
+  function create(project) {
+    const params = new URLSearchParams({ new: "1", request: crypto.randomUUID() });
+    if (project) params.set("project", project.id);
+    go("/app/ask?" + params);
+  }
+  function refreshChats() {
+    loadThreads().catch(() => {});
+    window.dispatchEvent(new Event("ekip:threads-refresh"));
+  }
+  async function place(thread, data) {
+    setError("");
+    try {
+      await apiFetch("/api/projects/conversations/" + encodeURIComponent(thread.id), {
+        method: "PATCH", body: JSON.stringify(data),
+      });
+      refreshChats();
+      setMove(null);
+    } catch (failure) { setError(failure.message); }
+  }
+  function drop(event, project) {
+    event.preventDefault();
+    const thread = threads.find((entry) => entry.id === dragId.current && !entry.shared);
+    dragId.current = "";
+    if (thread) place(thread, { project_id: project?.id || null });
+  }
+  async function exportChat(thread) {
+    try {
+      const { entries } = await getAnswerHistory(thread.id);
+      const url = URL.createObjectURL(new Blob([JSON.stringify({ title: thread.title, entries }, null, 2)],
+        { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "ekip-chat.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) { setError(failure.message); }
+  }
+  async function chatAction(value) {
+    setBusy(true);
+    setError("");
+    try {
+      if (action.type === "rename") await renameConversation(action.conversation.id, value);
+      else if (action.type === "share") await shareConversation(action.conversation.id, value);
+      else await deleteConversation(action.conversation.id);
+      setAction(null);
+      refreshChats();
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
+  const workspace = user.workspace_name || user.organization_name || "Workspace";
 
-  useEffect(() => {
-    function handleOutside(event) {
-      if (accountOpen && accountRef.current && !accountRef.current.contains(event.target)) {
-        setAccountOpen(false);
-      }
-      if (threadMenu && threadListRef.current && !threadListRef.current.contains(event.target)) {
-        setThreadMenu("");
-      }
-    }
-    document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
-  }, [accountOpen, threadMenu]);
-
-  const linkByLabel = Object.fromEntries(items.filter((item) => !item.hiddenInSidebar).map((item) => [item.label, item]));
-  const filteredThreads = threads.filter((thread) =>
-    displayThreadTitle(thread).toLowerCase().includes(search.toLowerCase())
-  );
-  const threadActions = hasPermission(user, "documents:search")
-    ? [
-        { key: "share", label: "Share", icon: Share2 },
-        { key: "rename", label: "Rename", icon: Pencil },
-        { key: "delete", label: "Delete", icon: Trash2 },
-      ]
-    : [
-        { key: "rename", label: "Rename", icon: Pencil },
-        { key: "delete", label: "Delete", icon: Trash2 },
-      ];
-
-  const isAdminRoute = ADMIN_ROUTE_PREFIXES.some((prefix) => location.pathname.startsWith(prefix));
-  const workspaceLabel = user?.workspace_name || user?.organization_name || "Workspace";
-
-  function renderNavItem(item) {
-    if (!item) return null;
-    const Icon = ICONS[item.icon] || FolderOpen;
-    const forceActive = item.path === "/app/admin" && isAdminRoute;
-
+  function entry(label, Icon, run) {
+    return <button type="button" title={label} aria-label={label} onClick={run} className={actionClass}>
+      <Icon size={17} className="shrink-0" aria-hidden="true" />
+      {!collapsed && <span className="truncate">{label}</span>}
+    </button>;
+  }
+  function renderThread(thread) {
     return (
-      <NavLink
-        key={item.path}
-        to={item.path}
-        onClick={() => onCloseMobile?.()}
-        className={({ isActive }) => {
-          const active = isActive || forceActive;
-          return `flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors duration-150 ${
-            active
-              ? "bg-hero-tint font-medium text-hero-text"
-              : "text-secondary hover:bg-subtle hover:text-content"
-          }`;
-        }}
-      >
-        <Icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        <span className="truncate">{item.label}</span>
-      </NavLink>
+      <div key={thread.id} className={"flex min-w-0 items-center rounded-lg " + (thread.id === activeThread ? "bg-subtle" : "hover:bg-subtle")}
+        draggable={!thread.shared} onDragStart={(event) => {
+          dragId.current = thread.id;
+          event.dataTransfer.setData("text/plain", thread.id);
+          event.dataTransfer.effectAllowed = "move";
+        }} onDragEnd={() => { dragId.current = ""; }}>
+        <button type="button" title={thread.title} onClick={() => go("/app/ask?thread=" + encodeURIComponent(thread.id))}
+          className="flex min-h-9 min-w-0 flex-1 items-center gap-1 px-2 text-left text-sm">
+          {thread.pinned && <Pin size={13} className="shrink-0" />}
+          <span className="truncate">{thread.title || "New Session"}</span>
+        </button>
+        {!thread.shared && <button type="button" className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg"
+          aria-label={"Actions for " + thread.title} onClick={(event) => setMenu({ anchor: event.currentTarget, thread })}>
+          <Ellipsis size={17} aria-hidden="true" />
+        </button>}
+      </div>
     );
   }
+  const recents = threads.filter(({ project_id }) => !projects.some(({ id }) => id === project_id));
+  const menuItems = menu?.thread ? [
+    { label: menu.thread.pinned ? "Unpin" : "Pin", run: () => place(menu.thread, { pinned: !menu.thread.pinned }) },
+    { label: "Rename", run: () => setAction({ type: "rename", conversation: menu.thread }) },
+    { label: "Share", run: () => setAction({ type: "share", conversation: menu.thread }) },
+    { label: "Move to project", run: () => { setTarget(menu.thread.project_id || ""); setMove(menu.thread); } },
+    { label: "Export", run: () => exportChat(menu.thread) },
+    { label: "Delete", run: () => setAction({ type: "delete", conversation: menu.thread }) },
+  ] : menu?.project ? [
+    { label: "Edit project", run: () => setEdit(menu.project) },
+    { label: "Delete project", run: () => setRemove(menu.project) },
+  ] : [
+    ...(canAdmin ? [{ label: "Admin Panel", icon: Settings, run: () => go("/app/admin") }] : []),
+    { label: "Account & Preferences", icon: UserRound, run: () => go("/app/account") },
+    { label: "Sign out", icon: LogOut, run: onSignOut },
+  ];
 
-  const sidebarContent = (
-    <aside className="flex h-full w-[252px] shrink-0 flex-col border-r border-line bg-rail">
-      {/* Top Brand Row */}
-      <div className="flex h-[52px] shrink-0 items-center gap-2.5 border-b border-line px-4">
-        <div className="grid size-6 shrink-0 place-items-center rounded-md bg-[var(--hero)] font-display text-[11px] font-bold tracking-tight text-[var(--cta-text)]">
-          E
-        </div>
-        <span className="font-display text-sm font-semibold tracking-tight text-content">
-          EKIP
-        </span>
-        <span className="ml-auto max-w-[110px] truncate rounded-md border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted">
-          {workspaceLabel}
-        </span>
-        {onCloseMobile && (
-          <button
-            type="button"
-            onClick={onCloseMobile}
-            aria-label="Close navigation"
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-subtle hover:text-content md:hidden"
-          >
-            <X className="size-4" strokeWidth={1.75} />
-          </button>
-        )}
-      </div>
-
-      {/* Navigation + Recent Chats */}
-      <nav aria-label="Main navigation" className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-        {GROUPS.map((group) => {
-          const visibleItems = group.items.map((name) => linkByLabel[name]).filter(Boolean);
-          if (!visibleItems.length) return null;
-          return (
-            <section key={group.label} className="pt-4 first:pt-3">
-              <h2 className="mb-1 px-2.5 text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
-                {group.label}
-              </h2>
-              <div className="space-y-0.5">{visibleItems.map(renderNavItem)}</div>
-            </section>
-          );
-        })}
-
-        {/* Inline Recent Chats */}
-        <section ref={threadListRef} className="pt-5">
-          <div className="flex h-7 items-center justify-between px-2.5">
-            <h2 className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">
-              RECENT CHATS
-            </h2>
-            <button
-              type="button"
-              title="New thread ⌘N"
-              aria-label="New thread ⌘N"
-              onClick={() => {
-                if (location.pathname.includes("/ask")) {
-                  window.dispatchEvent(new CustomEvent("ekip:thread-action", { detail: { action: "new" } }));
-                } else {
-                  navigate("/app/ask?new=1");
-                }
-                onCloseMobile?.();
-              }}
-              className="inline-flex size-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-subtle hover:text-content"
-            >
-              <SquarePen className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </div>
-
-          <div className="mt-1 space-y-0.5">
-            {threads.slice(0, 5).map((thread) => {
-              const isCurrent = thread.id === activeThread && location.pathname.includes("/ask");
-              const threadTitle = displayThreadTitle(thread);
-              return (
-                <div key={thread.id} className="group/thread relative flex h-8 items-center">
-                  <button
-                    type="button"
-                    title={threadTitle}
-                    aria-current={isCurrent ? "page" : undefined}
-                    onClick={() => {
-                      window.dispatchEvent(
-                        new CustomEvent("ekip:thread-action", { detail: { action: "open", id: thread.id } })
-                      );
-                    }}
-                    className={`h-8 min-w-0 flex-1 truncate rounded-lg px-2.5 pr-7 text-left text-[13px] transition-colors ${
-                      isCurrent
-                        ? "bg-subtle font-medium text-content"
-                        : "text-secondary hover:bg-subtle hover:text-content"
-                    }`}
-                  >
-                    {thread.shared ? "Shared · " : ""}
-                    {threadTitle}
-                  </button>
-                  {!thread.shared && (
-                    <button
-                      type="button"
-                      aria-label={`Actions for ${threadTitle}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setThreadMenu(threadMenu === thread.id ? "" : thread.id);
-                      }}
-                      className="absolute right-1 inline-flex size-6 items-center justify-center rounded-md text-muted opacity-0 transition-opacity hover:bg-surface hover:text-content group-hover/thread:opacity-100 focus:opacity-100"
-                    >
-                      <MoreHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                  )}
-                  {threadMenu === thread.id && (
-                    <div className="absolute top-8 right-0 z-30 min-w-36 rounded-lg border border-line bg-surface p-1 shadow-xl">
-                      {threadActions.map(({ key, label, icon: ActionIcon }) => (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => {
-                            setThreadMenu("");
-                            window.dispatchEvent(
-                              new CustomEvent("ekip:thread-action", { detail: { action: key, thread } })
-                            );
-                          }}
-                          className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-subtle ${
-                            key === "delete" ? "text-danger" : "text-content"
-                          }`}
-                        >
-                          <ActionIcon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {threads.length === 0 && (
-              <p className="px-2.5 py-1.5 text-xs text-muted">No recent threads yet.</p>
-            )}
-            {threads.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch("");
-                  setAllOpen(true);
-                }}
-                className="flex h-7 w-full items-center justify-between rounded-lg px-2.5 text-xs text-muted transition-colors hover:bg-subtle hover:text-content"
-              >
-                <span>View all</span>
-                <span className="font-mono text-[11px]">{threads.length}</span>
-              </button>
-            )}
-          </div>
-        </section>
-      </nav>
-
-      {/* Pinned Sidebar Footer */}
-      <div ref={accountRef} className="relative shrink-0 border-t border-line p-2.5">
-        {accountOpen && (
-          <div className="absolute right-2.5 bottom-[calc(100%+6px)] left-2.5 z-30 rounded-xl border border-line bg-surface p-1.5 shadow-xl">
-            <NavLink
-              to="/app/account"
-              onClick={() => {
-                setAccountOpen(false);
-                onCloseMobile?.();
-              }}
-              className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] text-content transition-colors hover:bg-subtle"
-            >
-              <User className="size-4 text-secondary" strokeWidth={1.75} aria-hidden="true" />
-              <span>Account</span>
-            </NavLink>
-            <button
-              type="button"
-              onClick={() => {
-                setAccountOpen(false);
-                onSignOut();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-secondary transition-colors hover:bg-subtle hover:text-content"
-            >
-              <LogOut className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              <span>Sign out</span>
-            </button>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => setAccountOpen((open) => !open)}
-          aria-expanded={accountOpen}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-subtle"
-        >
-          <Avatar name={user.email || user.name} size="sm" />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-xs font-medium text-content">
-              {user.email || user.name}
-            </span>
-            <span className="mt-0.5 inline-flex items-center rounded border border-line bg-surface px-1.5 py-0 text-[10px] font-medium text-secondary">
-              {user.is_owner ? "Owner" : user.role || "Member"}
-            </span>
-          </span>
-          <ChevronDown
-            className={`size-3.5 shrink-0 text-muted transition-transform ${accountOpen ? "rotate-180" : ""}`}
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
+  const sidebar = (
+    <aside className={"flex h-full shrink-0 flex-col border-r border-line bg-rail " + (collapsed ? "w-14" : "w-[260px]")}>
+      <div className="flex min-h-13 items-center gap-2 px-2">
+        {!collapsed && <>
+          <img src="/favicon.svg" alt="EKIP" className="size-7 rounded" />
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={workspace}>{workspace}</span>
+        </>}
+        <button type="button" className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg hover:bg-subtle"
+          title={mobileOpen ? "Close navigation" : collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-label={mobileOpen ? "Close navigation" : collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          onClick={() => mobileOpen ? onCloseMobile?.() :
+            updatePreferences({ sidebarCollapsed: !collapsed }).catch((failure) => setError(failure.message))}>
+          {collapsed ? <Menu size={17} /> : <PanelLeftClose size={17} />}
         </button>
       </div>
+      <nav aria-label={admin ? "Admin Panel navigation" : "Chat navigation"} className="min-h-0 flex-1 overflow-y-auto px-2">
+        {admin ? <>
+          {entry("Exit Admin", ArrowLeft, () => go("/app/ask"))}
+          {adminNavigationGroupsForUser(user).map((group, groupIndex) => (
+            <section key={group.title} className={groupIndex === 0 ? "mt-2" : collapsed ? "mt-2 border-t border-line pt-2" : "mt-4"}>
+              {!collapsed && (
+                <h2 className="px-2 pb-1 text-xs font-semibold text-content">{group.title}</h2>
+              )}
+              <div className="space-y-0.5">
+                {group.items.map(({ path, label, icon, id }) => {
+                  const Icon = adminIcons[icon || id] || Settings;
+                  const active = (path.includes("?") || location.pathname === "/app/source-connectors"
+                    ? location.pathname + location.search
+                    : location.pathname) === path;
+                  return <NavLink key={path} to={path} title={label} aria-label={label} onClick={onCloseMobile}
+                    className={actionClass + (active ? " relative bg-subtle font-semibold text-content before:absolute before:inset-y-1.5 before:left-0 before:w-[2.5px] before:rounded-full before:bg-accent" : " text-secondary hover:text-content")}>
+                    <Icon size={16} className={"shrink-0 " + (active ? "text-accent" : "")} aria-hidden="true" />{!collapsed && <span className="truncate">{label}</span>}
+                  </NavLink>;
+                })}
+              </div>
+            </section>
+          ))}
+        </> : canChat && <>
+          {entry("New Session", SquarePen, () => create())}
+          {entry("Search Chats", Search, () => window.dispatchEvent(new Event("ekip:command-palette")))}
+          {canAssistants && entry("Explore Assistants", Sparkles, () => go("/app/assistants"))}
+          {collapsed ? entry("New Project", Folder, () => setEdit({})) : <>
+            <div className="mt-4 flex items-center justify-between px-2 text-xs font-medium text-secondary">
+              <h2>Projects</h2>
+              <button type="button" className="inline-flex size-8 items-center justify-center rounded hover:bg-subtle"
+                title="New Project" aria-label="New Project" onClick={() => setEdit({})}><Plus size={16} /></button>
+            </div>
+            {projects.map((project) => {
+              const Icon = projectIcons[project.icon] || Folder;
+              const expanded = !closed.includes(project.id);
+              return <section key={project.id} className="mb-1" onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => drop(event, project)}>
+                <div className="flex items-center gap-1 hover:bg-subtle">
+                  <button type="button" aria-expanded={expanded} title={project.description || project.name}
+                    className="flex min-h-9 min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm"
+                    onClick={() => setClosed((items) => expanded ? [...items, project.id] : items.filter((id) => id !== project.id))}>
+                    <Icon size={15} className="shrink-0" /><span className="truncate">{project.name}</span>
+                  </button>
+                  <button type="button" className="inline-flex size-8 items-center justify-center rounded"
+                    title={"New chat in " + project.name} aria-label={"New chat in " + project.name} onClick={() => create(project)}><Plus size={15} /></button>
+                  {project.own && <button type="button" className="inline-flex size-8 items-center justify-center rounded"
+                    aria-label={"Manage " + project.name} onClick={(event) => setMenu({ anchor: event.currentTarget, project })}><Ellipsis size={15} /></button>}
+                </div>
+                {expanded && <div className="ml-3 border-l border-line pl-1">
+                  {threads.filter(({ project_id }) => project_id === project.id).map(renderThread)}
+                </div>}
+              </section>;
+            })}
+            <section className="mt-4" onDragOver={(event) => event.preventDefault()} onDrop={(event) => drop(event)}>
+              <h2 className="px-2 text-xs font-medium text-secondary">Recents</h2>
+              {["Pinned", "Today", "Previous 7 Days", "Older"].map((group) => {
+                const rows = recents.filter((thread) => threadGroup(thread) === group);
+                return rows.length ? <div key={group} className="mt-2">
+                  <h3 className="px-2 py-1 text-xs text-muted">{group}</h3>{rows.map(renderThread)}
+                </div> : null;
+              })}
+            </section>
+          </>}
+        </>}
+      </nav>
+      <footer className="shrink-0 space-y-1 border-t border-line p-2">
+        {error && !collapsed && <p role="alert" className="break-words text-xs text-danger">{error}</p>}
+        <button type="button" title={user.role || "Account"} aria-label="Account & Preferences"
+          aria-haspopup="menu" aria-expanded={Boolean(menu && !menu.thread && !menu.project)}
+          onClick={(event) => setMenu({ anchor: event.currentTarget })}
+          className="flex min-h-9 w-full items-center gap-2 rounded-lg px-1 text-left hover:bg-subtle">
+          <Avatar name={user.email} size="sm" />
+          {!collapsed && <span className="min-w-0 truncate text-sm">{user.email}</span>}
+        </button>
+      </footer>
     </aside>
   );
 
   return (
     <>
-      {/* Desktop Permanent Sidebar */}
-      <div className="hidden h-full shrink-0 md:block">{sidebarContent}</div>
-
-      {/* Mobile Drawer */}
-      {mobileOpen && (
-        <div
-          className="fixed inset-0 z-50 flex bg-overlay md:hidden"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) onCloseMobile?.();
-          }}
-        >
-          {sidebarContent}
-        </div>
-      )}
-
-      {/* View All Threads Search Modal */}
-      {allOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center bg-overlay px-4 pt-[12vh]"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setAllOpen(false);
-          }}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-label="All conversations"
-            className="w-full max-w-lg overflow-hidden rounded-xl border border-line bg-surface shadow-2xl"
-          >
-            <div className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-              <Search className="size-4 shrink-0 text-muted" strokeWidth={1.75} aria-hidden="true" />
-              <input
-                autoFocus
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search recent conversations..."
-                className="w-full bg-transparent text-sm text-content outline-none placeholder:text-muted"
-              />
-              <kbd className="rounded border border-line bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                ESC
-              </kbd>
-            </div>
-            <div className="max-h-[55vh] overflow-y-auto p-2">
-              {filteredThreads.map((thread) => {
-                const isCurrent = thread.id === activeThread;
-                return (
-                  <button
-                    key={thread.id}
-                    type="button"
-                    onClick={() => {
-                      setAllOpen(false);
-                      window.dispatchEvent(
-                        new CustomEvent("ekip:thread-action", { detail: { action: "open", id: thread.id } })
-                      );
-                    }}
-                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-subtle ${
-                      isCurrent ? "bg-subtle font-medium text-content" : "text-secondary hover:text-content"
-                    }`}
-                  >
-                    <span className="truncate">
-                      {thread.shared ? "Shared · " : ""}
-                      {displayThreadTitle(thread)}
-                    </span>
-                    {thread.updated_at && (
-                      <span className="shrink-0 font-mono text-[11px] text-muted">
-                        {new Date(thread.updated_at).toLocaleDateString()}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              {filteredThreads.length === 0 && (
-                <p className="px-3 py-6 text-center text-sm text-muted">
-                  No conversations match &ldquo;{search}&rdquo;.
-                </p>
-              )}
-            </div>
-          </section>
-        </div>
-      )}
+      <div className="hidden h-full shrink-0 md:block">{sidebar}</div>
+      {mobileOpen && <ModalBackdrop drawer="left" label="Navigation" onClose={onCloseMobile}>{sidebar}</ModalBackdrop>}
+      {menu && <PopoverMenu anchor={menu.anchor} label={menu.thread?.title || menu.project?.name || workspace}
+        items={menuItems} onClose={() => setMenu(null)} />}
+      {edit && <ProjectEditor project={edit} onClose={() => setEdit(null)} onSave={() => {
+        setEdit(null); loadProjects().catch((failure) => setError(failure.message));
+      }} />}
+      {remove && <Modal title="Delete project?" busy={busy} onClose={() => setRemove(null)}>
+        <p className="mb-3 text-sm">Chats in {remove.name} will move to Recents.</p>
+        <Button variant="danger" disabled={busy} onClick={async () => {
+          setBusy(true);
+          try {
+            await apiFetch("/api/projects/" + encodeURIComponent(remove.id), { method: "DELETE" });
+            setRemove(null);
+            await loadProjects();
+            refreshChats();
+          } catch (failure) { setError(failure.message); }
+          finally { setBusy(false); }
+        }}>Delete project</Button>
+      </Modal>}
+      {move && <Modal title="Move chat" onClose={() => setMove(null)}>
+        <Select label="Project" value={target} onChange={(event) => setTarget(event.target.value)}>
+          <option value="">Recents</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+        </Select>
+        {error && <p className="mt-2 text-sm text-danger">{error}</p>}
+        <Button className="mt-3" onClick={() => place(move, { project_id: target || null })}>Move chat</Button>
+      </Modal>}
+      {action && <ChatActionDialog key={action.type + action.conversation.id} action={action} busy={busy} error={error}
+        onClose={() => !busy && setAction(null)} onSubmit={chatAction} />}
     </>
   );
 }

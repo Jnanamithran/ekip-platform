@@ -2,6 +2,7 @@ import { Upload as UploadIcon, FolderUp } from "lucide-react";
 import ModalBackdrop from "../components/motion/ModalBackdrop";
 import PageTransition from "../components/motion/PageTransition";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   deleteDocument,
   deleteDocumentFolder,
@@ -20,8 +21,7 @@ import DocumentLibrary from "../components/documents/DocumentLibrary";
 import KnowledgeCanvas from "../components/documents/KnowledgeCanvas";
 import DocumentReviews from "../components/documents/DocumentReviews";
 import AccessRequestInbox from "../components/documents/AccessRequestInbox";
-import DocumentPreview from "../components/documents/DocumentPreview";
-import DocumentVersions from "../components/documents/DocumentVersions";
+import DocumentInspector from "../components/documents/DocumentInspector";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Checkbox from "../components/ui/Checkbox";
@@ -30,6 +30,7 @@ import StatusBanner from "../components/ui/StatusBanner";
 
 export default function Upload() {
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
   const canUpload = Boolean(user?.is_owner || user?.permissions?.includes("documents:upload"));
   const canDelete = Boolean(user?.is_owner || user?.permissions?.includes("documents:delete"));
   const canReindex = Boolean(user?.is_owner || user?.permissions?.includes("documents:reindex"));
@@ -39,7 +40,7 @@ export default function Upload() {
   );
   const fileInput = useRef(null);
   const folderInput = useRef(null);
-  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(() => canUpload && searchParams.get("upload") === "1");
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [requireReview, setRequireReview] = useState(false);
@@ -60,8 +61,7 @@ export default function Upload() {
   const [deleteError, setDeleteError] = useState("");
   const [deletingIds, setDeletingIds] = useState([]);
   const [reindexingIds, setReindexingIds] = useState([]);
-  const [preview, setPreview] = useState(null);
-  const [versionDocument, setVersionDocument] = useState(null);
+  const [inspector, setInspector] = useState(null);
   const [roles, setRoles] = useState([]);
   const [rolesLoading, setRolesLoading] = useState(false);
   const [rolesError, setRolesError] = useState("");
@@ -469,23 +469,27 @@ export default function Upload() {
     }
   }
 
-  async function handleReindex(document) {
-    if (!window.confirm(`Reindex "${document.filename}"? Its current search index will be replaced.`)) {
-      return;
-    }
+  async function handleReindex(documents) {
+    const label = documents.length === 1 ? `"${documents[0].filename}"` : `${documents.length} documents`;
+    if (!window.confirm(`Reindex ${label}? This will replace the existing search index for the selection.`)) return false;
     setReindexError("");
     setNotice("");
-    setReindexingIds((current) => [...current, document.id]);
+    const ids = new Set(documents.map(({ id }) => id));
+    setReindexingIds((current) => [...current, ...ids]);
+    const failures = [];
     try {
-      await reindexDocument(document.id);
-      setNotice(`"${document.filename}" was queued for indexing.`);
-      await refreshDocuments();
-    } catch (err) {
-      setReindexError(err.message || `Failed to reindex "${document.filename}".`);
+      for (const { id, filename } of documents) {
+        try { await reindexDocument(id); }
+        catch (failure) { failures.push(`${filename} (${failure.message || "indexing request failed"})`); }
+      }
+      const queued = documents.length - failures.length;
+      if (queued) setNotice(`${queued} ${queued === 1 ? "document was" : "documents were"} queued for indexing.`);
+      if (failures.length) setReindexError("Could not queue " + failures.join(", "));
       await refreshDocuments();
     } finally {
-      setReindexingIds((current) => current.filter((id) => id !== document.id));
+      setReindexingIds((current) => current.filter((id) => !ids.has(id)));
     }
+    return failures.length === 0;
   }
 
   function openAccessEditor(document) {
@@ -835,12 +839,11 @@ export default function Upload() {
         loadingMore={loadingMore}
         loadMore={loadMoreDocuments}
         actions={{
-          preview: (document) => setPreview({
-            documentId: document.id, filename: document.filename, fileType: document.fileType,
-          }),
-          versions: canSearch ? setVersionDocument : undefined,
-          reindex: canReindex ? handleReindex : undefined,
-          editAccess: canManageAccess ? openAccessEditor : undefined,
+          preview: (document) => setInspector({ document, tab: "preview" }),
+          versions: canSearch ? (document) => setInspector({ document, tab: "versions" }) : undefined,
+          reindex: canReindex ? (document) => handleReindex([document]) : undefined,
+          reindexMany: canReindex ? handleReindex : undefined,
+          editAccess: canManageAccess ? (document) => setInspector({ document, tab: "permissions" }) : undefined,
           deleteDocument: canDelete ? handleDelete : undefined,
           editFolder: canManageAccess ? openFolderAccessEditor : undefined,
           deleteFolder: canDelete ? confirmFolderDelete : undefined,
@@ -876,85 +879,18 @@ export default function Upload() {
         </ModalBackdrop>
       )}
 
-      {versionDocument && (
-        <DocumentVersions
-          document={versionDocument}
-          options={uploads.filter((item) => item.id !== versionDocument.id && item.isIndexed && item.versionNumber)}
-          canEdit={canReindex && versionDocument.isIndexed}
-          onClose={() => setVersionDocument(null)}
-        />
-      )}
-
-      {/* Document Preview Modal */}
-      {preview && (
-        <DocumentPreview
-          documentId={preview.documentId}
-          filename={preview.filename}
-          fileType={preview.fileType}
-          onClose={() => setPreview(null)}
-        />
-      )}
-
-      {folderAccessEdit && (
-        <ModalBackdrop>
-          <Card className="flex max-h-[calc(100dvh-3rem)] w-full max-w-lg flex-col gap-4 overflow-auto p-6">
-            <div>
-              <h2 className="text-lg text-content">Edit folder access</h2>
-              <p className="break-all font-mono text-xs text-muted">{folderAccessEdit.relative_path}</p>
-              <p className="mt-2 text-xs text-muted">
-                Changes propagate to indexed files and subfolders that inherit this policy. Explicit subfolder policies
-                and per-file access overrides remain unchanged.
-              </p>
-            </div>
-            <form onSubmit={saveFolderAccess} className="flex flex-col gap-4">
-              <fieldset className="flex flex-col gap-2">
-                <legend className="mb-1 text-xs font-medium text-secondary">Allowed roles</legend>
-                {roles.filter((role) =>
-                  role.scope !== "department" || role.department_id === folderAccessEdit.department_id
-                ).map((role) => (
-                  <Checkbox
-                    key={role.id}
-                    checked={role.is_owner || folderAccessRoleIds.includes(role.id)}
-                    disabled={role.is_owner || role.id === user?.role_id}
-                    onChange={() => setFolderAccessRoleIds((current) =>
-                      current.includes(role.id)
-                        ? current.filter((id) => id !== role.id)
-                        : [...current, role.id]
-                    )}
-                    label={`${role.name}${role.scope === "department" ? " · department role" : ""}`}
-                  />
-                ))}
-              </fieldset>
-              {folderAccessError && <StatusBanner tone="error" message={folderAccessError} />}
-              <div className="flex justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={folderAccessSaving}
-                  onClick={() => setFolderAccessEdit(null)}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={folderAccessSaving}>
-                  {folderAccessSaving ? "Saving…" : "Save folder access"}
-                </Button>
-              </div>
-            </form>
-          </Card>
-        </ModalBackdrop>
-      )}
-
-      {accessEdit && (
-        <ModalBackdrop>
-          <Card className="flex max-h-[calc(100dvh-3rem)] w-full max-w-lg flex-col gap-4 overflow-auto p-6">
-            <div>
-              <h2 className="text-lg text-content">Edit document access</h2>
-              <p className="truncate font-mono text-xs text-muted">{accessEdit.filename}</p>
-              <p className="mt-2 text-xs text-muted">
-                Users must pass both department authorization and an allowed-role check.
-              </p>
-            </div>
-            <form onSubmit={saveDocumentAccess} className="flex flex-col gap-4">
+      {inspector && (
+        <DocumentInspector
+          key={inspector.document.id}
+          document={uploads.find((item) => item.id === inspector.document.id) || inspector.document}
+          initialTab={inspector.tab}
+          options={uploads.filter((item) => item.id !== inspector.document.id && item.isIndexed && item.versionNumber)}
+          canSearch={canSearch}
+          canEditVersions={canReindex && inspector.document.isIndexed}
+          onEditAccess={canManageAccess ? openAccessEditor : undefined}
+          onClose={() => { if (!accessSaving) { setInspector(null); setAccessEdit(null); } }}
+          permissionsForm={accessEdit ? (
+            <form onSubmit={saveDocumentAccess} className="flex flex-col gap-4 px-4 py-3">
               <Select
                 label="Department"
                 value={accessDepartmentId}
@@ -1027,6 +963,55 @@ export default function Upload() {
                   disabled={accessSaving || rolesLoading || Boolean(rolesError) || !accessRoleIds.length}
                 >
                   {accessSaving ? "Saving…" : "Save access"}
+                </Button>
+              </div>
+            </form>
+          ) : null}
+        />
+      )}
+
+      {folderAccessEdit && (
+        <ModalBackdrop>
+          <Card className="flex max-h-[calc(100dvh-3rem)] w-full max-w-lg flex-col gap-4 overflow-auto p-6">
+            <div>
+              <h2 className="text-lg text-content">Edit folder access</h2>
+              <p className="break-all font-mono text-xs text-muted">{folderAccessEdit.relative_path}</p>
+              <p className="mt-2 text-xs text-muted">
+                Changes propagate to indexed files and subfolders that inherit this policy. Explicit subfolder policies
+                and per-file access overrides remain unchanged.
+              </p>
+            </div>
+            <form onSubmit={saveFolderAccess} className="flex flex-col gap-4">
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-1 text-xs font-medium text-secondary">Allowed roles</legend>
+                {roles.filter((role) =>
+                  role.scope !== "department" || role.department_id === folderAccessEdit.department_id
+                ).map((role) => (
+                  <Checkbox
+                    key={role.id}
+                    checked={role.is_owner || folderAccessRoleIds.includes(role.id)}
+                    disabled={role.is_owner || role.id === user?.role_id}
+                    onChange={() => setFolderAccessRoleIds((current) =>
+                      current.includes(role.id)
+                        ? current.filter((id) => id !== role.id)
+                        : [...current, role.id]
+                    )}
+                    label={`${role.name}${role.scope === "department" ? " · department role" : ""}`}
+                  />
+                ))}
+              </fieldset>
+              {folderAccessError && <StatusBanner tone="error" message={folderAccessError} />}
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={folderAccessSaving}
+                  onClick={() => setFolderAccessEdit(null)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={folderAccessSaving}>
+                  {folderAccessSaving ? "Saving…" : "Save folder access"}
                 </Button>
               </div>
             </form>

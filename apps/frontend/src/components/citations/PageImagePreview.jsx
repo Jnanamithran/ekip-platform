@@ -45,14 +45,6 @@ export default function PageImagePreview({ citation, onClose }) {
     };
   }, [citation.document_id, citation.version_number, pageNum]);
 
-  useEffect(() => {
-    function closeOnEscape(event) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
-
   return (
     <ModalBackdrop
       onMouseDown={(event) => {
@@ -98,7 +90,7 @@ export default function PageImagePreview({ citation, onClose }) {
               <img src={imageUrl} alt={`Page ${pageNum} of ${citation.filename}`}
                 className="block max-h-[calc(100dvh-14rem)] max-w-full rounded border border-line object-contain" />
               {coordinates && <span aria-label="Highlighted source region"
-                className="pointer-events-none absolute border-2 border-amber-500 bg-amber-300/30 shadow-[0_0_0_9999px_rgba(15,23,42,0.12)]"
+                className="pointer-events-none absolute border-2 border-warning bg-warning/30"
                 style={{ left: `${coordinates[0] * 100}%`, top: `${coordinates[1] * 100}%`,
                   width: `${(coordinates[2] - coordinates[0]) * 100}%`,
                   height: `${(coordinates[3] - coordinates[1]) * 100}%` }} />}

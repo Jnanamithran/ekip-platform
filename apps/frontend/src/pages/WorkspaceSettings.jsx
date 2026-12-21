@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Moon, Sun } from "lucide-react";
+import { Link } from "react-router-dom";
 import PageTransition from "../components/motion/PageTransition";
 import StaggerList, { StaggerItem } from "../components/motion/StaggerList";
 import { apiFetch } from "../lib/apiClient";
@@ -8,10 +8,8 @@ import Card from "../components/ui/Card";
 import Select from "../components/ui/Select";
 import StatusBanner from "../components/ui/StatusBanner";
 import { RoleBadge } from "../components/ui/Badge";
-import { useTheme } from "../hooks/useTheme";
 
 export default function WorkspaceSettings() {
-  const { theme, setTheme } = useTheme();
   const [workspaces, setWorkspaces] = useState([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const [dashboard, setDashboard] = useState(null);
@@ -129,100 +127,14 @@ export default function WorkspaceSettings() {
         )}
       </div>
 
-      {/* Appearance Theme Selector */}
-      <Card className="p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-content">Appearance</h2>
-            <p className="mt-1 text-xs text-secondary">
-              Choose the interface theme for this device. Synced with the header toggle.
-            </p>
-          </div>
-          <span className="font-mono text-[11px] uppercase text-muted">
-            Active: {theme}
-          </span>
+      <Card className="flex items-center justify-between gap-3 p-5">
+        <div>
+          <h2 className="text-sm font-semibold text-content">Appearance</h2>
+          <p className="mt-1 text-xs text-secondary">Manage the theme you use across the workspace.</p>
         </div>
-
-        <div className="mt-4 grid max-w-lg grid-cols-1 gap-3 sm:grid-cols-2">
-          {[
-            {
-              id: "dark",
-              label: "Vermilion Dark",
-              subtitle: "#0F0F10 canvas · #FF7A55 hero",
-              icon: Moon,
-            },
-            {
-              id: "light",
-              label: "Warm Light",
-              subtitle: "#FAFAF8 canvas · #E4572E hero",
-              icon: Sun,
-            },
-          ].map(({ id, label, subtitle, icon: Icon }) => {
-            const selected = theme === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => setTheme(id)}
-                className={`group flex flex-col rounded-xl border p-2.5 text-left transition-colors ${
-                  selected
-                    ? "border-hero/40 bg-hero-tint/40 ring-1 ring-hero/40"
-                    : "border-line bg-surface hover:border-control"
-                }`}
-              >
-                <div
-                  className={`mb-2.5 flex h-20 w-full flex-col gap-1.5 rounded-lg border p-2 ${
-                    id === "dark"
-                      ? "border-[#27272B] bg-[#0F0F10]"
-                      : "border-[#E4E2DA] bg-[#FAFAF8]"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`h-2 w-12 rounded-sm ${
-                        id === "dark" ? "bg-[#27272B]" : "bg-[#E4E2DA]"
-                      }`}
-                    />
-                    <span
-                      className={`size-2.5 rounded-full ${
-                        id === "dark" ? "bg-[#FF7A55]" : "bg-[#E4572E]"
-                      }`}
-                    />
-                  </div>
-                  <div className="flex flex-1 gap-1.5">
-                    <span
-                      className={`w-6 rounded-sm border ${
-                        id === "dark"
-                          ? "border-[#27272B] bg-[#141416]"
-                          : "border-[#E4E2DA] bg-[#F4F3EF]"
-                      }`}
-                    />
-                    <span
-                      className={`flex-1 rounded-sm border ${
-                        id === "dark"
-                          ? "border-[#27272B] bg-[#18181B]"
-                          : "border-[#E4E2DA] bg-[#FFFFFF]"
-                      }`}
-                    />
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-2 px-0.5">
-                  <div className="flex items-center gap-1.5">
-                    <Icon className="size-3.5 text-secondary" strokeWidth={1.75} aria-hidden="true" />
-                    <span className="text-xs font-medium text-content">{label}</span>
-                  </div>
-                  {selected && (
-                    <span className="inline-flex size-4 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-text)]">
-                      <Check className="size-2.5" strokeWidth={2.5} aria-hidden="true" />
-                    </span>
-                  )}
-                </div>
-                <span className="mt-0.5 px-0.5 text-[11px] text-muted">{subtitle}</span>
-              </button>
-            );
-          })}
-        </div>
+        <Link to="/app/account" className="rounded-md border border-line px-3 py-2 text-sm hover:bg-subtle">
+          Account & Preferences
+        </Link>
       </Card>
 
       {loading ? (

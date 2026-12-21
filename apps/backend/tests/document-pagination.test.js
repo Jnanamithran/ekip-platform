@@ -11,8 +11,7 @@ const axios = require('axios');
 const { PrismaClient } = require('@prisma/client');
 const { listDocuments } = require('../src/controllers/ai.controller');
 
-const { findMany } = PrismaClient.mock.results[0].value.document;
-const { documentIndexOperation } = PrismaClient.mock.results[0].value;
+const { document: { findMany }, documentIndexOperation } = PrismaClient.mock.results.at(-1).value;
 const user = { is_owner: true, org_id: 'org', workspace_id: 'workspace' };
 const saved = Array.from({ length: 205 }, (_, index) => ({
   id: String(205 - index).padStart(3, '0'),
@@ -34,7 +33,8 @@ beforeEach(() => {
     }
     expect(where.department).toEqual({ workspace: { id: 'workspace', org_id: 'org' } });
     expect(orderBy).toEqual([{ created_at: 'desc' }, { id: 'desc' }]);
-    const boundary = where.AND?.[0].OR;
+    expect(where.source_acl_source_id).toBeNull();
+    const boundary = where.AND?.[0]?.OR;
     return saved.filter(({ id, created_at }) => !boundary ||
       created_at < boundary[0].created_at.lt ||
       (+created_at === +boundary[1].created_at && id < boundary[1].id.lt)

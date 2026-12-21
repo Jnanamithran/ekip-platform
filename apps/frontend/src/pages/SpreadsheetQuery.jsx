@@ -118,23 +118,29 @@ export default function SpreadsheetQuery() {
 
   const document = documents.find((item) => item.id === id);
   return (
-    <main className="mx-auto max-w-4xl space-y-4 p-5 sm:p-8">
-      <h1 className="text-2xl font-semibold">Spreadsheet Query</h1>
-      <p className="text-sm text-secondary">Run read-only SQL on an indexed CSV or XLSX up to 10 MiB.</p>
-      {error && <StatusBanner tone="error" message={error} onRetry={() => loadDocuments()} />}
-      <div className="flex items-end gap-2">
-        <div className="min-w-0 flex-1">
-          <Select label="Spreadsheet" id="spreadsheet-document" value={id} disabled={loading}
-            onChange={(event) => setId(event.target.value)}>
-            <option value="">Select a document</option>
-            {documents.map(({ id: documentId, filename, version_number }) =>
-              <option key={documentId} value={documentId}>{filename} · edition {version_number}</option>)}
-          </Select>
-        </div>
-        {cursor && <Button variant="secondary" onClick={() => loadDocuments(cursor)} disabled={loading}>Load more</Button>}
+    <main className="mx-auto max-w-5xl space-y-5 p-5 sm:p-8">
+      <div className="page-heading border-b border-line pb-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-content">Spreadsheet Query</h1>
+        <p className="text-sm text-secondary">Run read-only SQL on an indexed CSV or XLSX file up to 10 MiB.</p>
       </div>
+      {error && <StatusBanner tone="error" message={error} onRetry={() => loadDocuments()} />}
+      <Card className="p-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-56 flex-1">
+            <Select label="Spreadsheet" id="spreadsheet-document" value={id} disabled={loading}
+              onChange={(event) => setId(event.target.value)}>
+              <option value="">Select a document</option>
+              {documents.map(({ id: documentId, filename, version_number }) =>
+                <option key={documentId} value={documentId}>{filename} · edition {version_number}</option>)}
+            </Select>
+          </div>
+          {cursor && <Button variant="secondary" onClick={() => loadDocuments(cursor)} disabled={loading}>Load more</Button>}
+        </div>
+      </Card>
       {loading && <p className="text-sm text-muted" role="status">Loading documents…</p>}
-      {!loading && !error && !cursor && !documents.length && <p className="text-sm text-muted">No indexed spreadsheets available.</p>}
+      {!loading && !error && !cursor && !documents.length && (
+        <Card className="p-8 text-center text-sm text-muted">No indexed spreadsheets available.</Card>
+      )}
       {document && <SheetQuery key={document.id} document={document} />}
     </main>
   );

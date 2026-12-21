@@ -50,6 +50,9 @@ app.use('/v1', require('./routes/publicApi.routes'));
 app.use('/knowledge', require('./routes/knowledge.routes'));
 app.use('/knowledge-pages', require('./routes/knowledgePages.routes'));
 app.use('/models', require('./routes/models.routes'));
+app.use('/api/me', require('./routes/me.routes').router);
+app.use('/api/projects', require('./routes/projects.routes'));
+app.use('/api/model-registry', require('./routes/modelRegistry.routes'));
 
 app.get('/', (req, res) => {
   res.send('EKIP backend is alive!');

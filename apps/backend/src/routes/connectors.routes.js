@@ -4,6 +4,7 @@ const { authenticate, requirePermission } = require('../middleware/auth.middlewa
 const { validateAllowedRoleIds, validateDocumentDepartment } = require('../services/documentAuthorization');
 const { folderSegments } = require('../services/documentFolders');
 const { offline } = require('../services/connectorAdapters');
+const { remoteKind, remoteCredentials, remoteScope, sealCredentials } = require('../services/remoteConnectorConfig');
 const audit = require('../utils/audit');
 
 const prisma = new PrismaClient();
@@ -20,11 +21,16 @@ router.get('/', async (req, res, next) => {
     const sources = await prisma.connectorSource.findMany({
       where: scope(req.user), orderBy: { id: 'asc' }, take: 100,
       select: {
-        id: true, name: true, kind: true, enabled: true, next_sync_at: true, last_success: true,
+        id: true, name: true, kind: true, owner_id: true, enabled: true, next_sync_at: true, last_success: true,
         last_error: true, lease_until: true, interval_secs: true, _count: { select: { files: true } },
       },
     });
-    return res.json({ sources, offline: offline() });
+    return res.json({
+      sources: sources.map(({ owner_id, ...source }) => ({
+        ...source, can_rotate: remoteKind(source.kind) && owner_id === req.user.user_id,
+      })),
+      offline: offline(),
+    });
   } catch (error) {
     return next(error);
   }
@@ -38,6 +44,7 @@ router.post('/', requirePermission('documents:upload'), requirePermission('docum
     return res.status(400).json({ error: 'Provide a source name and a sync interval between 60 and 3600 seconds' });
   }
   let configuration;
+  let credentials;
   if (kind === 'folder' && typeof directory === 'string' && folderSegments(directory)) {
     configuration = { directory };
   } else if (kind === 'github' && !offline() &&
@@ -49,8 +56,14 @@ router.post('/', requirePermission('documents:upload'), requirePermission('docum
       return res.status(403).json({ error: 'Drive import permission is required' });
     }
     configuration = { folder_id };
+  } else if (remoteKind(kind) && !offline()) {
+    configuration = remoteScope(kind, req.body.configuration);
+    credentials = remoteCredentials(kind, req.body.credentials);
+    if (!configuration || !credentials || req.body.publish_shared_copy !== true) {
+      return res.status(400).json({ error: 'Provide the provider scope and read credentials, and approve EKIP access to copies.' });
+    }
   } else {
-    return res.status(400).json({ error: 'Choose a mounted folder, public GitHub repository or an online Drive folder' });
+    return res.status(400).json({ error: 'Choose a supported connector. Online sources require online mode.' });
   }
   try {
     if (kind === 'drive') {
@@ -67,6 +80,7 @@ router.post('/', requirePermission('documents:upload'), requirePermission('docum
     if (department.error) return res.status(department.status).json({ error: department.error });
     const grants = await validateAllowedRoleIds(prisma, role_ids, req.user, department.departmentId);
     if (grants.error) return res.status(400).json({ error: grants.error });
+    if (credentials) configuration.credential = sealCredentials(kind, scope(req.user), credentials);
     const source = await prisma.connectorSource.create({
       data: { ...scope(req.user), owner_id: req.user.user_id, name: name.trim(), kind, configuration,
         interval_secs, department_id: department.departmentId, role_ids: grants.roleIds },
@@ -74,6 +88,28 @@ router.post('/', requirePermission('documents:upload'), requirePermission('docum
     });
     await audit.log(req, 'create', { type: 'connector', id: source.id });
     return res.status(201).json(source);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.put('/:id/credentials', async (req, res, next) => {
+  try {
+    const where = { ...scope(req.user), id: req.params.id, owner_id: req.user.user_id };
+    const source = await prisma.connectorSource.findFirst({
+      where, select: { kind: true, configuration: true },
+    });
+    if (!source || !remoteKind(source.kind)) return res.status(404).json({ error: 'Connector not found' });
+    const credentials = remoteCredentials(source.kind, req.body?.credentials);
+    if (!credentials) return res.status(400).json({ error: 'Provide valid replacement read credentials' });
+    const changed = await prisma.connectorSource.updateMany({
+      where,
+      data: { configuration: { ...source.configuration, credential: sealCredentials(source.kind, scope(req.user), credentials) },
+        next_sync_at: new Date(), last_error: null },
+    });
+    if (!changed.count) return res.status(404).json({ error: 'Connector not found' });
+    await audit.log(req, 'connector.credentials_rotated', { type: 'connector', id: req.params.id });
+    return res.sendStatus(204);
   } catch (error) {
     return next(error);
   }

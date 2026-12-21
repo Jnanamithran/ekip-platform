@@ -3,6 +3,7 @@ const path = require('node:path');
 const { PrismaClient } = require('@prisma/client');
 const { principalSelect, principalFromUser } = require('./userPrincipal');
 const { adapters, offline } = require('./connectorAdapters');
+const { remoteKind } = require('./remoteConnectorConfig');
 const { ingestDocument, removeConnectorDocument } = require('../controllers/ai.controller');
 const { queueDocumentIndexOperation } = require('./documentIndexOperations');
 const { validateAllowedRoleIds, validateDocumentDepartment } = require('./documentAuthorization');
@@ -54,11 +55,15 @@ async function syncSource(source, renew) {
   if (source.kind === 'drive' && !user.is_owner && !user.permissions.includes('drive:import')) {
     throw new Error('The connector owner no longer has Drive import permission');
   }
+  if (remoteKind(source.kind) && !user.is_owner &&
+      (user.role_scope === 'department' || !user.permissions.includes('workspace:manage'))) {
+    throw new Error('The connector owner no longer has workspace management permission');
+  }
   const department = await validateDocumentDepartment(prisma, user, source.department_id);
   const roles = await validateAllowedRoleIds(prisma, source.role_ids, user, source.department_id);
   if (department.error || roles.error) throw new Error('The connector department or role grants changed');
 
-  const adapter = await adapters[source.kind](source);
+  const adapter = await adapters[source.kind](source, renew);
   const snapshot = await adapter.discover();
   if (!Array.isArray(snapshot) || snapshot.length > 1000 ||
       new Set(snapshot.map(({ id }) => id)).size !== snapshot.length) {
@@ -172,7 +177,11 @@ async function nextConnectorSync() {
         }
       });
     }
-    result = { last_error: 'Sync failed. Check source availability, permissions and pending indexing.' };
+    const status = error.response?.status;
+    const message = status === 429 ? 'The source provider is rate limiting sync.'
+      : status === 401 || status === 403 ? 'The source rejected its credentials or read permissions.'
+      : 'Sync failed. Check source availability, permissions and pending indexing.';
+    result = { last_error: message };
   } finally {
     await prisma.connectorSource.updateMany({
       where: owned,

@@ -28,6 +28,17 @@ model Workspace {
   folders      DocumentFolder[]
   chat_model   String?
   model_evaluations ModelEvaluation[]
+  preferences UserPreference[]
+  projects ChatProject[]
+  model_providers ModelProvider[]
+  model_configs ModelConfig[]
+  web_search WebSearchConfig?
+  document_sets DocumentSet[]
+  slack_bots SlackBotConfig[]
+  agent_actions AgentAction[]
+  search_settings SearchSettings?
+  document_processing DocumentProcessingConfig?
+  token_rate_limits TokenRateLimit[]
 }
 
 model ModelEvaluation {
@@ -100,6 +111,8 @@ model User {
   public_api_keys        PublicApiKey[]
   subscriptions          KnowledgeSubscription[]
   knowledge_pages        KnowledgePage[]
+  preferences UserPreference[]
+  chat_projects ChatProject[]
 
   @@index([role_id])
 }
@@ -208,6 +221,7 @@ model Document {
   knowledge_page KnowledgePage?
   access_requests DocumentAccessRequest[]
   assistant_sources TeamAssistantSource[]
+  document_set_members DocumentSetMember[]
 
   @@index([department_id])
   @@index([folder_id])
@@ -522,6 +536,8 @@ model AiRequestProgress {
 }
 
 model AiAnswerHistory {
+  web_sources Json?
+  context_document_versions Json?
   id            String   @id @default(uuid())
   request_id    String   @unique
   conversation_id String
@@ -563,15 +579,126 @@ model AiConversation {
   title        String   @default("New conversation")
   parent_conversation_id String?
   branched_from_turn_id  String?
+  project_id String?
+  pinned Boolean @default(false)
   created_at   DateTime @default(now())
   updated_at   DateTime @default(now())
   answers      AiAnswerHistory[]
   parent       AiConversation?  @relation("ConversationBranches", fields: [parent_conversation_id], references: [id], onDelete: SetNull)
   branches     AiConversation[] @relation("ConversationBranches")
   shares       AiConversationShare[]
+  project ChatProject? @relation(fields: [project_id], references: [id], onDelete: SetNull)
 
   @@index([user_id, updated_at])
   @@index([parent_conversation_id])
+  @@index([project_id])
+}
+
+model UserPreference {
+  user_id String
+  workspace_id String
+  theme String @default("light")
+  default_model_id String?
+  default_local_model String?
+  personal_instructions String @default("")
+  show_reasoning_steps Boolean @default(true)
+  auto_scroll Boolean @default(true)
+  sidebar_collapsed Boolean @default(false)
+  has_completed_onboarding Boolean @default(false)
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  default_model ModelConfig? @relation(fields: [default_model_id], references: [id], onDelete: SetNull)
+  @@id([user_id, workspace_id])
+}
+
+model ChatProject {
+  id String @id @default(uuid())
+  owner_id String
+  workspace_id String
+  name String
+  description String @default("")
+  icon String @default("folder")
+  is_shared Boolean @default(false)
+  default_model_id String?
+  default_local_model String?
+  default_assistant_id String?
+  document_ids String[] @default([])
+  connector_ids String[] @default([])
+  created_at DateTime @default(now())
+  owner User @relation(fields: [owner_id], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  default_model ModelConfig? @relation(fields: [default_model_id], references: [id], onDelete: SetNull)
+  conversations AiConversation[]
+  @@index([workspace_id, owner_id])
+}
+
+model ModelProvider {
+  id String @id @default(uuid())
+  workspace_id String
+  name String
+  type String
+  base_url String
+  api_key_encrypted String?
+  api_key_last4 String?
+  is_enabled Boolean @default(false)
+  is_external Boolean @default(false)
+  last_health_status String?
+  last_checked_at DateTime?
+  workspace Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  models ModelConfig[]
+  @@unique([workspace_id, name])
+}
+
+model ModelConfig {
+  id String @id @default(uuid())
+  provider_id String
+  workspace_id String
+  model_id String
+  display_name String
+  description String @default("")
+  context_window Int @default(4096)
+  supports_vision Boolean @default(false)
+  supports_tools Boolean @default(false)
+  supports_thinking Boolean @default(false)
+  supports_web_search Boolean @default(false)
+  is_enabled Boolean @default(true)
+  is_default Boolean @default(false)
+  is_fallback Boolean @default(false)
+  allowed_role_ids String[] @default([])
+  allow_restricted_docs Boolean @default(false)
+  hardware_notes String @default("")
+  max_tokens_per_day Int?
+  rate_limit_rpm Int?
+  provider ModelProvider @relation(fields: [provider_id], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  preferences UserPreference[]
+  projects ChatProject[]
+  usage ModelUsage[]
+  @@unique([provider_id, model_id])
+  @@index([workspace_id, is_enabled])
+}
+
+model ModelUsage {
+  model_id String
+  bucket String
+  started_at DateTime
+  consumed Int @default(0)
+  model ModelConfig @relation(fields: [model_id], references: [id], onDelete: Cascade)
+  @@id([model_id, bucket, started_at])
+  @@index([started_at])
+}
+
+model WebSearchConfig {
+  workspace_id String @id
+  is_enabled Boolean @default(false)
+  provider String @default("NONE")
+  api_key_encrypted String?
+  base_url String?
+  allowed_role_ids String[] @default([])
+  safe_domains String[] @default([])
+  blocked_domains String[] @default([])
+  send_only_sanitized_query Boolean @default(true)
+  workspace Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
 }
 
 model AiConversationShare {
@@ -670,4 +797,114 @@ model IntegrationToken {
   user          User      @relation(fields: [user_id], references: [id])
 
   @@unique([user_id, provider])
+}
+
+model DocumentSet {
+  id           String              @id @default(uuid())
+  workspace_id String
+  name         String
+  description  String?
+  is_public    Boolean             @default(true)
+  created_by   String
+  created_at   DateTime            @default(now())
+  updated_at   DateTime            @updatedAt
+  workspace    Workspace           @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+  members      DocumentSetMember[]
+
+  @@unique([workspace_id, name])
+  @@index([workspace_id])
+}
+
+model DocumentSetMember {
+  set_id      String
+  document_id String
+  added_at    DateTime    @default(now())
+  set         DocumentSet @relation(fields: [set_id], references: [id], onDelete: Cascade)
+  document    Document    @relation(fields: [document_id], references: [id], onDelete: Cascade)
+
+  @@id([set_id, document_id])
+  @@index([document_id])
+}
+
+model SlackBotConfig {
+  id                  String    @id @default(uuid())
+  workspace_id        String
+  name                String
+  channel_ids         String[]  @default([])
+  assistant_id        String?
+  respond_to_dm       Boolean   @default(false)
+  enabled             Boolean   @default(true)
+  encrypted_bot_token String?
+  encrypted_app_token String?
+  created_at          DateTime  @default(now())
+  updated_at          DateTime  @updatedAt
+  workspace           Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+
+  @@unique([workspace_id, name])
+  @@index([workspace_id])
+}
+
+model AgentAction {
+  id                   String    @id @default(uuid())
+  workspace_id         String
+  name                 String
+  description          String
+  method               String    @default("GET")
+  endpoint_url         String
+  headers_json         Json      @default("{}")
+  encrypted_auth_token String?
+  enabled              Boolean   @default(true)
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @updatedAt
+  workspace            Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+
+  @@unique([workspace_id, name])
+  @@index([workspace_id])
+}
+
+model SearchSettings {
+  workspace_id           String    @id
+  default_mode           String    @default("auto")
+  top_k                  Int       @default(12)
+  context_chunks         Int       @default(5)
+  rerank_min_score       Float     @default(-6.0)
+  dense_weight           Float     @default(1.0)
+  bm25_weight            Float     @default(1.0)
+  versioned_search       Boolean   @default(true)
+  semantic_cache_enabled Boolean   @default(true)
+  max_output_tokens      Int       @default(512)
+  updated_at             DateTime  @updatedAt
+  workspace              Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+}
+
+model DocumentProcessingConfig {
+  workspace_id                 String    @id
+  chunking_strategy            String    @default("structure")
+  child_chunk_words            Int       @default(100)
+  chunk_overlap_words          Int       @default(20)
+  parent_context_enabled       Boolean   @default(false)
+  contextual_retrieval_enabled Boolean   @default(false)
+  ocr_char_threshold           Int       @default(50)
+  scanned_page_ratio_threshold Float     @default(0.30)
+  visual_enabled               Boolean   @default(true)
+  updated_at                   DateTime  @updatedAt
+  workspace                    Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+}
+
+model TokenRateLimit {
+  id                     String    @id @default(uuid())
+  workspace_id           String
+  name                   String
+  scope_type             String    @default("global")
+  role_id                String?
+  max_tokens_per_window  Int
+  max_queries_per_window Int
+  window_hours           Int       @default(24)
+  enabled                Boolean   @default(true)
+  created_at             DateTime  @default(now())
+  updated_at             DateTime  @updatedAt
+  workspace              Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
+
+  @@unique([workspace_id, name])
+  @@index([workspace_id, scope_type])
 }

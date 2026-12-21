@@ -7,7 +7,7 @@ import {
 } from "react-router-dom";
 
 import { AuthProvider, useAuth } from "./lib/AuthContext";
-import { ASK_PATH, navForUser } from "./lib/nav";
+import { ASK_PATH, isAdminArea, navForUser } from "./lib/nav";
 
 import DashboardLayout from "./layouts/DashboardLayout";
 import Login from "./pages/Login";
@@ -19,6 +19,7 @@ import Upload from "./pages/Upload";
 import WorkspaceSettings from "./pages/WorkspaceSettings";
 import DataSources from "./pages/DataSources";
 import Integrations from "./pages/Integrations";
+import SourceConnectors from "./pages/SourceConnectors";
 import AccountSettings from "./pages/AccountSettings";
 import PromptLibrary from "./pages/PromptLibrary";
 import TeamAssistants from "./pages/TeamAssistants";
@@ -41,10 +42,11 @@ function RequireAuth({ children }) {
 }
 
 function RequirePermission({ path, children }) {
-  const { user } = useAuth();
+  const { user, bootstrap } = useAuth();
   const navigation = navForUser(user);
 
-  const allowed = navigation.some((item) => item.path === path);
+  const allowed = navigation.some((item) => item.path === path) &&
+    (!isAdminArea(path) || bootstrap?.capabilities.canAccessAdmin !== false);
   const fallback = navigation[0]?.path || "/app/account";
 
   return allowed ? children : <Navigate to={fallback} replace />;
@@ -250,6 +252,14 @@ function AppRoutes() {
           }
         />
 
+        <Route
+          path="source-connectors"
+          element={
+            <RequirePermission path="/app/source-connectors">
+              <SourceConnectors />
+            </RequirePermission>
+          }
+        />
         <Route
           path="integrations"
           element={

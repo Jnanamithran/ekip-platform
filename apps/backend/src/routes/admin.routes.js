@@ -39,9 +39,34 @@ const {
   deactivateDataSource,
 } = require('../controllers/dataSourcePolicy.controller');
 
+const adminModules = require('../controllers/adminModules.controller');
 const router = express.Router();
 
 router.use(authenticate);
+router.get('/query-history', requireAnyPermission('analytics:view', 'audit:view', 'workspace:manage'), adminModules.listQueryHistory);
+router.get('/query-history/export', requireAnyPermission('analytics:view', 'audit:view', 'workspace:manage'), adminModules.exportQueryHistory);
+router.get('/api-keys', requirePermission('workspace:manage'), adminModules.listWorkspaceApiKeys);
+router.delete('/api-keys/:id', requirePermission('workspace:manage'), adminModules.revokeWorkspaceApiKey);
+router.get('/document-sets', requireAnyPermission('documents:manage_access', 'workspace:manage'), adminModules.listDocumentSets);
+router.post('/document-sets', requireAnyPermission('documents:manage_access', 'workspace:manage'), adminModules.saveDocumentSet);
+router.put('/document-sets/:id', requireAnyPermission('documents:manage_access', 'workspace:manage'), adminModules.saveDocumentSet);
+router.delete('/document-sets/:id', requireAnyPermission('documents:manage_access', 'workspace:manage'), adminModules.deleteDocumentSet);
+router.get('/slack-bots', requirePermission('workspace:manage'), adminModules.listSlackBots);
+router.post('/slack-bots', requirePermission('workspace:manage'), adminModules.saveSlackBot);
+router.put('/slack-bots/:id', requirePermission('workspace:manage'), adminModules.saveSlackBot);
+router.delete('/slack-bots/:id', requirePermission('workspace:manage'), adminModules.deleteSlackBot);
+router.get('/actions', requirePermission('workspace:manage'), adminModules.listActions);
+router.post('/actions', requirePermission('workspace:manage'), adminModules.saveAction);
+router.put('/actions/:id', requirePermission('workspace:manage'), adminModules.saveAction);
+router.delete('/actions/:id', requirePermission('workspace:manage'), adminModules.deleteAction);
+router.get('/search-settings', requirePermission('workspace:manage'), adminModules.getSearchSettings);
+router.put('/search-settings', requirePermission('workspace:manage'), adminModules.updateSearchSettings);
+router.get('/document-processing', requirePermission('workspace:manage'), adminModules.getDocumentProcessing);
+router.put('/document-processing', requirePermission('workspace:manage'), adminModules.updateDocumentProcessing);
+router.get('/token-rate-limits', requirePermission('workspace:manage'), adminModules.listTokenRateLimits);
+router.post('/token-rate-limits', requirePermission('workspace:manage'), adminModules.saveTokenRateLimit);
+router.put('/token-rate-limits/:id', requirePermission('workspace:manage'), adminModules.saveTokenRateLimit);
+router.delete('/token-rate-limits/:id', requirePermission('workspace:manage'), adminModules.deleteTokenRateLimit);
 router.post('/data-sources', requireAnyPermission('data_sources:manage', 'workspace:manage'), createDataSource);
 router.get('/data-sources', requireAnyPermission('data_sources:manage', 'workspace:manage'), listDataSources);
 router.delete('/data-sources/:id', requireAnyPermission('data_sources:manage', 'workspace:manage'), deleteDataSource);

@@ -6,9 +6,9 @@ export const systemThemeQuery = "(prefers-color-scheme: dark)";
 export function getSavedTheme() {
   try {
     const saved = localStorage.getItem(themeStorageKey);
-    return saved === "light" || saved === "dark" ? saved : null;
+    return ["light", "dark", "system"].includes(saved) ? saved : "light";
   } catch {
-    return null;
+    return "light";
   }
 }
 

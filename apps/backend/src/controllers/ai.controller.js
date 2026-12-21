@@ -8,6 +8,7 @@ const audit = require('../utils/audit');
 const { logInternalError } = require('../utils/logging');
 const { canViewPersonalData, maskPersonalText, maskPersonalPayload } = require('../services/piiMasking');
 const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
+const { askSettings, AskSettingsError } = require('../services/askSettings');
 const { resolveForAsk } = require('./teamAssistants.controller');
 const { resolveDocumentFolder, lockDocumentFolders } = require('../services/documentFolders');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
@@ -34,7 +35,7 @@ const AI_SERVICE_HEADERS = process.env.AI_SERVICE_API_KEY
   ? { 'x-ekip-service-key': process.env.AI_SERVICE_API_KEY }
   : {};
 const QDRANT_URL = process.env.QDRANT_URL || 'http://localhost:6333';
-async function resolveConversation(req, conversationId, question) {
+async function resolveConversation(req, conversationId, question, projectId) {
   if (conversationId != null && (typeof conversationId !== 'string' || !/^[\w-]{1,100}$/.test(conversationId))) {
     return { error: { status: 400, message: 'A valid conversation_id is required' } };
   }
@@ -52,6 +53,7 @@ async function resolveConversation(req, conversationId, question) {
       org_id: req.user.org_id ?? null,
       workspace_id: req.user.workspace_id ?? null,
       title: question.trim().slice(0, 80) || 'New Chat',
+      ...(projectId && { project_id: projectId }),
     },
     select: { id: true },
   });
@@ -577,20 +579,6 @@ async function ask(req, res) {
   let failureMessage = 'Failed to start search';
   try {
     const rbac = { ...rbacFromReq(req), user_id: req.user.user_id };
-    const research = req.body.research === true && req.body.verify_claim !== true;
-    const url = AI_SERVICE_URL + (research ? '/research' : '/ask');
-    let assistant;
-    let assistantDocumentIds;
-    if (req.body.assistant_id != null) {
-      if (typeof req.body.assistant_id !== 'string' || !/^[\w-]{1,100}$/.test(req.body.assistant_id)) {
-        return res.status(400).json({ error: 'A valid assistant is required.' });
-      }
-      assistant = await resolveForAsk(prisma, req.user, req.body.assistant_id);
-      if (!assistant?.sources.length) {
-        return res.status(404).json({ error: 'Assistant or its authorized documents are unavailable.' });
-      }
-      assistantDocumentIds = new Set(assistant.sources.map(({ document_id }) => document_id));
-    }
     const requestId = req.body.request_id;
     if (typeof requestId !== 'string' || !/^[\w-]{1,100}$/.test(requestId)) {
       return res.status(400).json({ error: 'A valid request_id is required' });
@@ -598,8 +586,26 @@ async function ask(req, res) {
     if (typeof req.body.query !== 'string' || !req.body.query.trim() || req.body.query.trim().length > 2000) {
       return res.status(400).json({ error: 'Enter a question of up to 2,000 characters.' });
     }
+
+    const configuration = req.publicApiKeyId ? null : await askSettings(prisma, req, controller.signal);
+    const assistantId = configuration?.internalSearch === false ? null : (req.body.assistant_id ?? configuration?.assistantId);
+
+    const research = req.body.research === true && req.body.verify_claim !== true;
+    const url = AI_SERVICE_URL + (research ? '/research' : '/ask');
+    let assistant;
+    let assistantDocumentIds;
+    if (assistantId != null) {
+      if (typeof assistantId !== 'string' || !/^[\w-]{1,100}$/.test(assistantId)) {
+        return res.status(400).json({ error: 'A valid assistant is required.' });
+      }
+      assistant = await resolveForAsk(prisma, req.user, assistantId);
+      if (!assistant?.sources.length) {
+        return res.status(404).json({ error: 'Assistant or its authorized documents are unavailable.' });
+      }
+      assistantDocumentIds = new Set(assistant.sources.map(({ document_id }) => document_id));
+    }
     const savedQuestion = redactPersonalData ? maskPersonalText(req.body.query) : req.body.query;
-    const conversation = await resolveConversation(req, req.body.conversation_id, savedQuestion);
+    const conversation = await resolveConversation(req, req.body.conversation_id, savedQuestion, configuration?.projectId);
     if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
     if (typeof req.body.query === 'string') {
       auditEntry = {
@@ -621,8 +627,19 @@ async function ask(req, res) {
 
     const modelStartedAt = performance.now();
     const payload = {
-      query: req.body.query,
-      ...(req.user.chat_model && { model: req.user.chat_model }),
+      query: configuration?.query ?? req.body.query,
+      ...(configuration?.model?.legacy
+        ? { model: configuration.model.legacy }
+        : req.user.chat_model && !configuration?.model?.wire ? { model: req.user.chat_model } : {}),
+      ...(configuration && {
+        internal_search: configuration.internalSearch,
+        thinking: configuration.thinking,
+        ...(configuration.instructions && { personal_instructions: configuration.instructions }),
+        ...(configuration.model?.wire && { provider: configuration.model.wire }),
+        ...(configuration.fallback && { fallback_provider: configuration.fallback }),
+        ...(configuration.scope && { source_document_ids: configuration.scope }),
+        ...(configuration.internalSearch === false && configuration.webSources && { web_context: configuration.webSources }),
+      }),
       stream: streaming,
       rbac,
       token: req.headers['x-ai-token'] || '',
@@ -636,7 +653,9 @@ async function ask(req, res) {
         instructions: assistant.instructions, model: assistant.model, document_ids: [...assistantDocumentIds],
       };
     }
-    const contextWithinScope = (ids) => !assistantDocumentIds || ids.every((id) => assistantDocumentIds.has(id));
+    const scopedDocuments = configuration?.scope && new Set(configuration.scope);
+    const contextWithinScope = (ids) => ids.every((id) =>
+      (!assistantDocumentIds || assistantDocumentIds.has(id)) && (!scopedDocuments || scopedDocuments.has(id)));
 
     failureMessage = 'Failed to reach AI service';
     const resp = await axios.post(url, payload, {
@@ -663,7 +682,8 @@ async function ask(req, res) {
           if (event === 'event: progress') send('progress', data);
           if (event === 'event: error') return fail(502, 'Document search failed. Please retry.');
           if (event === 'event: context') {
-            if (!isJsonObject(data) || !Object.keys(data).length || Object.keys(data).length > 100 ||
+            if (configuration?.internalSearch === false || !isJsonObject(data) ||
+                !Object.keys(data).length || Object.keys(data).length > 100 ||
                 Object.values(data).some((v) => !Number.isInteger(v) || v < 1) ||
                 !contextWithinScope(Object.keys(data))) {
               return fail(502, 'Invalid document authorization metadata.');
@@ -671,17 +691,21 @@ async function ask(req, res) {
             versions = data;
           }
           if (event === 'event: token') {
-            if (!versions || typeof data !== 'string') return fail(502, 'Missing document authorization.');
+            if ((!versions && configuration?.internalSearch !== false) || typeof data !== 'string') {
+              return fail(502, 'Missing document authorization.');
+            }
             tokens += data;
           }
           if (event === 'event: citations') completed = data;
         }
         // Coalesce queued tokens and check the current principal before each release.
         if (tokens && !redactPersonalData) {
-          const ids = Object.keys(versions);
-          const active = await currentAskDocumentAccess(req.user, ids, { requirePersonalData: true });
-          if (active.length !== ids.length || active.some((doc) => versions[doc.id] !== doc.access_version)) {
-            return fail(409, 'Document access changed. Please try again.');
+          if (versions) {
+            const ids = Object.keys(versions);
+            const active = await currentAskDocumentAccess(req.user, ids, { requirePersonalData: true });
+            if (active.length !== ids.length || active.some((doc) => versions[doc.id] !== doc.access_version)) {
+              return fail(409, 'Document access changed. Please try again.');
+            }
           }
           send('token', tokens);
         }
@@ -707,12 +731,14 @@ async function ask(req, res) {
       ...(s.cell_range && { cell_range: s.cell_range }),
       ...(Array.isArray(s.coordinates) && s.coordinates.length === 4 && { coordinates: s.coordinates }),
       excerpt: s.excerpt,
+      ...(redactPersonalData && { pii_masked: true }),
       type: s.type || 'text',
     }));
     const citedDocumentIds = [...new Set(sources.map((source) => source.document_id))];
     const contextVersions = resp.data.context_document_versions;
     if (
       !isJsonObject(contextVersions) ||
+      (configuration?.internalSearch === false && Object.keys(contextVersions).length > 0) ||
       Object.keys(contextVersions).length > 100 ||
       !contextWithinScope(Object.keys(contextVersions)) ||
       Object.entries(contextVersions).some(
@@ -751,6 +777,7 @@ async function ask(req, res) {
       ? 'No retained, accessible edition supplied enough evidence for that date.'
       : resp.data.unsupported_reason === 'model_returned_not_found'
       ? 'The model did not find an explicit answer in the retrieved passages.'
+      : configuration?.internalSearch === false ? ''
       : 'No matching passages were found in the documents available to you. Check that the document finished indexing and that you have access.';
     failureMessage = 'Answer was generated but could not be saved to history';
     const historyEntry = await prisma.aiAnswerHistory.create({
@@ -761,6 +788,8 @@ async function ask(req, res) {
         question: savedQuestion,
         answer: resp.data.answer,
         sources,
+        ...(configuration && { context_document_versions: contextVersions }),
+        ...(configuration?.webSources && { web_sources: configuration.webSources }),
         model: resp.data.model,
         ...(modelConfigKey && { model_config_key: modelConfigKey, model_latency_ms: modelLatencyMs }),
         has_answer: resp.data.has_answer,
@@ -782,6 +811,8 @@ async function ask(req, res) {
       answer: resp.data.answer,
       sources,
       model: resp.data.model,
+      ...(configuration && { latency_ms: modelLatencyMs }),
+      ...(configuration?.webSources && { web_sources: configuration.webSources }),
       has_answer: resp.data.has_answer,
       unsupported_sentences: resp.data.unsupported_sentences || [],
       ...(resp.data.unsupported_reason && { unsupported_reason: resp.data.unsupported_reason }),
@@ -804,6 +835,9 @@ async function ask(req, res) {
     }
   } catch (err) {
     if (controller.signal.aborted) return;
+    if (err instanceof AskSettingsError) {
+      return res.status(err.status).json({ error: err.message, code: err.code });
+    }
     logInternalError('[ai] /ask failed', err, err.response?.status);
     if (err.response) {
       const responseData = err.response.data;
@@ -954,20 +988,22 @@ async function listAnswerHistory(req, res) {
       take: 100,
     });
     const sourcefulEntries = entries.filter(
-      (entry) => Array.isArray(entry.sources) && entry.sources.length > 0
+      (entry) => entry.sources?.length > 0 || Object.keys(entry.context_document_versions || {}).length > 0
     );
     const visibleSources = await getAuthorizedDocumentAccess(
       prisma,
       req.user,
       sourcefulEntries.flatMap((entry) =>
-        entry.sources.map((source) => source?.document_id)
+        [...(entry.sources || []).map((source) => source?.document_id), ...Object.keys(entry.context_document_versions || {})]
       ),
       { includeEdition: true }
     );
     const authorizedEditions = new Map(visibleSources.map((document) => [document.id, document.version_number]));
+    const accessRevisions = new Map(visibleSources.map((document) => [document.id, document.access_version]));
     const visibleEntries = entries.filter((entry) => {
       if (!Array.isArray(entry.sources)) return false;
       const sources = entry.sources;
+      if (!Object.entries(entry.context_document_versions || {}).every(([id, version]) => accessRevisions.get(id) === version)) return false;
       return sources.every(
         (source) =>
           typeof source?.document_id === 'string' &&
@@ -981,8 +1017,9 @@ async function listAnswerHistory(req, res) {
         const conflict = !entry.has_answer && sources.length > 0;
         const result = {
           answer: entry.answer,
-          sources,
+          sources: canViewPersonalData(req.user) ? sources : sources.map((source) => ({ ...source, pii_masked: true })),
           model: entry.model,
+          ...(entry.web_sources && { web_sources: entry.web_sources }),
           ...(entry.latency_ms != null && { latency_ms: entry.latency_ms }),
           has_answer: entry.has_answer,
           ...(entry.verified_at && entry.review_by && {

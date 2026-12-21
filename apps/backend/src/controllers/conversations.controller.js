@@ -1,7 +1,8 @@
 const { PrismaClient } = require('@prisma/client');
 const { randomUUID } = require('crypto');
 const { logInternalError } = require('../utils/logging');
-const { getAuthorizedDocumentIds } = require('../services/documentAuthorization');
+const { getAuthorizedDocumentIds, getAuthorizedDocumentAccess } = require('../services/documentAuthorization');
+const { canViewPersonalData } = require('../services/piiMasking');
 
 const prisma = new PrismaClient();
 
@@ -19,7 +20,7 @@ async function list(req, res) {
       where: scope(req),
       orderBy: [{ updated_at: 'desc' }, { created_at: 'desc' }],
       select: {
-        id: true, title: true, created_at: true, updated_at: true,
+        id: true, title: true, created_at: true, updated_at: true, project_id: true, pinned: true,
         _count: { select: { answers: true } },
       },
     });
@@ -99,7 +100,12 @@ async function branch(req, res) {
       Array.isArray(sources) ? sources.map((source) => source?.document_id).filter((id) => typeof id === 'string') : []
     ))];
     const authorizedIds = await getAuthorizedDocumentIds(prisma, req.user, sourceIds);
-    if (sourceIds.some((id) => !authorizedIds.has(id))) {
+    const contextIds = [...new Set(prefix.flatMap((answer) => Object.keys(answer.context_document_versions || {})))];
+    const revisions = contextIds.length
+      ? new Map((await getAuthorizedDocumentAccess(prisma, req.user, contextIds)).map(({ id, access_version }) => [id, access_version]))
+      : new Map();
+    if (sourceIds.some((id) => !authorizedIds.has(id)) || prefix.some((answer) =>
+      Object.entries(answer.context_document_versions || {}).some(([id, version]) => revisions.get(id) !== version))) {
       return res.status(409).json({ error: 'A previous turn uses a document you can no longer access' });
     }
 
@@ -114,6 +120,7 @@ async function branch(req, res) {
           title: `${parent.title.slice(0, 71)} (branch)`,
           parent_conversation_id: parent.id,
           branched_from_turn_id: turnId,
+          ...(parent.project_id && { project_id: parent.project_id }),
         },
         select: { id: true, title: true, created_at: true, updated_at: true, parent_conversation_id: true, branched_from_turn_id: true },
       });
@@ -126,6 +133,8 @@ async function branch(req, res) {
             question: answer.question,
             answer: answer.answer,
             sources: answer.sources,
+            ...(answer.context_document_versions && { context_document_versions: answer.context_document_versions }),
+            ...(answer.web_sources && { web_sources: answer.web_sources }),
             model: answer.model,
             has_answer: answer.has_answer,
             org_id: req.user.org_id ?? null,
@@ -221,17 +230,22 @@ async function sharedRead(req, res) {
     if (!share) return res.status(404).json({ error: 'Shared conversation not found' });
 
     const entries = share.conversation.answers;
-    const documentIds = entries.flatMap((entry) =>
-      Array.isArray(entry.sources) ? entry.sources.map((source) => source?.document_id) : []
-    );
-    const authorized = await getAuthorizedDocumentIds(prisma, req.user, documentIds);
+    const documentIds = entries.flatMap((entry) => [
+      ...Object.keys(entry.context_document_versions || {}),
+      ...(Array.isArray(entry.sources) ? entry.sources.map((source) => source?.document_id) : []),
+    ]);
+    const documents = await getAuthorizedDocumentAccess(prisma, req.user, documentIds);
+    const authorized = new Map(documents.map(({ id, access_version }) => [id, access_version]));
     const turns = entries.map((entry) => {
       const sources = Array.isArray(entry.sources) ? entry.sources : [];
-      const safe = sources.length > 0 && sources.every((source) =>
+      const safe = sources.length > 0 && Object.entries(entry.context_document_versions || {}).every(([id, revision]) =>
+        authorized.get(id) === revision) && sources.every((source) =>
         typeof source?.document_id === 'string' && authorized.has(source.document_id)
       );
       return safe
-        ? { id: entry.id, query: entry.question, answer: entry.answer, sources, model: entry.model, has_answer: entry.has_answer }
+        ? { id: entry.id, query: entry.question, answer: entry.answer,
+            sources: canViewPersonalData(req.user) ? sources : sources.map((source) => ({ ...source, pii_masked: true })),
+            model: entry.model, has_answer: entry.has_answer }
         : { id: entry.id, withheld: true };
     });
     return res.json({ conversation: { id: share.conversation.id, title: share.conversation.title }, turns });

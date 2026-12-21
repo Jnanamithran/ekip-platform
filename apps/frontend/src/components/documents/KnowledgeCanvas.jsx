@@ -38,13 +38,6 @@ export default function KnowledgeCanvas({ user, departments, roles, canManageAcc
     return () => controller.abort();
   }, []);
 
-  useEffect(() => {
-    function escape(event) {
-      if (event.key === "Escape" && !pending && (!dirty || window.confirm("Discard unsaved page edits?"))) onClose();
-    }
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
-  }, [dirty, pending, onClose]);
 
   async function run(operation) {
     setPending(true);

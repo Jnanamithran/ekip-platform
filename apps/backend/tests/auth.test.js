@@ -562,6 +562,7 @@ describe('POST /ai/authorize-context', () => {
     expect(mockPrisma.document.findMany).toHaveBeenCalledWith({
       where: {
         id: { in: ['doc-1', 'doc-2'] },
+        source_acl_source_id: null,
         department: { workspace: { id: 'ws-1', org_id: 'org-1' } },
         department_id: { in: ['dept-1'] },
         OR: [

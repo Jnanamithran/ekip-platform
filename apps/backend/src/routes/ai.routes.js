@@ -8,6 +8,7 @@ const documentVersions = require('../controllers/documentVersions.controller');
 const documentImpact = require('../controllers/documentImpact.controller');
 const accessRequests = require('../controllers/accessRequests.controller');
 const conversations = require('../controllers/conversations.controller');
+const answerAccess = require('../controllers/answerAccess.controller');
 const teamAssistants = require('../controllers/teamAssistants.controller');
 const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
 const prompts = require('../controllers/prompts.controller');
@@ -65,6 +66,7 @@ router.post('/documents/:id/spreadsheet-query', requirePermission('documents:sea
 router.get('/index-scope', requirePermission('documents:search'), aiController.documentIndexScope);
 router.get('/documents/:id/related', requirePermission('documents:search'), queryLimiter, aiController.relatedDocuments);
 router.get('/documents/:id/versions', requirePermission('documents:search'), documentVersions.list);
+router.get('/documents/:id/citation-access', requirePermission('documents:search'), answerAccess.citation);
 router.get('/documents/:id/impact', requirePermission('documents:search'), documentImpact.read);
 router.patch(
   '/documents/:id/supersedes', requirePermission('documents:search'),
@@ -89,6 +91,7 @@ router.post('/sql/ask', requirePermission('data:query'), queryLimiter, aiControl
 router.post('/ask/progress', requirePermission('documents:search'), aiController.updateAskProgress);
 router.get('/ask/progress/:requestId', requirePermission('documents:search'), aiController.getAskProgress);
 router.get('/history', requireAnyPermission('documents:search', 'data:query'), aiController.listAnswerHistory);
+router.get('/history/:historyId/copy', requirePermission('documents:search'), answerAccess.copy);
 router.get('/conversations', requireAnyPermission('documents:search', 'data:query'), conversations.list);
 router.post('/conversations', requireAnyPermission('documents:search', 'data:query'), conversations.create);
 router.post('/conversations/:id/branches', requireAnyPermission('documents:search', 'data:query'), conversations.branch);

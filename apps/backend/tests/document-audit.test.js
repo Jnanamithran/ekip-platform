@@ -29,8 +29,8 @@ const { PrismaClient } = require('@prisma/client');
 const audit = require('../src/utils/audit');
 const { ingest, updateDocumentAccess } = require('../src/controllers/ai.controller');
 
-const { document } = PrismaClient.mock.results[0].value;
-const user = { user_id: 'user', org_id: 'org', role_id: 'role' };
+const { document } = PrismaClient.mock.results.at(-1).value;
+const user = { user_id: 'user', org_id: 'org', workspace_id: 'workspace', role_id: 'role' };
 
 beforeEach(() => {
   jest.clearAllMocks();

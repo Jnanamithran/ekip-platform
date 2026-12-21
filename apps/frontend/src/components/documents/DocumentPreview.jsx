@@ -1,10 +1,25 @@
-import { X } from "lucide-react";
-import ModalBackdrop from "../motion/ModalBackdrop";
 import { useEffect, useState } from "react";
 import { apiFetch, getExtractedDocumentPreview, getPdfPreview } from "../../lib/apiClient";
 import Button from "../ui/Button";
+import ModalBackdrop from "../motion/ModalBackdrop";
+import { X } from "lucide-react";
 
 export default function DocumentPreview({ documentId, filename, fileType, onClose }) {
+  return (
+    <ModalBackdrop onClose={onClose}>
+      <section aria-label="Document preview" className="flex h-[calc(100dvh-3rem)] w-full max-w-6xl flex-col overflow-hidden rounded-lg border border-line bg-surface">
+        <header className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
+          <h2 className="truncate font-mono text-sm">{filename}</h2>
+          <button type="button" className="grid size-9 shrink-0 place-items-center rounded-md hover:bg-subtle"
+            aria-label="Close document preview" onClick={onClose}><X size={17} /></button>
+        </header>
+        <DocumentPreviewContent documentId={documentId} filename={filename} fileType={fileType} />
+      </section>
+    </ModalBackdrop>
+  );
+}
+
+export function DocumentPreviewContent({ documentId, filename, fileType }) {
   const [preview, setPreview] = useState(null);
   const [follow, setFollow] = useState({});
   const isPdf = fileType?.toLowerCase() === "pdf";
@@ -35,14 +50,6 @@ export default function DocumentPreview({ documentId, filename, fileType, onClos
     };
   }, [documentId, isPdf]);
 
-  useEffect(() => {
-    function closeOnEscape(event) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
-
   async function followDocument() {
     setFollow({ id: documentId, pending: true });
     try {
@@ -58,39 +65,15 @@ export default function DocumentPreview({ documentId, filename, fileType, onClos
   }
 
   return (
-    <ModalBackdrop
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Document preview: ${filename}`}
-        className="flex h-[calc(100dvh-3rem)] w-full max-w-6xl flex-col overflow-hidden rounded-lg border border-line bg-surface"
-      >
-        <header className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
-          <div className="min-w-0">
-            <h2 className="truncate font-mono text-sm font-medium text-content">{filename}</h2>
-            <p className="text-xs uppercase text-muted">{fileType} preview</p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {(preview?.url || preview?.pages) && (
-              <Button size="sm" variant="secondary" onClick={followDocument}
-                disabled={follow.id === documentId && (follow.pending || follow.active)}>
-                {follow.id === documentId && follow.active ? "Following" : "Follow document"}
-              </Button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close document preview"
-              className="inline-flex size-8 items-center justify-center rounded-lg border border-line text-muted transition-colors hover:bg-subtle hover:text-content"
-            >
-              <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </div>
-        </header>
+    <section aria-label="Document preview" className="flex min-h-0 flex-1 flex-col">
+      {(preview?.url || preview?.pages) && (
+        <div className="border-b border-line px-4 py-2">
+          <Button size="sm" variant="secondary" onClick={followDocument}
+            disabled={follow.id === documentId && (follow.pending || follow.active)}>
+            {follow.id === documentId && follow.active ? "Following" : "Follow document"}
+          </Button>
+        </div>
+      )}
         {follow.id === documentId && follow.error && (
           <p role="alert" className="px-4 py-2 text-sm text-danger">{follow.error}</p>
         )}
@@ -138,7 +121,6 @@ export default function DocumentPreview({ documentId, filename, fileType, onClos
             Loading document preview…
           </p>
         )}
-      </section>
-    </ModalBackdrop>
+    </section>
   );
 }

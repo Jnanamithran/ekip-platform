@@ -2,17 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   ArrowUp,
-  ChevronDown,
-  Database,
-  FileText,
+  Ellipsis,
+  Share2,
   GitBranch,
   Loader2,
-  ShieldCheck,
   Sparkles,
   Square,
   Users,
 } from "lucide-react";
 import {
+  apiFetch,
   askQuestion,
   askSql,
   branchConversation,
@@ -39,7 +38,8 @@ import FadeIn from "../components/motion/FadeIn";
 import SqlAnswerResult from "../components/results/SqlAnswerResult";
 import Badge from "../components/ui/Badge";
 import StatusBanner from "../components/ui/StatusBanner";
-import Switch from "../components/ui/Switch";
+import ComposerControls from "../components/chat/ComposerControls";
+import { PopoverMenu } from "../components/ui/Dropdown";
 import ChatActionDialog from "../components/chat/ChatActionDialog";
 import { promptCommand } from "../lib/promptCommand";
 
@@ -105,7 +105,7 @@ const STARTER_PROMPTS = [
 
 export default function Ask() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user } = useAuth();
+  const { user, bootstrap } = useAuth();
   const canSearchDocuments = hasPermission(user, "documents:search");
   const canQueryData = hasPermission(user, "data:query");
 
@@ -116,7 +116,6 @@ export default function Ask() {
   const [sourceId, setSourceId] = useState("");
   const [loadingSources, setLoadingSources] = useState(canQueryData);
   const [sourceError, setSourceError] = useState("");
-  const [dbMenuOpen, setDbMenuOpen] = useState(false);
 
   const [history, setHistory] = useState([]);
   const [conversations, setConversations] = useState([]);
@@ -133,6 +132,9 @@ export default function Ask() {
   const [clearing, setClearing] = useState(false);
   const [pending, setPending] = useState(null);
   const [processingStage, setProcessingStage] = useState("");
+  const [projects, setProjects] = useState([]);
+  const [chatSettings, setChatSettings] = useState({});
+  const [chatMenu, setChatMenu] = useState(null);
 
   // Right-side Source Verification Drawer + optional full expand modals
   const [activeCitation, setActiveCitation] = useState(null);
@@ -143,27 +145,51 @@ export default function Ask() {
   const latestMessageRef = useRef(null);
   const activeConversationIdRef = useRef("");
   const textareaRef = useRef(null);
-  const dbMenuRef = useRef(null);
+  const pendingText = useRef(null);
+  const pendingBuffer = useRef("");
+  const scrollQueued = useRef(false);
   const activeRequestRef = useRef(null);
 
+  const activeConversation = conversations.find(({ id }) => id === conversationId);
+  const project = projects.find(({ id }) => id === activeConversation?.project_id);
+  const settings = chatSettings[conversationId] || { modelId: "", internal: true, web: false, thinking: false, scope: {} };
+  const models = bootstrap?.availableModels || [];
+  const effectiveModel = models.find(({ id }) => id === (settings.modelId || project?.default_model_id || bootstrap?.preferences.defaultModelId)) ||
+    models.find(({ isDefault }) => isDefault) || models.find(({ modelId }) => modelId === user.chat_model);
+  const webAllowed = Boolean(bootstrap?.capabilities.webSearchWithLocalModel ||
+    (bootstrap?.capabilities.webSearchForExternalModels && effectiveModel?.external &&
+      ["OPENAI", "GEMINI", "ANTHROPIC"].includes(effectiveModel.providerType)));
+  const accessKey = [user.workspace_id, user.role_id, ...(user.permissions || [])].join(":");
+  const autoScroll = bootstrap?.preferences.autoScroll !== false;
+
+  function updateSettings(changes) {
+    if (changes.internal === false && sourceId === "auto") setSourceId("");
+    setChatSettings((current) => ({ ...current, [conversationId]: { ...settings, ...changes } }));
+  }
+  function setMode(mode) {
+    setResearch(mode === "research");
+    setVerifyClaim(false);
+    setSourceId(mode === "auto" ? "auto" : mode === "sql" ? dataSources[0]?.id || "" : "");
+  }
   const autoRoute = sourceId === "auto";
   const database = canQueryData
     ? autoRoute
       ? dataSources[0]
       : dataSources.find(({ id }) => id === sourceId)
     : undefined;
-  const canSubmit =
+  const canSend =
     !pending &&
     !clearing &&
     !historyLoading &&
     Boolean(
-      query.trim() &&
-        conversationId &&
+      conversationId &&
         !(branchSourceTurnId && database) &&
         (autoRoute
           ? canSearchDocuments && canQueryData && database
           : database || (canSearchDocuments && !sourceId))
     );
+
+  const canSubmit = canSend && Boolean(query.trim());
 
   const slashCommands = useMemo(() => {
     if (!/^\/[^\s]*$/.test(query)) return [];
@@ -182,17 +208,6 @@ export default function Ask() {
   useEffect(() => {
     window.dispatchEvent(new CustomEvent("ekip:threads", { detail: { conversations, conversationId } }));
   }, [conversations, conversationId]);
-
-  useEffect(() => {
-    if (!dbMenuOpen) return undefined;
-    function close(event) {
-      if (dbMenuRef.current && !dbMenuRef.current.contains(event.target)) {
-        setDbMenuOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [dbMenuOpen]);
 
   function updateQuery(value) {
     setQuery(value);
@@ -224,13 +239,6 @@ export default function Ask() {
       try {
         const result = await getConversations();
         let owned = result.conversations;
-        const empty = owned.filter((item) => item._count?.answers === 0);
-        const staleEmpty = empty.slice(1);
-        if (staleEmpty.length) {
-          await Promise.all(staleEmpty.map(({ id }) => deleteConversation(id)));
-          const keepId = empty[0]?.id;
-          owned = owned.filter((item) => item._count?.answers !== 0 || item.id === keepId);
-        }
         if (!owned.length) {
           const created = await createConversation();
           owned = [created.conversation];
@@ -254,7 +262,7 @@ export default function Ask() {
     return () => {
       active = false;
     };
-  }, [canSearchDocuments]);
+  }, [canSearchDocuments, accessKey]);
 
   useEffect(() => {
     let active = true;
@@ -291,10 +299,10 @@ export default function Ask() {
   useEffect(() => loadDataSources(), [loadDataSources]);
 
   useEffect(() => {
-    if (!historyLoading) {
+    if (!historyLoading && autoScroll) {
       latestMessageRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
-  }, [history.length, historyLoading, pending]);
+  }, [history.length, historyLoading, pending, autoScroll]);
 
   useEffect(() => () => {
     activeRequestRef.current?.controller.abort();
@@ -330,9 +338,10 @@ export default function Ask() {
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
-  async function runQuery() {
-    if (!canSubmit) return;
-    const question = { id: crypto.randomUUID(), query: query.trim() };
+  async function runQuery(repeat) {
+    const questionText = (repeat ?? query).trim();
+    if (!canSend || !questionText) return;
+    const question = { id: crypto.randomUUID(), query: questionText };
     const sourceTurnId = branchSourceTurnId;
     const activeConversation = conversations.find(({ id }) => id === conversationId);
     const hadDefaultTitle =
@@ -375,23 +384,37 @@ export default function Ask() {
     setQuery("");
 
     let targetConversationId = conversationId;
+    pendingBuffer.current = "";
+    const steps = [];
+    const wireScope = Object.fromEntries(Object.entries(settings.scope).filter(([, value]) =>
+      Array.isArray(value) ? value.length > 0 : Boolean(value)));
     const streamOptions = {
+      ...(bootstrap && { settings: {
+        modelId: settings.modelId || undefined, internalSearch: settings.internal,
+        webSearchEnabled: webAllowed && settings.web, thinking: settings.thinking,
+        sourceScope: wireScope,
+      } }),
       signal: controller.signal,
       research: research && !database,
       onEvent(kind, data) {
         if (controller.signal.aborted) return;
         if (kind === "progress") {
-          setProcessingStage({
-            searching: "Searching your documents",
-            research_plan: "Planning the research",
-            research_search: "Searching a follow-up question",
-            reranking: "Ranking relevant passages",
-            generating: "Writing your answer",
-          }[data] || "Searching your documents");
+          const label = ({
+            searching: "Searched permitted documents", reranking: "Ranked relevant passages",
+            generating: "Generated answer", research_plan: "Planned research", research_search: "Searched a research step",
+          })[data] || "Checked documents";
+          if (!steps.includes(label)) steps.push(label);
+          setProcessingStage(label);
         } else if (kind === "token") {
-          setPending((current) => current?.id === question.id
-            ? { ...current, partial: (current.partial || "") + data }
-            : current);
+          pendingBuffer.current += data;
+          if (pendingText.current) pendingText.current.textContent += data;
+          if (autoScroll && !scrollQueued.current) {
+            scrollQueued.current = true;
+            requestAnimationFrame(() => {
+              scrollQueued.current = false;
+              latestMessageRef.current?.scrollIntoView({ block: "end" });
+            });
+          }
         }
       },
     };
@@ -438,7 +461,7 @@ export default function Ask() {
           const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim, streamOptions);
           if (controller.signal.aborted) return;
           answerSaved = true;
-          appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result });
+          appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result: { ...result, steps } });
         } else if (route === "sql") {
           const sqlResult = await askSql(question.query, database.id, targetConversationId, {
             signal: controller.signal,
@@ -468,7 +491,7 @@ export default function Ask() {
             mixedResult: {
               documents:
                 documents.status === "fulfilled"
-                  ? documents.value
+                  ? { ...documents.value, steps }
                   : { error: documents.reason?.message || "Document search failed." },
               sql:
                 sql.status === "fulfilled"
@@ -494,7 +517,7 @@ export default function Ask() {
         const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim, streamOptions);
         if (controller.signal.aborted) return;
         answerSaved = true;
-        appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result });
+        appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result: { ...result, steps } });
       }
     } catch (err) {
       if (controller.signal.aborted || err?.name === "AbortError") {
@@ -624,7 +647,7 @@ export default function Ask() {
     [clearing, conversationId, conversations, drafts, query]
   );
 
-  const newConversation = useCallback(async () => {
+  const newConversation = useCallback(async (projectId) => {
     if (clearing) return;
     if (activeRequestRef.current) {
       activeRequestRef.current.controller.abort();
@@ -632,7 +655,7 @@ export default function Ask() {
       setPending(null);
     }
     const current = conversations.find(({ id }) => id === conversationId);
-    if (!pending && current && history.length === 0 && !query.trim() && current._count?.answers === 0) {
+    if (!projectId && !pending && current && history.length === 0 && !query.trim() && current._count?.answers === 0) {
       setBranchSourceTurnId("");
       setHistory([]);
       setActiveCitation(null);
@@ -644,6 +667,12 @@ export default function Ask() {
     setActiveCitation(null);
     try {
       const created = await createConversation();
+      if (projectId) {
+        await apiFetch("/api/projects/conversations/" + encodeURIComponent(created.conversation.id), {
+          method: "PATCH", body: JSON.stringify({ project_id: projectId }),
+        });
+        created.conversation.project_id = projectId;
+      }
       setConversations((items) => [{ ...created.conversation, _count: { answers: 0 } }, ...items]);
       if (conversationId) setDrafts((items) => ({ ...items, [conversationId]: query }));
       activeConversationIdRef.current = created.conversation.id;
@@ -747,24 +776,29 @@ export default function Ask() {
   useEffect(() => {
     const requested = searchParams.get("thread");
     const startNew = searchParams.get("new");
-    if (startNew) {
+    const scopeDoc = searchParams.get("scopeDoc");
+    if (scopeDoc && conversationId) {
+      setChatSettings((current) => ({ ...current, [conversationId]: {
+        modelId: "", web: false, thinking: false, ...current[conversationId], internal: true,
+        scope: { documentIds: [scopeDoc] },
+      } }));
       setSearchParams({}, { replace: true });
-      newConversation();
+    } else if (startNew && !historyLoading) {
+      setSearchParams({}, { replace: true });
+      newConversation(searchParams.get("project"));
     } else if (requested && conversations.some(({ id }) => id === requested) && requested !== conversationId) {
       setSearchParams({}, { replace: true });
       openConversation(requested);
     }
-  }, [searchParams, conversations, conversationId, setSearchParams, newConversation, openConversation]);
+  }, [searchParams, conversations, conversationId, setSearchParams, newConversation, openConversation, historyLoading]);
 
   useEffect(() => {
     function onShortcut(event) {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) {
         if (preview || textPreview || visualPreview) {
           setPreview(null);
           setTextPreview(null);
           setVisualPreview(null);
-        } else if (dbMenuOpen) {
-          setDbMenuOpen(false);
         } else if (activeCitation) {
           setActiveCitation(null);
         }
@@ -772,7 +806,7 @@ export default function Ask() {
     }
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
-  }, [activeCitation, dbMenuOpen, preview, textPreview, visualPreview]);
+  }, [activeCitation, preview, textPreview, visualPreview]);
 
   useEffect(() => {
     function onThreadAction(event) {
@@ -784,16 +818,64 @@ export default function Ask() {
     return () => window.removeEventListener("ekip:thread-action", onThreadAction);
   }, [newConversation, startChatAction]);
 
-  function openSourceVerification(source, index, allSources) {
-    setActiveCitation({ source, index, allSources });
+  function openSourceVerification(source, index, allSources, answerId) {
+    setActiveCitation({ source, index, allSources, answerId });
   }
 
-  const activeConversation = conversations.find(({ id }) => id === conversationId);
+  useEffect(() => {
+    const refresh = () => {
+      apiFetch("/api/projects").then((data) => setProjects(data.projects)).catch(() => {});
+    };
+    const sync = () => {
+      refresh();
+      getConversations().then(({ conversations: updated }) => {
+        setConversations((previous) => [...updated, ...previous.filter((thread) => thread.shared)]);
+        if (conversationId && !updated.some(({ id }) => id === conversationId) && !activeConversation?.shared) newConversation();
+      }).catch(() => {});
+    };
+    window.addEventListener("ekip:threads-refresh", sync);
+    return () => window.removeEventListener("ekip:threads-refresh", sync);
+  }, [conversationId, newConversation, activeConversation?.shared]);
+
+  useEffect(() => {
+    apiFetch("/api/projects").then((data) => setProjects(data.projects)).catch(() => {});
+  }, [user.workspace_id]);
+
+  async function exportActive() {
+    try {
+      const saved = activeConversation?.shared ? await getSharedConversation(conversationId) : await getAnswerHistory(conversationId);
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(new Blob([JSON.stringify(saved, null, 2)], { type: "application/json" }));
+      link.href = url;
+      link.download = "ekip-chat.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) { setNotice(failure.message); }
+  }
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Main Chat Column */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {activeConversation && <div className="flex min-h-11 items-center justify-between gap-3 border-b border-line px-4">
+          <div className="min-w-0 truncate text-sm"><span className="text-muted">{project ? project.name + " / " : ""}</span>{activeConversation.title}</div>
+          <div className="flex items-center gap-2">
+            {!activeConversation.shared && <button type="button" title="Share" aria-label="Share chat"
+              className="flex min-h-9 items-center gap-2 rounded-lg px-2 hover:bg-subtle"
+              onClick={() => startChatAction("share", activeConversation)}><Share2 size={15} /> <span className="hidden sm:inline">Share</span></button>}
+            <button type="button" aria-label="Chat actions" className="inline-flex size-9 items-center justify-center rounded-lg hover:bg-subtle"
+              onClick={(event) => setChatMenu(event.currentTarget)}><Ellipsis size={18} /></button>
+            {chatMenu && <PopoverMenu label="Chat actions" anchor={chatMenu} onClose={() => setChatMenu(null)} items={[
+              { label: "Export", run: exportActive },
+              { label: "View sources", disabled: !history.some((item) => item.result?.sources?.length), run: () => {
+                const message = history.findLast((item) => item.result?.sources?.length);
+                const sources = message?.result.sources;
+                if (sources?.length) openSourceVerification(sources[0], sources[0].source_num || 1, sources, message.id);
+              } },
+              ...(!activeConversation.shared ? [{ label: "Delete", run: () => startChatAction("delete", activeConversation) }] : []),
+            ]} />}
+          </div>
+        </div>}
         {/* Scrollable Messages */}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
@@ -836,13 +918,13 @@ export default function Ask() {
                 <div className="mb-4 grid size-10 place-items-center rounded-xl border border-line bg-surface text-content shadow-xs">
                   <Sparkles className="size-4" strokeWidth={1.75} aria-hidden="true" />
                 </div>
-                <h1 className="font-display text-xl font-semibold tracking-tight text-content">
+                <h1 className="font-display text-[30px] font-semibold tracking-tight text-content">
                   What would you like to know?
                 </h1>
                 <p className="mt-1.5 text-sm text-secondary">
-                  Search your company knowledge base or query connected PostgreSQL sources.
+                  Search your organization?s knowledge.
                 </p>
-                <div className="mt-6 flex flex-wrap justify-center gap-2">
+                {searchParams.get("demo") === "1" && <div className="mt-6 flex flex-wrap justify-center gap-2">
                   {STARTER_PROMPTS.map((starter) => (
                     <button
                       key={starter}
@@ -856,7 +938,7 @@ export default function Ask() {
                       {starter}
                     </button>
                   ))}
-                </div>
+                </div>}
               </div>
             )}
 
@@ -865,7 +947,7 @@ export default function Ask() {
               return (
                 <FadeIn key={entry.id} className="flex min-w-0 flex-col gap-3">
                   {/* User Message Bubble */}
-                  <div className="max-w-[85%] self-end rounded-xl border border-line bg-surface px-4 py-3">
+                  <div className="max-w-[85%] self-end rounded-xl bg-subtle px-4 py-3">
                     <div className="mb-1 flex items-center justify-between gap-3">
                       <span className="font-mono text-[10px] uppercase tracking-wider text-muted">
                         {entry.sourceName ??
@@ -910,6 +992,7 @@ export default function Ask() {
                           tone="error"
                           title="Document search failed"
                           message={entry.mixedResult.documents.error}
+                          onRetry={!pending && !activeConversation?.shared ? () => runQuery(entry.query) : undefined}
                         />
                       ) : (
                         <AnswerResult
@@ -932,24 +1015,28 @@ export default function Ask() {
                           tone="error"
                           title="Database query failed"
                           message={entry.mixedResult.sql.error}
+                          onRetry={!pending && !activeConversation?.shared ? () => runQuery(entry.query) : undefined}
                         />
                       ) : (
                         <SqlAnswerResult result={entry.mixedResult.sql} />
                       )}
                     </div>
                   ) : entry.result.error ? (
-                    <StatusBanner tone="error" message={entry.result.error} />
+                    <StatusBanner tone="error" message={entry.result.error}
+                      onRetry={!pending && !activeConversation?.shared ? () => runQuery(entry.query) : undefined} />
                   ) : (
                     <AnswerResult
                       result={entry.result}
                       historyId={entry.id}
+                      showSteps={bootstrap?.preferences.showReasoningSteps !== false}
+                      onRegenerate={!activeConversation?.shared && !pending ? () => runQuery(entry.query) : undefined}
                       rating={entry.rating}
                       selectedSourceId={activeCitation?.source?.id}
                       onAskSuggestion={(suggestion) => {
                         updateQuery(suggestion);
                         textareaRef.current?.focus();
                       }}
-                      onSelectSource={openSourceVerification}
+                      onSelectSource={(source, index, sources) => openSourceVerification(source, index, sources, entry.id)}
                       onPreview={(documentId, filename, page, versionNumber) => {
                         setPreview({ documentId, filename, page, versionNumber });
                       }}
@@ -987,11 +1074,10 @@ export default function Ask() {
                   <Loader2 className="size-3.5 animate-spin text-accent" strokeWidth={2} aria-hidden="true" />
                   <span>{pending.database && !pending.autoRoute ? "Running SQL query…" : processingStage}</span>
                 </div>
-                {pending.partial && (
-                  <div className="prose-response whitespace-pre-wrap wrap-anywhere text-content">
-                    {pending.partial}
-                  </div>
-                )}
+                <div ref={(element) => {
+                  pendingText.current = element;
+                  if (element) element.textContent = pendingBuffer.current;
+                }} className="prose-response whitespace-pre-wrap wrap-anywhere text-content" />
               </FadeIn>
             )}
 
@@ -1000,7 +1086,7 @@ export default function Ask() {
         </div>
 
         {/* Unified Command Composer */}
-        <div className="shrink-0 border-t border-line bg-background/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:px-6 lg:px-8">
+        <div className="shrink-0 border-t border-line bg-background px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:px-8">
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
             {sourceError && (
               <StatusBanner
@@ -1011,6 +1097,10 @@ export default function Ask() {
               />
             )}
 
+            {effectiveModel?.external && <p className="text-xs text-secondary">
+              {settings.internal && effectiveModel.allowRestrictedDocs ? "Internal excerpts leave the local network."
+                : settings.internal ? "Turn off Internal Search to use this external model." : "This request leaves the local network."}
+            </p>}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1081,125 +1171,11 @@ export default function Ask() {
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Segmented Mode Pills */}
-                  <div
-                    role="group"
-                    aria-label="Search mode"
-                    className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-rail p-0.5"
-                  >
-                    {canSearchDocuments && canQueryData && dataSources.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={Boolean(pending)}
-                        onClick={() => setSourceId("auto")}
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                          autoRoute
-                            ? "bg-surface text-content shadow-xs"
-                            : "text-muted hover:text-content"
-                        }`}
-                      >
-                        <Sparkles className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                        Auto
-                      </button>
-                    )}
-                    {canSearchDocuments && (
-                      <button
-                        type="button"
-                        disabled={Boolean(pending)}
-                        onClick={() => setSourceId("")}
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                          !sourceId
-                            ? "bg-surface text-content shadow-xs"
-                            : "text-muted hover:text-content"
-                        }`}
-                      >
-                        <FileText className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                        Documents
-                      </button>
-                    )}
-                    {canQueryData && (
-                      <button
-                        type="button"
-                        disabled={Boolean(pending) || !dataSources.length}
-                        title={
-                          dataSources[0]?.name ||
-                          (loadingSources ? "Loading databases…" : "No database connected")
-                        }
-                        onClick={() => setSourceId(dataSources[0]?.id || "")}
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-45 ${
-                          database && !autoRoute
-                            ? "bg-surface text-content shadow-xs"
-                            : "text-muted hover:text-content"
-                        }`}
-                      >
-                        <Database className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                        SQL
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Database Selector Popover */}
-                  {database && dataSources.length > 1 && (
-                    <div ref={dbMenuRef} className="relative">
-                      <button
-                        type="button"
-                        aria-expanded={dbMenuOpen}
-                        onClick={() => setDbMenuOpen((open) => !open)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-line bg-rail px-2.5 py-1 text-xs font-medium text-secondary transition-colors hover:border-control hover:text-content"
-                      >
-                        <span className="max-w-32 truncate">{database.name}</span>
-                        <ChevronDown className="size-3.5 text-muted" strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                      {dbMenuOpen && (
-                        <div className="absolute bottom-[calc(100%+6px)] left-0 z-30 min-w-44 rounded-lg border border-line bg-surface p-1 shadow-xl">
-                          {dataSources.map((source) => (
-                            <button
-                              key={source.id}
-                              type="button"
-                              onClick={() => {
-                                setSourceId(source.id);
-                                setDbMenuOpen(false);
-                              }}
-                              className={`block w-full truncate rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                                source.id === database.id
-                                  ? "bg-subtle font-medium text-content"
-                                  : "text-secondary hover:bg-subtle hover:text-content"
-                              }`}
-                            >
-                              {source.name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Verify Claim Toggle */}
-                  {canSearchDocuments && (!database || autoRoute) && (
-                    <Switch
-                      checked={verifyClaim}
-                      onChange={(checked) => {
-                        if (checked) setResearch(false);
-                        setVerifyClaim(checked);
-                      }}
-                      label="Verify claim"
-                      icon={ShieldCheck}
-                    />
-                  )}
-                  {canSearchDocuments && !database && (
-                    <Switch
-                      checked={research}
-                      onChange={(checked) => {
-                        if (checked) setVerifyClaim(false);
-                        setResearch(checked);
-                      }}
-                      label="Deep Research"
-                      icon={Sparkles}
-                    />
-                  )}
-                </div>
-
+                <ComposerControls state={settings} update={updateSettings} model={effectiveModel}
+                  mode={autoRoute ? "auto" : database ? "sql" : research ? "research" : "documents"} setMode={setMode}
+                  canSearchDocuments={canSearchDocuments} dataSources={dataSources} database={database}
+                  sourceId={sourceId} setSourceId={setSourceId} pending={Boolean(pending)} verifyClaim={verifyClaim}
+                  toggleClaim={(checked) => { setVerifyClaim(checked); if (checked) setResearch(false); }} />
                 <div className="flex items-center gap-2">
                   {canSearchDocuments && canQueryData && !sourceError && dataSources.length === 0 && loadingSources && (
                     <span role="status" className="text-[11px] text-muted">
@@ -1222,7 +1198,7 @@ export default function Ask() {
                       type="submit"
                       aria-label="Send question"
                       disabled={!canSubmit}
-                      className="inline-flex size-8 items-center justify-center rounded-lg bg-[var(--cta-bg)] text-[var(--cta-text)] transition-colors enabled:hover:bg-[var(--cta-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+                      className="inline-flex size-9 items-center justify-center rounded-full bg-[var(--cta-bg)] text-[var(--cta-text)] transition-colors enabled:hover:bg-[var(--cta-hover)] disabled:cursor-not-allowed disabled:opacity-35"
                     >
                       <ArrowUp className="size-4" strokeWidth={2} aria-hidden="true" />
                     </button>

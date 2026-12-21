@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download } from "lucide-react";
+import { ClipboardCheck, Download, ShieldAlert } from "lucide-react";
 import PageTransition from "../components/motion/PageTransition";
 import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
@@ -107,7 +107,11 @@ export default function EvaluationCandidates({ embedded = false }) {
 
   const content = (
     <div className="page-stack max-w-5xl">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div
+        className={`flex flex-wrap items-start justify-between gap-4 ${
+          !embedded ? "border-b border-line pb-4" : ""
+        }`}
+      >
         {!embedded ? (
           <div className="page-heading">
             <h1 className="text-2xl font-semibold tracking-tight text-content">
@@ -128,9 +132,33 @@ export default function EvaluationCandidates({ embedded = false }) {
         </Button>
       </div>
 
-      <p className="text-xs text-muted">
-        Review notes omit the original question, answer, sources, and submitter identity. Approved exports contain only the synthetic case entered here.
-      </p>
+      <div className="flex items-start gap-2.5 rounded-xl border border-line bg-rail px-4 py-3 text-xs leading-relaxed text-secondary">
+        <ShieldAlert className="mt-0.5 size-4 shrink-0 text-muted" strokeWidth={1.75} aria-hidden="true" />
+        <p>
+          Review notes omit the original question, answer, sources, and submitter identity. Approved exports contain only the synthetic case entered here.
+        </p>
+      </div>
+
+      {!loading && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Card className="p-4">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+              Pending review
+            </p>
+            <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-content">
+              {candidates.length}
+            </p>
+          </Card>
+          <Card className="p-4">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">
+              Export format
+            </p>
+            <p className="mt-1.5 font-mono text-sm font-medium text-content">
+              feedback-questions.json
+            </p>
+          </Card>
+        </div>
+      )}
 
       {error && (
         <StatusBanner
@@ -143,98 +171,112 @@ export default function EvaluationCandidates({ embedded = false }) {
       {notice && (
         <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />
       )}
-      {loading && <p role="status" className="text-sm text-muted">Loading candidates…</p>}
+      {loading && (
+        <Card className="p-6 text-sm text-muted" role="status">
+          Loading candidates…
+        </Card>
+      )}
       {!loading && !candidates.length && (
-        <Card className="p-5 text-sm text-muted">No pending feedback candidates.</Card>
+        <Card className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+          <span className="flex size-10 items-center justify-center rounded-full border border-line bg-rail text-muted">
+            <ClipboardCheck className="size-5" strokeWidth={1.5} aria-hidden="true" />
+          </span>
+          <p className="text-sm font-medium text-content">No pending feedback candidates.</p>
+          <p className="max-w-sm text-xs text-muted">
+            Opted-in feedback items submitted from Ask will appear here for synthetic review.
+          </p>
+        </Card>
       )}
       {candidates.map((candidate) => {
         const draft = drafts[candidate.id] || { ...blank };
         const answerable = draft.category === "answerable";
         return (
-          <Card key={candidate.id} className="flex flex-col gap-4 p-5">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
+          <Card key={candidate.id} className="overflow-hidden">
+            <div className="border-b border-line bg-rail px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <Badge tone="neutral">{candidate.reason}</Badge>
                 <span className="font-mono text-[11px] text-muted">
                   Submitted {new Date(candidate.created_at).toLocaleString()}
                 </span>
               </div>
-              <p className="mt-2 whitespace-pre-wrap text-sm text-content">
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-content">
                 {candidate.correction || "No correction provided."}
               </p>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary sm:col-span-2">
-                Synthetic question
-                <textarea
-                  className="form-control"
-                  rows={2}
-                  maxLength={500}
-                  value={draft.question}
-                  onChange={(event) => edit(candidate.id, "question", event.target.value)}
-                />
-              </label>
-              <Select
-                label="Case type"
-                value={draft.category}
-                onChange={(event) => edit(candidate.id, "category", event.target.value)}
-              >
-                <option value="answerable">Answerable</option>
-                <option value="unanswerable">Unanswerable</option>
-                <option value="conflicting">Conflicting sources</option>
-              </Select>
-              <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
-                {answerable ? "Expected answer" : "Expected behavior"}
-                <textarea
-                  className="form-control"
-                  rows={2}
-                  maxLength={1000}
-                  value={answerable ? draft.expectedAnswer : draft.expectedBehavior}
-                  onChange={(event) =>
-                    edit(
-                      candidate.id,
-                      answerable ? "expectedAnswer" : "expectedBehavior",
-                      event.target.value
-                    )
-                  }
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
-                Synthetic document slugs, comma separated
-                <input
-                  className="form-control"
-                  value={draft.gold}
-                  onChange={(event) => edit(candidate.id, "gold", event.target.value)}
-                  placeholder="policy-sample"
-                />
-              </label>
-              <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
-                Evidence phrases, comma separated
-                <input
-                  className="form-control"
-                  value={draft.evidence}
-                  onChange={(event) => edit(candidate.id, "evidence", event.target.value)}
-                />
-              </label>
-            </div>
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                size="sm"
-                disabled={busyId === candidate.id}
-                onClick={() => decide(candidate.id, "approve")}
-              >
-                Approve synthetic case
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={busyId === candidate.id}
-                onClick={() => decide(candidate.id, "reject")}
-              >
-                Reject feedback
-              </Button>
+            <div className="flex flex-col gap-4 p-5">
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary sm:col-span-2">
+                  Synthetic question
+                  <textarea
+                    className="form-control min-h-18 resize-y"
+                    rows={2}
+                    maxLength={500}
+                    value={draft.question}
+                    onChange={(event) => edit(candidate.id, "question", event.target.value)}
+                  />
+                </label>
+                <Select
+                  label="Case type"
+                  value={draft.category}
+                  onChange={(event) => edit(candidate.id, "category", event.target.value)}
+                >
+                  <option value="answerable">Answerable</option>
+                  <option value="unanswerable">Unanswerable</option>
+                  <option value="conflicting">Conflicting sources</option>
+                </Select>
+                <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
+                  {answerable ? "Expected answer" : "Expected behavior"}
+                  <textarea
+                    className="form-control min-h-18 resize-y"
+                    rows={2}
+                    maxLength={1000}
+                    value={answerable ? draft.expectedAnswer : draft.expectedBehavior}
+                    onChange={(event) =>
+                      edit(
+                        candidate.id,
+                        answerable ? "expectedAnswer" : "expectedBehavior",
+                        event.target.value
+                      )
+                    }
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
+                  Synthetic document slugs, comma separated
+                  <input
+                    className="form-control"
+                    value={draft.gold}
+                    onChange={(event) => edit(candidate.id, "gold", event.target.value)}
+                    placeholder="policy-sample"
+                  />
+                </label>
+                <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
+                  Evidence phrases, comma separated
+                  <input
+                    className="form-control"
+                    value={draft.evidence}
+                    onChange={(event) => edit(candidate.id, "evidence", event.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-2 border-t border-line pt-4">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busyId === candidate.id}
+                  onClick={() => decide(candidate.id, "approve")}
+                >
+                  Approve synthetic case
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={busyId === candidate.id}
+                  onClick={() => decide(candidate.id, "reject")}
+                >
+                  Reject feedback
+                </Button>
+              </div>
             </div>
           </Card>
         );

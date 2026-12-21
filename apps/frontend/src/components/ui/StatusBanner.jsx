@@ -2,25 +2,25 @@ import { AlertCircle, AlertTriangle, CheckCircle2, Info, RotateCw, X } from "luc
 
 const TONES = {
   error: {
-    box: "border-red-500/20 bg-red-500/10 text-content",
+    box: "border-danger/20 bg-danger/10 text-content",
     icon: "text-danger",
     Icon: AlertCircle,
     role: "alert",
   },
   warning: {
-    box: "border-amber-500/25 bg-amber-500/10 text-content",
+    box: "border-warning/25 bg-warning/10 text-content",
     icon: "text-warning",
     Icon: AlertTriangle,
     role: "status",
   },
   success: {
-    box: "border-emerald-500/20 bg-emerald-500/10 text-content",
+    box: "border-success/20 bg-success/10 text-content",
     icon: "text-success",
     Icon: CheckCircle2,
     role: "status",
   },
   info: {
-    box: "border-line bg-surface text-secondary",
+    box: "border-accent/20 bg-accent-subtle text-content",
     icon: "text-accent",
     Icon: Info,
     role: "status",

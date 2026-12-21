@@ -5,14 +5,16 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>EKIP</title>
-    <meta name="color-scheme" content="dark light" />
+    <meta name="color-scheme" content="light dark" />
     <script>
       {
-        let theme;
-        try { theme = localStorage.getItem('ekip-theme'); } catch {}
-        const dark = theme !== 'light';
-        document.documentElement.classList.toggle('dark', dark);
-        document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+        let theme = 'light';
+        try { theme = localStorage.getItem('ekip-theme') || 'light'; } catch {}
+        const resolved = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+          ? 'dark' : 'light';
+        document.documentElement.dataset.theme = resolved;
+        document.documentElement.classList.toggle('dark', resolved === 'dark');
+        document.documentElement.style.colorScheme = resolved;
       }
     </script>
   </head>

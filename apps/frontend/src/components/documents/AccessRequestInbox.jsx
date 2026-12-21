@@ -21,11 +21,6 @@ export default function AccessRequestInbox({ onClose }) {
     return () => controller.abort();
   }, []);
 
-  useEffect(() => {
-    const escape = (event) => { if (event.key === "Escape" && !pending) onClose(); };
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
-  }, [onClose, pending]);
 
   async function decide(id, action) {
     setPending(true);

@@ -46,14 +46,6 @@ export default function KnowledgeNotifications() {
     };
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const close = (event) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [open]);
 
   async function change(path, options, after) {
     setPending(true);

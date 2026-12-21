@@ -52,11 +52,6 @@ export default function PromptLibrary() {
 
   useEffect(() => {
     if (!deleteTarget) return undefined;
-    function onKeyDown(event) {
-      if (event.key === "Escape") setDeleteTarget(null);
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
   }, [deleteTarget]);
 
   function edit(prompt) {
@@ -238,7 +233,7 @@ export default function PromptLibrary() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-prompt-title"
-            className="w-[min(28rem,calc(100%-2rem))] rounded-xl border border-line bg-surface p-5 text-content shadow-2xl"
+            className="w-[min(28rem,calc(100%-2rem))] rounded-xl border border-line bg-surface p-5 text-content shadow-(--menu-shadow)"
           >
             <form
               className="flex flex-col gap-4"

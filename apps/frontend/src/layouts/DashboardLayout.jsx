@@ -4,9 +4,10 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/AuthContext";
 import { ADMIN_TABS, hasPermission } from "../lib/nav";
 import KnowledgeNotifications from "../components/documents/KnowledgeNotifications";
-import ThemeToggle from "../components/ui/ThemeToggle";
+import Onboarding from "../components/account/Preferences";
 import DashboardSidebar from "./DashboardSidebar";
 import CommandPalette from "../components/ui/CommandPalette";
+import StatusBanner from "../components/ui/StatusBanner";
 
 const ROUTE_TITLES = {
   "/app/ask": "Ask",
@@ -18,7 +19,7 @@ const ROUTE_TITLES = {
   "/app/playground": "RAG Playground",
   "/app/permission-simulator": "Permission Simulator",
   "/app/settings": "Settings",
-  "/app/account": "Account",
+  "/app/account": "Account & Preferences",
 };
 
 function getBreadcrumb(pathname, search) {
@@ -26,10 +27,10 @@ function getBreadcrumb(pathname, search) {
     const params = new URLSearchParams(search);
     const tabId = params.get("tab");
     const tab = ADMIN_TABS.find((t) => t.id === tabId);
-    return tab ? ["Admin Console", tab.label] : ["Admin Console"];
+    return tab ? ["Admin Panel", tab.label] : ["Admin Panel"];
   }
   const adminTab = ADMIN_TABS.find((t) => pathname.startsWith(t.path));
-  if (adminTab) return ["Admin Console", adminTab.label];
+  if (adminTab) return ["Admin Panel", adminTab.label];
 
   const exact = ROUTE_TITLES[pathname];
   if (exact) return [exact];
@@ -39,7 +40,7 @@ function getBreadcrumb(pathname, search) {
 }
 
 export default function DashboardLayout() {
-  const { user, logout } = useAuth();
+  const { user, logout, bootstrapError, revalidate } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -97,10 +98,13 @@ export default function DashboardLayout() {
           <div className="flex items-center gap-2">
             {hasPermission(user, "documents:search") && <KnowledgeNotifications />}
             <CommandPalette user={user} />
-            <ThemeToggle />
           </div>
         </header>
 
+        {bootstrapError && <div className="px-4 pt-3">
+          <StatusBanner tone="error" title="Workspace settings could not load" message={bootstrapError}
+            onRetry={() => revalidate().catch(() => {})} />
+        </div>}
         <main
           className={
             isAskView
@@ -111,6 +115,7 @@ export default function DashboardLayout() {
           <Outlet />
         </main>
       </div>
+      <Onboarding />
     </div>
   );
 }

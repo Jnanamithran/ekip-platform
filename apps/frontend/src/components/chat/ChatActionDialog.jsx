@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { X } from "lucide-react";
 import ModalBackdrop from "../motion/ModalBackdrop";
 import Button from "../ui/Button";
@@ -15,14 +15,6 @@ export default function ChatActionDialog({ action, busy, error, onClose, onSubmi
   const type = action?.type;
   const copy = type ? COPY[type] : null;
 
-  useEffect(() => {
-    if (!action) return undefined;
-    function onKeyDown(event) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [action, onClose]);
 
   if (!action || !copy) return null;
 
@@ -36,7 +28,7 @@ export default function ChatActionDialog({ action, busy, error, onClose, onSubmi
         role="dialog"
         aria-modal="true"
         aria-labelledby="chat-action-title"
-        className="w-[min(28rem,calc(100%-2rem))] overflow-hidden rounded-xl border border-line bg-surface text-content shadow-2xl"
+        className="w-[min(28rem,calc(100%-2rem))] overflow-hidden rounded-xl border border-line bg-surface text-content shadow-(--menu-shadow)"
       >
         <form
           className="flex flex-col gap-4 p-5"

@@ -11,9 +11,9 @@ export function RoleBadge({ role, className = "" }) {
 const TONES = {
   neutral: "border-line bg-subtle text-secondary",
   accent: "border-hero/25 bg-hero-tint text-hero-text",
-  success: "border-emerald-500/20 bg-success-subtle text-success",
-  warning: "border-amber-500/20 bg-warning-subtle text-warning",
-  danger: "border-red-500/20 bg-danger-subtle text-danger",
+  success: "border-success/20 bg-success-subtle text-success",
+  warning: "border-warning/20 bg-warning-subtle text-warning",
+  danger: "border-danger/20 bg-danger-subtle text-danger",
 };
 
 export default function Badge({ children, tone = "neutral", className = "" }) {

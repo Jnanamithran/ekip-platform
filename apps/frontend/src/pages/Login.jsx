@@ -63,63 +63,110 @@ export default function Login() {
   }
 
   return (
-    <PageTransition className="flex min-h-dvh items-center justify-center bg-background px-4 py-16 sm:py-20">
-      <div className="absolute top-4 right-4 sm:top-6 sm:right-6">
+    <PageTransition className="relative flex min-h-dvh bg-background">
+      <div className="absolute top-4 right-4 z-10 sm:top-6 sm:right-6">
         <ThemeToggle />
       </div>
-      <Card className="w-full max-w-md p-6 sm:p-8">
-        <div className="mb-6 flex flex-col gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="grid size-7 place-items-center rounded-md bg-[var(--hero)] font-display text-xs font-bold text-[var(--cta-text)]">
-              E
-            </div>
-            <h1 className="font-display text-xl font-semibold tracking-tight text-content">EKIP</h1>
-          </div>
-          <p className="text-sm leading-relaxed text-secondary">
-            Enterprise Knowledge Intelligence Platform
-          </p>
+
+      {/* Left editorial brand panel */}
+      <div className="relative hidden w-[44%] max-w-xl flex-col justify-between overflow-hidden border-r border-line bg-rail p-10 lg:flex">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -left-24 size-72 rounded-full bg-accent/10 blur-3xl"
+        />
+        <div className="relative flex items-center gap-2.5">
+          <img src="/favicon.svg" alt="EKIP" className="size-8 rounded-lg" />
+          <span className="font-display text-lg font-semibold tracking-tight text-content">EKIP</span>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-          <Input
-            id="email"
-            label="Work email"
-            type="email"
-            placeholder="you@company.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
-          <Input
-            id="password"
-            label="Password"
-            type="password"
-            placeholder="••••••••"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-          {error && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
-          <Button type="submit" disabled={submitting} className="mt-1">
-            {submitting ? "Signing in…" : "Sign in"}
-          </Button>
-        </form>
+        <div className="relative space-y-5">
+          <h2 className="font-display text-3xl leading-[1.15] font-semibold tracking-tight text-content">
+            Enterprise answers,<br />strictly scoped to your role.
+          </h2>
+          <p className="max-w-sm text-sm leading-relaxed text-secondary">
+            Search internal documents, spreadsheets, and PostgreSQL sources with verified citations and local LLM inference.
+          </p>
+          <div className="grid gap-3 pt-2 text-xs text-secondary">
+            {[
+              ["Pre-retrieval RBAC", "Unauthorized vectors are filtered out before ranking or generation.", "bg-accent"],
+              ["Hybrid search + citations", "Dense + BM25 retrieval with exact source links and edition checks.", "bg-success"],
+              ["Self-hosted & local-first", "Run Ollama, Qdrant, and PostgreSQL on your own infrastructure.", "bg-warning"],
+            ].map(([title, desc, dot]) => (
+              <div key={title} className="rounded-lg border border-line bg-surface/85 p-3.5">
+                <p className="flex items-center gap-2 font-medium text-content">
+                  <span className={`size-1.5 rounded-full ${dot}`} aria-hidden="true" />
+                  {title}
+                </p>
+                <p className="mt-0.5 pl-3.5 text-muted">{desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
 
-        <form onSubmit={handleSso} className="mt-5 flex flex-col gap-2 border-t border-line pt-4">
-          <Input id="sso-connection" label="Organization SSO code" value={connection}
-            onChange={(event) => setConnection(event.target.value)} maxLength={40} required />
-          <Button variant="secondary" disabled={ssoPending || submitting || !connection.trim()} type="submit">
-            {ssoPending ? "Connecting to single sign-on" : "Sign in with SSO"}
-          </Button>
-        </form>
+        <p className="relative text-xs text-muted">Enterprise Knowledge Intelligence Platform</p>
+      </div>
 
-        <p className="mt-6 border-t border-line pt-4 text-xs text-secondary">
-          Don&apos;t have an account?{" "}
-          <Link to="/signup" className="font-medium text-accent underline-offset-4 hover:underline">
-            Create one
-          </Link>
-        </p>
-      </Card>
+      {/* Right sign-in panel */}
+      <div className="flex flex-1 items-center justify-center px-4 py-14 sm:px-8">
+        <div className="w-full max-w-sm space-y-6">
+          <div className="space-y-1.5">
+            <div className="mb-3 flex items-center gap-2 lg:hidden">
+              <img src="/favicon.svg" alt="EKIP" className="size-7 rounded-lg" />
+              <span className="font-display text-base font-semibold tracking-tight text-content">EKIP</span>
+            </div>
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-content">Welcome back</h1>
+            <p className="text-sm text-secondary">Sign in to your workspace to continue.</p>
+          </div>
+
+          <Card className="p-6">
+            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+              <Input
+                id="email"
+                label="Work email"
+                type="email"
+                placeholder="you@company.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+              <Input
+                id="password"
+                label="Password"
+                type="password"
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+              {error && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
+              <Button type="submit" disabled={submitting} className="mt-1 w-full">
+                {submitting ? "Signing in…" : "Sign in"}
+              </Button>
+            </form>
+
+            <div className="my-5 flex items-center gap-3 text-[11px] font-medium uppercase tracking-wider text-muted">
+              <span className="h-px flex-1 bg-line" />
+              <span>or</span>
+              <span className="h-px flex-1 bg-line" />
+            </div>
+
+            <form onSubmit={handleSso} className="flex flex-col gap-2.5">
+              <Input id="sso-connection" label="Organization SSO code" placeholder="acme-corp" value={connection}
+                onChange={(event) => setConnection(event.target.value)} maxLength={40} required />
+              <Button variant="secondary" disabled={ssoPending || submitting || !connection.trim()} type="submit" className="w-full">
+                {ssoPending ? "Connecting to single sign-on…" : "Sign in with SSO"}
+              </Button>
+            </form>
+          </Card>
+
+          <p className="text-center text-xs text-secondary">
+            Don&apos;t have an organization yet?{" "}
+            <Link to="/signup" className="font-medium text-content underline underline-offset-4 hover:opacity-80">
+              Create one
+            </Link>
+          </p>
+        </div>
+      </div>
     </PageTransition>
   );
 }

@@ -17,7 +17,7 @@ export default function Tabs({ tabs, active, onChange, ariaLabel = "Tabs", class
             onClick={() => onChange(tab.id)}
             className={`relative inline-flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium transition-colors whitespace-nowrap ${
               isActive
-                ? "text-content after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-content"
+                ? "text-content after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-accent"
                 : "text-muted hover:text-content"
             }`}
           >

@@ -1,6 +1,5 @@
 import { X } from "lucide-react";
 import ModalBackdrop from "../motion/ModalBackdrop";
-import { useEffect } from "react";
 
 /**
  * Full-screen modal that shows a non-PDF citation's text excerpt.
@@ -12,14 +11,6 @@ import { useEffect } from "react";
  *   onClose   - callback to dismiss the modal
  */
 export default function TextPreviewModal({ filename, page, excerpt, onClose }) {
-  useEffect(() => {
-    function closeOnEscape(event) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
-
   return (
     <ModalBackdrop
       onMouseDown={(event) => {

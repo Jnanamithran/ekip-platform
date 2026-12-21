@@ -7,9 +7,12 @@ import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
 import StatusBanner from "../components/ui/StatusBanner";
 import Badge from "../components/ui/Badge";
+import { PreferenceForm } from "../components/account/Preferences";
+import ApiKeys from "../components/account/ApiKeys";
+import { hasPermission } from "../lib/nav";
 
 export default function AccountSettings() {
-  const { user } = useAuth();
+  const { user, bootstrap } = useAuth();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -64,6 +67,9 @@ export default function AccountSettings() {
           <dd className="wrap-anywhere text-content">{user?.department ?? "—"}</dd>
         </dl>
       </Card>
+
+      {bootstrap && <Card className="space-y-4 p-5"><h2 className="text-base font-semibold">Preferences</h2><PreferenceForm /></Card>}
+      {hasPermission(user, "documents:search") && <ApiKeys />}
 
       <Card className="p-5">
         <h2 className="text-sm font-semibold text-content">Change password</h2>

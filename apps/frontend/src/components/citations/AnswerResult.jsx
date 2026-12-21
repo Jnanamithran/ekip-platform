@@ -5,12 +5,13 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  Copy,
+  RotateCcw,
   HelpCircle,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
-import Card from "../ui/Card";
 import Button from "../ui/Button";
 import Badge from "../ui/Badge";
 import Select from "../ui/Select";
@@ -36,9 +37,13 @@ export default function AnswerResult({
   onPreview,
   onTextPreview,
   onVisualPreview,
+  onRegenerate,
+  showSteps = true,
 }) {
   const { answer, sources = [] } = result;
   const [showFeedback, setShowFeedback] = useState(false);
+  const [showSources, setShowSources] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
   const [reason, setReason] = useState("incorrect");
   const [correction, setCorrection] = useState("");
   const [consent, setConsent] = useState(false);
@@ -98,11 +103,31 @@ export default function AnswerResult({
     return sources.find((s) => s.source_num === num) || (sources.every((s) => s.source_num == null) ? sources[num - 1] : null);
   }
 
+  async function copy() {
+    try {
+      const saved = await apiFetch("/ai/history/" + encodeURIComponent(historyId) + "/copy");
+      await navigator.clipboard.writeText(saved.answer || "");
+      setCopyStatus("Copied.");
+    } catch (error) {
+      setCopyStatus(error.message);
+    }
+  }
+
   const claimInfo = result.claim_status ? CLAIM_META[result.claim_status] : null;
   const ClaimIcon = claimInfo?.icon;
 
   return (
-    <Card className="p-4 sm:p-5">
+    <article className={result.conflict || result.sql || result.has_answer === false
+      ? "rounded-xl border border-line bg-surface p-4" : "px-2 py-3"}>
+      {(result.latency_ms != null || (showSteps && result.steps?.length > 0)) && (
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-2 text-xs text-muted">
+          {result.latency_ms != null && <span>Answered in {(result.latency_ms / 1000).toFixed(1)}s</span>}
+          {showSteps && result.steps?.length > 0 && <details>
+            <summary>{result.steps.length} steps</summary>
+            <ol className="mt-1 list-decimal pl-4">{result.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+          </details>}
+        </div>
+      )}
       {claimInfo && (
         <div className="mb-3 flex flex-wrap items-center gap-2" role="status">
           <Badge tone={claimInfo.tone}>
@@ -207,7 +232,27 @@ export default function AnswerResult({
         </p>
       )}
 
-      {sources.length > 0 && (
+      {result.web_sources?.length > 0 && (
+        <details className="mt-4 text-sm">
+          <summary>Web sources ({result.web_sources.length})</summary>
+          <ul className="mt-2 space-y-2">
+            {result.web_sources.map((source) => (
+              <li key={source.url}>
+                <a className="underline underline-offset-2" href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+                {source.excerpt && <p className="text-xs text-secondary">{source.excerpt}</p>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {historyId && <Button size="sm" variant="ghost" onClick={copy}><Copy size={14} /> Copy</Button>}
+        {onRegenerate && <Button size="sm" variant="ghost" onClick={onRegenerate}><RotateCcw size={14} /> Regenerate</Button>}
+        {sources.length > 0 && <Button size="sm" variant="secondary" aria-expanded={showSources}
+          onClick={() => setShowSources((value) => !value)}>Sources ({sources.length})</Button>}
+        {copyStatus && <span role="status" className="text-xs text-muted">{copyStatus}</span>}
+      </div>
+      {showSources && sources.length > 0 && (
         <div className="mt-4 border-t border-line pt-3.5">
           <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted">
             Sources ({sources.length})
@@ -285,7 +330,7 @@ export default function AnswerResult({
               onClick={() => rate("up")}
               className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors ${
                 ratingState === "up"
-                  ? "border-emerald-500/30 bg-success-subtle text-success"
+                  ? "border-success/30 bg-success-subtle text-success"
                   : "border-line bg-rail text-muted hover:border-control hover:text-content"
               }`}
             >
@@ -300,7 +345,7 @@ export default function AnswerResult({
               onClick={() => rate("down")}
               className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors ${
                 ratingState === "down"
-                  ? "border-red-500/30 bg-danger-subtle text-danger"
+                  ? "border-danger/30 bg-danger-subtle text-danger"
                   : "border-line bg-rail text-muted hover:border-control hover:text-content"
               }`}
             >
@@ -366,6 +411,6 @@ export default function AnswerResult({
           )}
         </div>
       )}
-    </Card>
+    </article>
   );
 }
