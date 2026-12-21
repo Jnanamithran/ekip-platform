@@ -9,7 +9,7 @@ const Pick=({items,value,set})=><div className="flex flex-wrap gap-2">{items.map
 function Models(){const [m,setM]=useState(MODELS[0]),[h,setH]=useState('CPU')
   return <article className="flex flex-col gap-6 rounded-3xl bg-neutral-950 p-7 text-white md:row-span-2"><div><h3 className="text-2xl font-semibold">Your models, your hardware</h3><p className="mt-2 text-sm text-neutral-400">Change the model in your settings or the Model Registry. Run on CPU or GPU.</p></div>
     <div><p className="mb-2 text-xs text-neutral-500">Answer model</p><Pick items={MODELS} value={m} set={setM}/></div><div><p className="mb-2 text-xs text-neutral-500">Hardware</p><Pick items={['CPU','GPU']} value={h} set={setH}/></div>
-    <motion.pre key={m+h} initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="mt-auto rounded-xl border border-neutral-800 p-4 font-mono text-xs leading-6 whitespace-pre-wrap text-green-400">{`LLM_MODEL=${m}\n$ ${HW[h]}`}</motion.pre>
+    <motion.pre key={m+h} initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} className="mt-auto rounded-xl border border-neutral-800 p-4 font-mono text-xs leading-6 whitespace-pre-wrap wrap-anywhere text-green-400">{`LLM_MODEL=${m}\n$ ${HW[h]}`}</motion.pre>
     <p className="text-xs text-neutral-500">{h==='GPU'?'Adds scanned-page visual search. Needs an NVIDIA GPU with Docker support.':'Text search and answers, without the visual service.'}</p></article>}
 const card='rounded-3xl border border-neutral-200 p-7'
 function Search(){const [ref,i]=useStep(3,1800)
@@ -21,4 +21,4 @@ function Access(){const [ref,i]=useStep(2,3000),intern=i===1
     <div className="mt-6 flex items-center gap-4"><span className="w-20 rounded-full bg-neutral-900 py-2 text-center text-sm text-white">{intern?'Intern':'Admin'}</span>
       <AnimatePresence mode="wait"><motion.div key={i} initial={{rotateX:90}} animate={{rotateX:0}} exit={{rotateX:-90}} className={'flex flex-1 items-center gap-3 rounded-xl border p-4 text-sm '+(intern?'border-dashed border-neutral-300 text-neutral-400':'border-neutral-900')}>{intern?<><Lock size={20}/>No authorized results</>:<><FileText size={20}/>Finance report</>}</motion.div></AnimatePresence></div>
     <p className="mt-4 font-mono text-xs text-neutral-500">demo, sample data</p></article>}
-export default function Cards(){return <div className="grid gap-4 md:grid-cols-2"><Models/><Search/><Access/></div>}
+export default function Cards(){return <div className="grid grid-cols-1 gap-4 md:grid-cols-2"><Models/><Search/><Access/></div>}
