@@ -137,6 +137,7 @@ router.post(
   requireAnyPermission('documents:upload', 'drive:import', 'documents:reindex'),
   aiController.updateDocumentProgress
 );
+router.get('/documents/queue-status', requirePermission('documents:upload'), aiController.getUploadQueueStatus);
 router.get(
   '/documents/:id/preview',
   requirePermission('documents:search'),

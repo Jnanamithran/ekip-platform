@@ -33,6 +33,8 @@ jest.mock('@prisma/client', () => ({
 }));
 
 const app = require('../src/app');
+const { isConversationRecap } = require('../src/services/conversationRecap');
+const { workspaceChatIntent } = require('../src/services/workspaceConversation');
 
 const payload = {
   user_id: 'user-1',
@@ -92,6 +94,222 @@ beforeEach(() => {
   mockPrisma.refreshToken.create.mockClear();
   mockPrisma.user.findUnique.mockReset();
   mockPrisma.user.update.mockReset();
+});
+
+describe('Chat recaps', () => {
+  const query = 'give me wht we have discussed in this chat';
+  const screenshotQuery = 'Get me a bried description of wht we have discussed in this chat all along';
+  const recapUser = { ...makeUser(), id: 'recap-user' };
+  const ask = (text, conversationId = 'conversation-1') => request(app).post('/ai/ask')
+    .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: recapUser.id }))
+    .send({ query: text, request_id: 'recap-test', conversation_id: conversationId, webSearchEnabled: true, interactive: true });
+
+  test.each([
+    [query, true],
+    [screenshotQuery, true],
+    ['Could you summarize this conversation so far?', true],
+    ['Give me a quick summary of what we’ve covered so far in this conversation.', true],
+    ['Catch me up on our discussion.', true],
+    ['What are the main points from this thread?', true],
+    ['What have we covered?', true],
+    ['Summarize the leave policy we discussed in this chat', false],
+    ['Give me a brief description of the leave policy we discussed in this chat', false],
+  ])('routes %s appropriately', (question, expected) => {
+    expect(isConversationRecap(question)).toBe(expected);
+  });
+
+  test('recaps only the current thread and omits replies from stale document revisions', async () => {
+    const answer = 'We reviewed who handles enrollment and raised a question about the office move date.';
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: { answer } });
+    try {
+      mockPrisma.user.findUnique.mockResolvedValue(recapUser);
+      mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([
+        { question: 'Hai', answer: 'Hello!', has_answer: true, model: 'system' },
+        { question: 'Summerize this chat', answer: 'NOT_FOUND', has_answer: false, model: 'rag' },
+        { question: 'What date is the move?', answer: 'It is on the 25th.', has_answer: true, model: 'rag',
+          sources: [{ document_id: 'office-plan' }], context_document_versions: { 'office-plan': 3 } },
+        { question: 'Who handles enrollment?', answer: 'Contact hr@example.test.', has_answer: true, model: 'rag',
+          sources: [{ document_id: 'benefits' }], context_document_versions: { benefits: 1 } },
+      ]);
+      mockPrisma.$transaction.mockImplementationOnce((fn) => fn(mockPrisma)).mockImplementationOnce((fn) => fn(mockPrisma));
+      mockPrisma.document.findMany.mockResolvedValueOnce([
+        { id: 'benefits', access_version: 1 }, { id: 'office-plan', access_version: 4 },
+      ]).mockResolvedValueOnce([{ id: 'benefits', access_version: 1 }]);
+      mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'recap-1' });
+
+      const result = await ask(screenshotQuery).set('Accept', 'text/event-stream').expect(200)
+        .expect('Content-Type', /text\/event-stream/);
+      const events = result.text.trim().split('\n\n');
+      const recap = JSON.parse(events.at(-1).split('\n')[1].slice(6));
+      expect(events[0]).toBe('event: progress\ndata: "recapping"');
+      expect(recap).toMatchObject({ history_id: 'recap-1', pipeline: 'conversation', has_answer: true, answer });
+      expect(result.text).not.toContain('25th');
+      expect(mockPrisma.aiConversation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: 'conversation-1', user_id: recapUser.id, org_id: 'org-1', workspace_id: 'ws-1' },
+      }));
+      expect(mockPrisma.aiAnswerHistory.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ conversation_id: 'conversation-1', user_id: recapUser.id, workspace_id: 'ws-1' }),
+      }));
+      expect(mockPrisma.aiAnswerHistory.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ context_document_versions: { benefits: 1 } }),
+      }));
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/conversation\/recap$/), {
+        final: true, previous: '', messages: [
+          { role: 'user', text: 'What date is the move?' },
+          { role: 'user', text: 'Who handles enrollment?' },
+          { role: 'assistant', text: 'Contact [redacted email].' },
+        ],
+      }, expect.anything());
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('reports an empty chat without requesting document access', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(recapUser);
+    mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([]);
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'recap-1' });
+    const result = await ask('Summarize this chat').expect(200);
+    expect(result.body.answer).toBe('There is no discussion to summarize yet.');
+    expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
+  });
+
+  test('withholds a generated recap when document access changes during generation', async () => {
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({
+      data: { answer: 'We reviewed a private document.' },
+    });
+    try {
+      mockPrisma.user.findUnique.mockResolvedValue(recapUser);
+      mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([
+        { question: 'What did we learn from the report?', answer: 'The report has a private finding.',
+          has_answer: true, model: 'rag', sources: [{ document_id: 'report' }], context_document_versions: { report: 1 } },
+      ]);
+      mockPrisma.$transaction.mockImplementationOnce((fn) => fn(mockPrisma)).mockImplementationOnce((fn) => fn(mockPrisma));
+      mockPrisma.document.findMany.mockResolvedValueOnce([{ id: 'report', access_version: 1 }]).mockResolvedValueOnce([]);
+
+      await ask(query).expect(409, { error: 'Document access changed while summarizing this chat. Please retry.' });
+      expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+});
+
+describe('Workspace-only Ask', () => {
+  const asker = { ...makeUser(), id: 'workspace-asker' };
+  const ask = (body) => request(app).post('/ai/ask')
+    .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: asker.id }))
+    .send({ request_id: 'workspace-ask-test', conversation_id: 'conversation-1', ...body });
+
+  test('rejects requests for web search before forwarding an Ask request', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(asker);
+    const post = jest.spyOn(require('axios'), 'post');
+    try {
+      const response = await ask({ query: 'Look up today’s weather', webSearchEnabled: true }).expect(403);
+      expect(response.body.code).toBe('WEB_SEARCH_UNAVAILABLE');
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('answers a thank-you without searching documents or calling a provider', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(asker);
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'chat-reply' });
+    const post = jest.spyOn(require('axios'), 'post');
+    try {
+      const response = await ask({ query: 'Thanks!' }).expect(200);
+      expect(response.body).toMatchObject({
+        model: 'system', sources: [], has_answer: true, answer: expect.stringContaining('welcome'),
+      });
+      expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test.each([
+    ['So how are u?', 'check_in'],
+    ['Hey, how r u?', 'check_in'],
+    ['hru', 'check_in'],
+    ['thx', 'thanks'],
+    ['How r u calculating carry-over leave?', null],
+  ])('recognizes conversational shorthand in %s', (query, intent) => {
+    expect(workspaceChatIntent(query)).toBe(intent);
+  });
+
+  test('answers the screenshot prompt and reloads it without a document warning', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(asker);
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'check-in' });
+    const post = jest.spyOn(require('axios'), 'post');
+    try {
+      await ask({ query: 'So how are u' }).expect(200).expect(({ body }) => {
+        expect(body).toMatchObject({ pipeline: 'chat', sources: [], answer: expect.stringContaining('ready to help') });
+      });
+      const saved = mockPrisma.aiAnswerHistory.create.mock.calls[0][0].data;
+      mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{ id: 'check-in', ...saved }]);
+      await request(app).get('/ai/history').query({ conversation_id: 'conversation-1' })
+        .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: asker.id }))
+        .expect(200).expect(({ body }) => {
+          expect(body.entries[0].result).toMatchObject({ pipeline: 'chat', answer_summary: '' });
+        });
+      expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('handles a short check-in in SQL mode without running a query', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...asker, role: { ...asker.role, permissions: ['data:query'] } });
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'sql-check-in' });
+    const post = jest.spyOn(require('axios'), 'post');
+    try {
+      const response = await request(app).post('/ai/sql/ask')
+        .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: asker.id }))
+        .send({ question: 'hru?', conversation_id: 'conversation-1', data_source_id: 'sales' }).expect(200);
+      expect(response.body).toMatchObject({
+        pipeline: 'chat', sql: null, summary: expect.stringContaining('ready to help'),
+      });
+      expect(mockPrisma.aiAnswerHistory.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ model: 'sql-chat', sql: null }),
+      }));
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+});
+
+describe('GET /ai/documents/queue-status', () => {
+  const status = (ids) => request(app).get('/ai/documents/queue-status').query({ ids })
+    .set('Authorization', 'Bearer ' + sign(payload));
+
+  test('returns live indexing status only for the current uploader and workspace', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+    const documents = [{ id: 'doc-1', status: 'Indexed', stage: 'Complete', progress: 100,
+      ingestion_job: { status: 'Complete' } }];
+    mockPrisma.document.findMany.mockResolvedValue(documents);
+
+    await status('doc-1,doc-1,doc-2').expect(200, { documents });
+    expect(mockPrisma.document.findMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        uploaded_by: 'user-1', id: { in: ['doc-1', 'doc-2'] },
+        department: { workspace: { id: 'ws-1', org_id: 'org-1' } },
+      }),
+      select: { id: true, status: true, stage: true, progress: true, ingestion_job: { select: { status: true } } },
+    });
+  });
+
+  test('requires upload permission and rejects invalid document IDs before querying', async () => {
+    mockPrisma.user.findUnique.mockResolvedValueOnce(makeUser({ role: ROLE_INTERN }))
+      .mockResolvedValueOnce(makeUser());
+    await status('doc-1').expect(403);
+    await status('doc-1,').expect(400);
+    expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
+  });
 });
 
 describe('GET /ai/sql/sources', () => {
@@ -225,7 +443,10 @@ describe('POST /ai/sql/ask', () => {
       const history = await request(app).get('/ai/history')
         .set('Authorization', `Bearer ${sign(payload)}`).expect(200);
       expect(mockPrisma.aiAnswerHistory.findMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: { user_id: 'user-1', OR: [{ sql: { not: null }, org_id: 'org-1', workspace_id: 'ws-1' }] },
+        where: { user_id: 'user-1', OR: [
+          { sql: { not: null }, org_id: 'org-1', workspace_id: 'ws-1' },
+          { sql: null, model: 'sql-chat', org_id: 'org-1', workspace_id: 'ws-1' },
+        ] },
       }));
       expect(history.body.entries[0]).toMatchObject({
         query: body.question,

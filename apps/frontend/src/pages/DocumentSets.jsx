@@ -6,12 +6,14 @@ import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Checkbox from "../components/ui/Checkbox";
 import Input from "../components/ui/Input";
+import Modal from "../components/ui/Modal";
 import StatusBanner from "../components/ui/StatusBanner";
 
 export default function DocumentSets() {
   const [sets, setSets] = useState([]);
   const [docs, setDocs] = useState([]);
   const [editingId, setEditingId] = useState(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [isPublic, setIsPublic] = useState(true);
@@ -39,6 +41,7 @@ export default function DocumentSets() {
 
   function resetForm() {
     setEditingId(null);
+    setFormOpen(false);
     setName("");
     setDescription("");
     setIsPublic(true);
@@ -47,6 +50,7 @@ export default function DocumentSets() {
 
   function startEdit(item) {
     setEditingId(item.id);
+    setFormOpen(true);
     setName(item.name);
     setDescription(item.description || "");
     setIsPublic(Boolean(item.is_public));
@@ -92,7 +96,12 @@ export default function DocumentSets() {
         title="Not active at runtime"
         message="This screen stores document set records only. Retrieval scoping currently uses folders, roles, and Team Assistants."
       />
-      <Card className="p-4">
+      <Button type="button" onClick={() => { resetForm(); setFormOpen(true); }}>
+        <Plus className="size-3.5" aria-hidden="true" /> Add document set
+      </Button>
+
+      {formOpen && <Modal title={editingId ? "Edit document set" : "Add document set"} className="max-w-2xl" onClose={resetForm}>
+        {error && <StatusBanner tone="error" message={error} className="mb-3" onDismiss={() => setError("")} />}
         <form onSubmit={save} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input id="docset-name" label="Set name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required placeholder="Engineering Runbooks" />
@@ -117,9 +126,9 @@ export default function DocumentSets() {
             {editingId && <Button type="button" variant="secondary" onClick={resetForm}>Cancel</Button>}
           </div>
         </form>
-      </Card>
+      </Modal>}
 
-      {error && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
+      {error && !formOpen && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
       {notice && <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />}
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

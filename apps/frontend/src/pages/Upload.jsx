@@ -10,6 +10,7 @@ import {
   getDocumentsPage,
   getDocumentFolders,
   getOrganizationRoles,
+  getUploadQueueStatus,
   isUploadRateLimit,
   reindexDocument,
   updateDocumentAccess,
@@ -18,6 +19,7 @@ import {
   uploadRetryDelayMs,
 } from "../lib/apiClient";
 import { droppedDocumentFiles, selectedDocumentFiles } from "../lib/documentDrop";
+import { reconcileUploadQueue } from "../lib/uploadQueue";
 import { useAuth } from "../lib/AuthContext";
 import DocumentLibrary from "../components/documents/DocumentLibrary";
 import KnowledgeCanvas from "../components/documents/KnowledgeCanvas";
@@ -27,6 +29,7 @@ import DocumentInspector from "../components/documents/DocumentInspector";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Checkbox from "../components/ui/Checkbox";
+import Modal from "../components/ui/Modal";
 import Select from "../components/ui/Select";
 import StatusBanner from "../components/ui/StatusBanner";
 
@@ -59,6 +62,8 @@ export default function Upload() {
   const [loadingMore, setLoadingMore] = useState(false);
   const documentView = useRef(null);
   const [uploadQueue, setUploadQueue] = useState([]);
+  const [queueStatusError, setQueueStatusError] = useState("");
+  const nextUploadKey = useRef(0);
   const cancelledUploadKeys = useRef(new Set());
   const [loadError, setLoadError] = useState("");
   const [deleteError, setDeleteError] = useState("");
@@ -248,6 +253,7 @@ export default function Upload() {
         .map((role) => role.id),
     ]),
   ];
+  const uploadRoleIds = canManageAccess ? selectedScopedRoleIds : [user?.role_id].filter(Boolean);
   const loadDepartments = useCallback(async () => {
     setLoadingDepts(true);
     try {
@@ -286,8 +292,41 @@ export default function Upload() {
     };
   }, [fetchDocuments, filters]);
 
+  const trackedUploads = uploadQueue.filter(({ phase }) => phase === "indexing").map(({ key, documentId }) => [key, documentId]);
+  const trackedUploadSnapshot = JSON.stringify(trackedUploads);
+
+  useEffect(() => {
+    if (trackedUploadSnapshot === "[]" || !canUpload) return;
+    const entries = JSON.parse(trackedUploadSnapshot);
+    const ids = [...new Set(entries.map(([, documentId]) => documentId))];
+    const keys = entries.map(([key]) => key);
+    const controller = new AbortController();
+    let polling = false;
+    const poll = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const documents = await getUploadQueueStatus(ids, controller.signal);
+        if (!controller.signal.aborted) {
+          setQueueStatusError("");
+          setUploadQueue((current) => reconcileUploadQueue(current, keys, documents));
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) setQueueStatusError(error.message || "Could not load indexing status.");
+      } finally {
+        polling = false;
+      }
+    };
+    poll();
+    const timer = window.setInterval(poll, 5000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [canUpload, trackedUploadSnapshot]);
+
   async function uploadFiles(files, roleIds) {
-    if (!files.length) return;
+    if (!canUpload || !files.length || uploadingFiles || readingDrop) return;
 
     if (!selectedDeptId) {
       setUploadError("Please select a department before uploading files.");
@@ -300,87 +339,67 @@ export default function Upload() {
 
     setUploadError("");
     setNotice("");
+    setQueueStatusError("");
     setUploadingFiles(true);
+    setUploadOpen(false);
+    setPendingFiles([]);
 
-    // Initialize queue items
-    const newItems = files.map(({ file, folderPath }, idx) => ({
-      key: `${file.name}-${Date.now()}-${idx}`,
+    const newItems = files.map(({ file, folderPath }) => ({
+      key: ++nextUploadKey.current,
       file,
       filename: file.name,
       folderPath,
-      status: "Uploading...",
-      progress: 0,
-      error: null,
     }));
-    setUploadQueue((prev) => [...newItems, ...prev]);
+    setUploadQueue((prev) => [
+      ...newItems.map(({ key, filename }) => ({ key, filename, phase: "uploading", status: "Waiting to upload", progress: 0 })),
+      ...prev,
+    ]);
 
-    // Process files sequentially
-    for (const item of newItems) {
-      cancelledUploadKeys.current.delete(item.key);
-      let waitingForRetry = true;
-      while (waitingForRetry) {
-        if (cancelledUploadKeys.current.has(item.key)) break;
-        try {
-          const result = await uploadDocument(
-            item.file,
-            (pct) => {
-              setUploadQueue((q) =>
-                q.map((x) => (x.key === item.key ? { ...x, progress: pct } : x))
-              );
-            },
-            roleIds,
-            selectedDeptId || undefined,
-            item.folderPath,
-            requireReview
-          );
-          const status = {
-            unchanged: "Already indexed",
-            draft_saved: "Draft saved",
-            replacement_queued: "Replacement queued",
-            already_queued: "Already queued for indexing",
-          }[result?.disposition] || "Queued for indexing";
-          if (!cancelledUploadKeys.current.has(item.key)) {
-            setUploadQueue((q) =>
-              q.map((x) =>
-                x.key === item.key
-                  ? { ...x, status, progress: 100, error: null }
-                  : x
-              )
+    let draftsSaved = 0;
+    try {
+      for (const item of newItems) {
+        const update = (changes) => setUploadQueue((current) =>
+          current.map((row) => row.key === item.key ? { ...row, ...changes } : row));
+        while (!cancelledUploadKeys.current.has(item.key)) {
+          try {
+            update({ status: "Uploading", progress: 0 });
+            const result = await uploadDocument(
+              item.file, (progress) => update({ progress }), roleIds, selectedDeptId, item.folderPath, requireReview
             );
-          }
-          waitingForRetry = false;
-        } catch (err) {
-          if (isUploadRateLimit(err) && !cancelledUploadKeys.current.has(item.key)) {
-            const delayMs = uploadRetryDelayMs(err);
-            setUploadQueue((q) =>
-              q.map((x) =>
-                x.key === item.key
-                  ? { ...x, status: "Waiting for upload slot", progress: 0, error: null }
-                  : x
-              )
-            );
-            await new Promise((resolve) => window.setTimeout(resolve, delayMs));
-            continue;
-          }
-          waitingForRetry = false;
-          if (!cancelledUploadKeys.current.has(item.key)) {
-            setUploadQueue((q) =>
-              q.map((x) =>
-                x.key === item.key
-                  ? { ...x, status: "Failed", error: err.message || "Upload failed" }
-                  : x
-              )
-            );
+            if (result?.disposition === "draft_saved" || result?.disposition === "unchanged") {
+              if (result.disposition === "draft_saved") draftsSaved += 1;
+              setUploadQueue((current) => current.filter((row) => row.key !== item.key));
+            } else if (result?.document_id) {
+              update({
+                documentId: result.document_id,
+                phase: "indexing",
+                status: result.stage || "Queued for indexing",
+                progress: result.progress ?? 0,
+              });
+            } else {
+              update({ phase: "failed", error: "The upload response did not include a document ID." });
+            }
+            break;
+          } catch (error) {
+            if (cancelledUploadKeys.current.has(item.key)) break;
+            if (isUploadRateLimit(error)) {
+              update({ status: "Waiting for upload slot", progress: 0 });
+              await new Promise((resolve) => window.setTimeout(resolve, uploadRetryDelayMs(error)));
+            } else {
+              update({ phase: "failed", error: error.message || "Upload failed" });
+              break;
+            }
           }
         }
       }
+      if (draftsSaved) {
+        setNotice(draftsSaved === 1 ? "1 draft submitted for review." : `${draftsSaved} drafts submitted for review.`);
+      }
+      await Promise.all([refreshDocuments(), refreshFolders()]);
+    } finally {
+      for (const { key } of newItems) cancelledUploadKeys.current.delete(key);
+      setUploadingFiles(false);
     }
-
-    if (fileInput.current) fileInput.current.value = "";
-    if (folderInput.current) folderInput.current.value = "";
-    setPendingFiles([]);
-    await Promise.all([refreshDocuments(), refreshFolders()]);
-    setUploadingFiles(false);
   }
 
   function openFolderAccessEditor(folder) {
@@ -588,9 +607,9 @@ export default function Upload() {
           )}
           {canUpload && (
             <Button type="button" aria-expanded={uploadOpen} aria-controls="document-upload-panel"
-              disabled={uploadingFiles || readingDrop} onClick={() => setUploadOpen(!uploadOpen)}>
+              aria-haspopup="dialog" disabled={uploadingFiles || readingDrop} onClick={() => setUploadOpen(true)}>
               <UploadIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              {uploadOpen ? "Close upload" : "Upload files or folders"}
+              Upload files or folders
             </Button>
           )}
         </div>
@@ -609,7 +628,9 @@ export default function Upload() {
       )}
       {/* Upload Dropzone */}
       {canUpload && uploadOpen && (
-        <Card id="document-upload-panel" className="p-4 sm:p-5">
+        <Modal title="Upload files or folders" className="max-w-3xl"
+          busy={uploadingFiles || readingDrop} onClose={() => setUploadOpen(false)}>
+          <div id="document-upload-panel" className="max-h-[calc(100dvh-12rem)] space-y-4 overflow-y-auto pr-1">
           <div className="mb-3 flex flex-wrap items-start gap-3">
             <label
               htmlFor="dept-select"
@@ -801,19 +822,20 @@ export default function Upload() {
                 readingDrop ||
                 uploadingFiles ||
                 !selectedDeptId ||
-                !selectedScopedRoleIds.length ||
+                !uploadRoleIds.length ||
                 (canManageAccess &&
                   (rolesLoading || rolesError || !rolesForSelectedDepartment.length))
               )}
               className="mt-4"
-              onClick={() => uploadFiles(pendingFiles, selectedScopedRoleIds)}
+              onClick={() => uploadFiles(pendingFiles, uploadRoleIds)}
             >
               {uploadingFiles
                 ? "Uploading…"
                 : `Upload${pendingFiles.length ? ` ${pendingFiles.length} selected file${pendingFiles.length === 1 ? "" : "s"}` : ""}`}
             </Button>
           </div>
-        </Card>
+          </div>
+        </Modal>
       )}
 
       {/* Upload Queue Progress */}
@@ -834,16 +856,17 @@ export default function Upload() {
               Clear
             </button>
           </div>
+          {trackedUploads.length > 0 && queueStatusError && (
+            <StatusBanner tone="warning" message={queueStatusError} className="m-3" />
+          )}
           {uploadQueue.map((item) => (
             <div key={item.key} className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
               <span className="max-w-full truncate font-mono font-medium text-content sm:max-w-sm">{item.filename}</span>
               <div className="flex items-center gap-3">
                 {item.error ? (
                   <span className="text-danger">{item.error}</span>
-                ) : item.progress === 100 ? (
-                  <span className="text-success font-medium">{item.status}</span>
                 ) : (
-                  <span className="text-muted">{item.progress}% ({item.status})</span>
+                  <span className="text-muted">{item.status}{item.progress > 0 && ` · ${item.progress}%`}</span>
                 )}
               </div>
             </div>

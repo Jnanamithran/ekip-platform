@@ -1,8 +1,7 @@
 const { Router } = require('express');
 const { PrismaClient } = require('@prisma/client');
 const { authenticate, hasEffectivePermission } = require('../middleware/auth.middleware');
-const { availableModels, workspaceScope } = require('../services/modelRegistry');
-const { searchCapability } = require('../services/webSearch');
+const { availableModels } = require('../services/modelRegistry');
 const { documentAccessWhere } = require('../services/documentAuthorization');
 const { connectorScope } = require('../services/connectorScope');
 const { canViewPersonalData, maskPersonalPayload } = require('../services/piiMasking');
@@ -17,7 +16,15 @@ const preferenceKeys = {
   theme: 'theme', defaultModelId: 'default_model_id', personalInstructions: 'personal_instructions',
   showReasoningSteps: 'show_reasoning_steps', autoScroll: 'auto_scroll',
   sidebarCollapsed: 'sidebar_collapsed', hasCompletedOnboarding: 'has_completed_onboarding',
+  adminTourState: 'admin_tour_state',
 };
+const adminTourIds = new Set([
+  'welcome', 'admin-panel', 'existing-connectors', 'add-connector', 'integrations', 'data-sources', 'documents',
+  'permission-simulator', 'settings', 'models', 'search-settings', 'document-processing', 'users',
+  'departments', 'roles', 'api-keys', 'analytics', 'query-history', 'knowledge-gaps',
+  'knowledge-health', 'audit', 'document-access', 'evaluation-candidates', 'document-sets',
+  'slack-bots', 'actions', 'token-rate-limits', 'agents',
+]);
 const idFor = ({ user_id, workspace_id }) => ({ user_id, workspace_id });
 const preferencesFor = (row) => ({
   ...Object.fromEntries(Object.entries(preferenceKeys).map(([key, column]) => [key, row[column]])),
@@ -30,21 +37,16 @@ router.get('/bootstrap', async (req, res, next) => {
   const user = req.user;
   const scope = idFor(user);
   try {
-    const [preferences, workspace, models, search, connectors] = await Promise.all([
+    const [preferences, workspace, models, connectors] = await Promise.all([
       db.userPreference.upsert({ where: { user_id_workspace_id: scope }, create: scope, update: {} }),
       db.workspace.findFirst({ where: { id: user.workspace_id, org_id: user.org_id },
         select: { id: true, name: true, org_id: true, organization: { select: { name: true } } } }),
       availableModels(db, user),
-      db.webSearchConfig.findFirst({ where: workspaceScope(user) }),
       db.connectorSource.findMany({ where: connectorScope(user), select: { id: true, name: true, kind: true },
         orderBy: { name: 'asc' }, take: 100 }),
     ]);
     if (!workspace) return res.sendStatus(404);
     const preferencesResponse = preferencesFor(preferences);
-    const defaultModel = models.find(({ id }) => id === preferencesResponse.defaultModelId) ||
-      models.find(({ isDefault }) => isDefault) || models.find(({ modelId }) => modelId === user.chat_model);
-    const web = searchCapability(search, user, defaultModel);
-    const externalAvailable = models.some((model) => searchCapability(search, user, model).enabled);
     const { drive_permission_id: _driveIdentity, ...profile } = user;
     return res.json({
       user: { ...profile, workspace_name: workspace.name, organization_name: workspace.organization.name },
@@ -54,9 +56,8 @@ router.get('/bootstrap', async (req, res, next) => {
       availableModels: models,
       capabilities: {
         externalModelsEnabled: models.some(({ external }) => external),
-        webSearchEnabled: web.enabled, webSearchReason: web.reason,
-        webSearchWithLocalModel: searchCapability(search, user, null).enabled,
-        webSearchForExternalModels: externalAvailable,
+        webSearchEnabled: false, webSearchReason: 'Ask uses workspace sources.',
+        webSearchWithLocalModel: false, webSearchForExternalModels: false,
         canUploadDocs: hasEffectivePermission(user, 'documents:upload'),
         canAccessAdmin: adminPermissions.some((permission) => hasEffectivePermission(user, permission)),
         activeConnectors: connectors,
@@ -76,6 +77,9 @@ router.patch('/preferences', async (req, res, next) => {
     const valid = key === 'theme' ? ['light', 'dark', 'system'].includes(value)
       : key === 'personalInstructions' ? typeof value === 'string' && value.length <= 1600
         : key === 'defaultModelId' ? value === null || (typeof value === 'string' && /^[\w:./-]{1,200}$/.test(value))
+          : key === 'adminTourState' ? Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
+            Object.keys(value).length <= adminTourIds.size &&
+            Object.entries(value).every(([id, complete]) => adminTourIds.has(id) && complete === true))
           : typeof value === 'boolean';
     if (!valid) return res.status(400).json({ error: 'One or more preferences have an invalid value.' });
     data[preferenceKeys[key]] = value;
@@ -89,6 +93,13 @@ router.patch('/preferences', async (req, res, next) => {
       if (data.default_local_model) data.default_model_id = null;
     }
     const scope = idFor(req.user);
+    if (Object.hasOwn(data, 'admin_tour_state')) {
+      const current = await db.userPreference.findUnique({
+        where: { user_id_workspace_id: scope },
+        select: { admin_tour_state: true },
+      });
+      data.admin_tour_state = { ...current?.admin_tour_state, ...data.admin_tour_state };
+    }
     const preferences = await db.userPreference.upsert({
       where: { user_id_workspace_id: scope }, create: { ...scope, ...data }, update: data,
     });

@@ -40,7 +40,10 @@ export default function AnswerResult({
   onRegenerate,
   showSteps = true,
 }) {
-  const { answer, sources = [] } = result;
+  const { sources = [] } = result;
+  const answer = !result.has_answer && /^NOT_FOUND[.!\s]*$/i.test(result.answer || "")
+    ? "I couldn’t find enough information in the workspace documents I can access to answer that."
+    : result.answer;
   const [showFeedback, setShowFeedback] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
@@ -106,7 +109,7 @@ export default function AnswerResult({
   async function copy() {
     try {
       const saved = await apiFetch("/ai/history/" + encodeURIComponent(historyId) + "/copy");
-      await navigator.clipboard.writeText(saved.answer || "");
+      await navigator.clipboard.writeText(saved.answer === "NOT_FOUND" ? answer : saved.answer || "");
       setCopyStatus("Copied.");
     } catch (error) {
       setCopyStatus(error.message);

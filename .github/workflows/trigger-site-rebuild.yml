@@ -1,0 +1,50 @@
+# Triggers a rebuild of the separate `ekip-site` marketing website when a new
+# release tag (v*) is pushed or a GitHub Release is published.
+#
+# Required repository secret:
+#   SITE_DEPLOY_HOOK_URL — Deploy/Build Hook URL from Vercel, Netlify, or
+#                          Cloudflare Pages.
+#
+# Note: If `ekip-site` is hosted on GitHub Pages instead, replace the curl
+# webhook call below with a GitHub `repository_dispatch` API call using a
+# fine-grained personal access token scoped to `ekip-site`.
+
+name: Trigger Site Rebuild
+
+on:
+  push:
+    tags:
+      - "v*"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: trigger-site-rebuild-${{ github.ref_name || github.event.release.tag_name }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  trigger-rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger ekip-site deploy hook
+        env:
+          SITE_DEPLOY_HOOK_URL: ${{ secrets.SITE_DEPLOY_HOOK_URL }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SITE_DEPLOY_HOOK_URL:-}" ]; then
+            echo "::error::Missing SITE_DEPLOY_HOOK_URL secret. Set it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          http_code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "$SITE_DEPLOY_HOOK_URL")
+
+          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
+            echo "::error::Deploy hook failed with HTTP status ${http_code}"
+            exit 1
+          fi
+
+          echo "Deploy hook triggered successfully (HTTP ${http_code})."

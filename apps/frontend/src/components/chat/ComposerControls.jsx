@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Database, Globe2, Hourglass, Lock, Plus, Search, SlidersHorizontal } from "lucide-react";
+import { Database, Hourglass, Plus, SlidersHorizontal } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../lib/AuthContext";
 import { uploadDocument } from "../../lib/apiClient";
@@ -11,7 +11,7 @@ import Switch from "../ui/Switch";
 import ScopeFields from "./ScopeFields";
 import { modelOptions } from "../account/Preferences";
 
-const lockReason = "Web Search is disabled. Connect an external API model or search provider in Admin → Models.";
+const sourceLabels = { auto: "Auto", documents: "Documents", sql: "SQL", research: "Deep Research" };
 
 export default function ComposerControls({ state, update, model, mode, setMode,
   canSearchDocuments, dataSources, database, sourceId, setSourceId, pending, verifyClaim, toggleClaim }) {
@@ -22,9 +22,6 @@ export default function ComposerControls({ state, update, model, mode, setMode,
   const [uploading, setUploading] = useState(false);
   const picker = useRef(null);
   const capabilities = bootstrap?.capabilities;
-  const webAllowed = Boolean(capabilities?.webSearchWithLocalModel || (
-    capabilities?.webSearchForExternalModels && model?.external &&
-    ["OPENAI", "GEMINI", "ANTHROPIC"].includes(model.providerType)));
   const modelChoices = bootstrap?.availableModels || [];
 
   async function attach(file) {
@@ -46,21 +43,9 @@ export default function ComposerControls({ state, update, model, mode, setMode,
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {canSearchDocuments && <Button type="button" size="icon" variant="ghost" aria-label="Attach documents"
           title="Attach documents" disabled={pending} onClick={() => { setIssue(""); setPanel("attach"); }}><Plus size={18} /></Button>}
-        <Button type="button" size="icon" variant="ghost" aria-label="Search settings" title="Search settings"
-          onClick={() => { setIssue(""); setPanel("scope"); }}><SlidersHorizontal size={17} /></Button>
+        <Button type="button" variant="secondary" aria-label="Search settings" title="Search settings"
+          onClick={() => { setIssue(""); setPanel("scope"); }}><SlidersHorizontal size={16} />{sourceLabels[mode]}</Button>
         {canSearchDocuments && <>
-          <button type="button" role="switch" aria-checked={state.internal} disabled={pending}
-            title="Toggle internal search. Open Search settings to select sources."
-            className={"flex min-h-9 items-center gap-1.5 rounded-full border border-line px-2.5 text-xs font-medium " +
-              (state.internal ? "bg-accent text-on-accent" : "text-secondary hover:bg-subtle")}
-            onClick={() => update({ internal: !state.internal })}><Search size={14} /> Internal Search</button>
-          <button type="button" role="switch" aria-checked={webAllowed && state.web} aria-disabled={!webAllowed || pending}
-            title={webAllowed ? "Toggle Web Search" : capabilities?.webSearchReason || lockReason}
-            className={"flex min-h-9 items-center gap-1.5 rounded-full border border-line px-2.5 text-xs font-medium " +
-              (!webAllowed ? "text-muted opacity-65" : state.web ? "bg-accent text-on-accent" : "text-secondary hover:bg-subtle")}
-            onClick={() => { if (webAllowed && !pending) update({ web: !state.web }); }}>
-            {webAllowed ? <Globe2 size={14} /> : <Lock size={13} />} Web Search
-          </button>
           {model?.thinking && <Button type="button" size="icon" variant={state.thinking ? "primary" : "ghost"} disabled={pending}
             aria-label="Thinking" aria-pressed={state.thinking} title="Thinking" onClick={() => update({ thinking: !state.thinking })}>
             <Hourglass size={16} />
@@ -93,7 +78,7 @@ export default function ComposerControls({ state, update, model, mode, setMode,
             {canSearchDocuments && <Switch label="Verify claim" icon={Database} checked={verifyClaim} onChange={toggleClaim} />}
           </>}
           {canSearchDocuments && <ScopeFields value={state.scope} documentsOnly={panel === "attach"} date={panel === "scope"}
-            onChange={(value) => update({ scope: value, internal: true })} />}
+            onChange={(value) => update({ scope: value })} />}
           {panel === "attach" && capabilities?.canUploadDocs && <>
             <input type="file" ref={picker} hidden accept=".pdf,.docx,.xlsx,.csv,.txt,.pptx,.md,.markdown"
               onChange={(event) => { const file = event.target.files[0]; event.target.value = ""; attach(file); }} />
@@ -104,7 +89,7 @@ export default function ComposerControls({ state, update, model, mode, setMode,
           {issue && <StatusBanner tone="info" message={issue} />}
           {model?.external && <StatusBanner tone="warning" message={model.allowRestrictedDocs
             ? "This model can receive internal excerpts. Requests leave your local network."
-            : "Requests leave your local network. Turn off Internal Search to use this model."} />}
+            : "Choose a local model to search workspace documents."} />}
         </div>
       </Modal>}
     </>

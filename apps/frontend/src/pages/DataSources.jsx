@@ -6,6 +6,7 @@ import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Checkbox from "../components/ui/Checkbox";
+import Modal from "../components/ui/Modal";
 import Select from "../components/ui/Select";
 import StatusBanner from "../components/ui/StatusBanner";
 import { useAuth } from "../lib/AuthContext";
@@ -37,6 +38,7 @@ export default function DataSources() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [tests, setTests] = useState({});
   const [deletingId, setDeletingId] = useState("");
@@ -83,6 +85,7 @@ export default function DataSources() {
       });
       setForm(blank);
       setSources((current) => [...current, data_source].sort((a, b) => a.name.localeCompare(b.name)));
+      setFormOpen(false);
     } catch (error) {
       setSaveError(error.message);
     } finally {
@@ -304,24 +307,31 @@ export default function DataSources() {
             Connect PostgreSQL databases and configure role-scoped table and row-level access policies.
           </p>
         </div>
-        {canIntegrations && (
-          <Link
-            to="/app/integrations"
-            className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-content transition-colors hover:border-control hover:bg-subtle"
-          >
-            <HardDrive className="size-3.5 text-secondary" strokeWidth={1.75} aria-hidden="true" />
-            Google Drive integration
-            <ChevronRight className="size-3.5 text-muted" strokeWidth={1.75} aria-hidden="true" />
-          </Link>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {canIntegrations && (
+            <Link
+              to="/app/integrations"
+              className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-content transition-colors hover:border-control hover:bg-subtle"
+            >
+              <HardDrive className="size-3.5 text-secondary" strokeWidth={1.75} aria-hidden="true" />
+              Google Drive integration
+              <ChevronRight className="size-3.5 text-muted" strokeWidth={1.75} aria-hidden="true" />
+            </Link>
+          )}
+          <Button type="button" onClick={() => { setSaveError(""); setFormOpen(true); }}>
+            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            Add data source
+          </Button>
+        </div>
       </div>
 
-      <Card className="p-5">
-        <div className="flex items-center gap-2">
-          <Database className="size-4 text-secondary" strokeWidth={1.75} aria-hidden="true" />
-          <h2 className="text-sm font-semibold text-content">Add a PostgreSQL data source</h2>
+      {formOpen && (
+      <Modal title="Add a PostgreSQL data source" className="max-w-2xl" busy={saving} onClose={() => setFormOpen(false)}>
+        <div className="mb-4 flex items-center gap-2 text-xs text-secondary">
+          <Database className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          Connection details are stored securely and can be tested after saving.
         </div>
-        <form onSubmit={addSource} className="mt-4 space-y-4">
+        <form onSubmit={addSource} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             {fields.map(({ name, label, type, placeholder }) => (
               <label key={name} className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-secondary">
@@ -344,11 +354,11 @@ export default function DataSources() {
             <StatusBanner tone="error" message={saveError} onDismiss={() => setSaveError("")} />
           )}
           <Button type="submit" disabled={saving || loading}>
-            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
             {saving ? "Saving…" : "Add data source"}
           </Button>
         </form>
-      </Card>
+      </Modal>
+      )}
 
       <section aria-label="Saved data sources" className="space-y-3">
         {loading && <p role="status" className="text-sm text-muted">Loading data sources…</p>}

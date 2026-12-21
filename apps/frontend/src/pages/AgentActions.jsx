@@ -6,12 +6,14 @@ import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Checkbox from "../components/ui/Checkbox";
 import Input from "../components/ui/Input";
+import Modal from "../components/ui/Modal";
 import Select from "../components/ui/Select";
 import StatusBanner from "../components/ui/StatusBanner";
 
 export default function AgentActions() {
   const [actions, setActions] = useState([]);
   const [editingId, setEditingId] = useState(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [method, setMethod] = useState("GET");
@@ -37,6 +39,7 @@ export default function AgentActions() {
 
   function resetForm() {
     setEditingId(null);
+    setFormOpen(false);
     setName("");
     setDescription("");
     setMethod("GET");
@@ -47,6 +50,7 @@ export default function AgentActions() {
 
   function startEdit(a) {
     setEditingId(a.id);
+    setFormOpen(true);
     setName(a.name);
     setDescription(a.description || "");
     setMethod(a.method || "GET");
@@ -97,7 +101,12 @@ export default function AgentActions() {
         title="Not active at runtime"
         message="This screen stores action definitions only. No HTTP action executor is wired into Ask or Assistants yet."
       />
-      <Card className="p-4">
+      <Button type="button" onClick={() => { resetForm(); setFormOpen(true); }}>
+        <Plus className="size-3.5" aria-hidden="true" /> Add action
+      </Button>
+
+      {formOpen && <Modal title={editingId ? "Edit agent action" : "Add agent action"} onClose={resetForm}>
+        {error && <StatusBanner tone="error" message={error} className="mb-3" onDismiss={() => setError("")} />}
         <form onSubmit={save} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input id="action-name" label="Action name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Lookup CRM Ticket" />
@@ -116,9 +125,9 @@ export default function AgentActions() {
             {editingId && <Button type="button" variant="secondary" onClick={resetForm}>Cancel</Button>}
           </div>
         </form>
-      </Card>
+      </Modal>}
 
-      {error && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
+      {error && !formOpen && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
       {notice && <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />}
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

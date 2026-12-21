@@ -678,9 +678,11 @@ def test_unexpected_visual_collection_error_is_not_swallowed(monkeypatch):
         })
 
 
-def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stub_ask_index):
+@pytest.mark.parametrize("grounded", [True, False])
+def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stub_ask_index, grounded):
     service_key = 'test-service-key-12345678901234567890'
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
+    monkeypatch.setattr(main, 'VISUAL_ENABLED', False)
     stub_ask_index('doc-1')
     monkeypatch.setattr(main, 'authorize_document_context', AsyncMock(return_value={'doc-1': 1}))
     candidate = RetrievedChunk(
@@ -691,9 +693,9 @@ def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stu
     async def search(*args):
         return [candidate]
 
-    def generate(query, chunks, on_token, **kwargs):
-        on_token('Follow the approved process. [S1]')
-        return SimpleNamespace(answer='Follow the approved process. [S1]', context_chunks=chunks, model='test-model')
+    def generate(query, chunks, **kwargs):
+        answer = 'Follow the approved process. [S1]' if grounded else 'Lisbon.'
+        return SimpleNamespace(answer=answer, context_chunks=chunks, model='test-model')
 
     monkeypatch.setattr(main, 'search', search)
     monkeypatch.setattr(main, 'pack_context', lambda _rbac, chunks, _query: chunks)
@@ -721,11 +723,17 @@ def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stu
     events = [(event[7:], json.loads(data[6:]))
               for event, data in (frame.splitlines() for frame in response.text.strip().split('\n\n'))]
     assert [data for name, data in events if name == 'progress'] == ['searching', 'reranking', 'generating']
-    assert [data for name, data in events if name == 'context'] == [{'doc-1': 1}]
-    assert [data for name, data in events if name == 'token'] == ['Follow the approved process. [S1]']
     assert events[-1][0] == 'citations'
-    assert events[-1][1]['sources'][0]['sheet_name'] == 'Inventory'
-    assert events[-1][1]['sources'][0]['source_num'] == 1
+    assert events[-1][1]['has_answer'] is grounded
+    if grounded:
+        assert [data for name, data in events if name == 'context'] == [{'doc-1': 1}]
+        assert [data for name, data in events if name == 'token'] == ['Follow the approved process. [S1]']
+        assert events[-1][1]['sources'][0]['sheet_name'] == 'Inventory'
+        assert events[-1][1]['sources'][0]['source_num'] == 1
+    else:
+        assert all(name != 'token' for name, _ in events)
+        assert events[-1][1]['answer'] == 'NOT_FOUND'
+        assert events[-1][1]['sources'] == []
 
 
 def test_assistant_ask_intersects_source_scope_before_retrieval(monkeypatch, sql_ask_client):

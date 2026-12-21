@@ -92,6 +92,15 @@ def test_answer_meta_or_chat_passes_error_context_and_table_names(monkeypatch):
     assert payload["recent_turns"][0]["error"] == "No matching table or column was found."
 
 
+def test_sql_chat_keeps_unrelated_questions_in_scope(monkeypatch):
+    chat = Mock()
+    monkeypatch.setattr(sql_intent.OLLAMA_CLIENT, "chat", chat)
+    schema = {"tables": [{"schema": "public", "name": "orders", "columns": []}]}
+    reply = sql_intent.answer_meta_or_chat("What is the capital of Portugal?", schema)
+    assert "authorized SQL tables" in reply
+    chat.assert_not_called()
+
+
 def test_sql_generator_escape_hatch_bypasses_execution(monkeypatch):
     chat = Mock(return_value={
         "message": {

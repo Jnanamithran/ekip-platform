@@ -8,6 +8,7 @@
 </p>
 
 <p align="center">
+  <a href="#self-hosting-for-a-company">Self-hosting</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#try-it">Try it</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -17,7 +18,7 @@
 
 **Enterprise Knowledge Intelligence Platform** is a local-first workspace for document search and question answering. Upload team files, ask a question in plain language, and open the cited source to verify the answer. EKIP applies workspace, department, and role permissions when deciding which documents a signed-in user can access.
 
-> **Deployment** · EKIP is a self-hosted platform. Complete the [production deployment checks](docs/10_Deployment_Handbook.md#production-deployment-checks) before admitting tenant data.
+Deploy EKIP on a company server or cloud VM, then share the workspace’s HTTPS sign-in link with employees. See [self-hosting for a company](#self-hosting-for-a-company).
 
 [Project demonstration and measured results](docs/project/README.md) |
 [Phase 3 release report](docs/PHASE_3_RELEASE.md)
@@ -36,9 +37,28 @@
 
 Set up OAuth before importing from Drive. [Google Drive integration guide](docs/06_Backend_Handbook.md#google-drive-apis)
 
+## Self-hosting for a company
+
+Company IT installs EKIP once. Employees open a shared sign-in URL, such as `https://ekip.company.example`, in their browsers. Ollama can run on the deployment host for local inference.
+
+1. **Configure the company URL.** Before building the frontend, set `VITE_API_URL` to the browser-facing API URL, and set `FRONTEND_URL` and `FRONTEND_ORIGINS` to the company’s web app address. Put an HTTPS reverse proxy in front of the frontend and API. When the proxy runs on the same host, bind EKIP’s published ports to loopback. Keep the database, vector index, model server, and internal AI services private. [Production deployment checks](docs/10_Deployment_Handbook.md#production-deployment-checks)
+2. **Start the stack.** Configure the required secrets and use Docker Compose to start the stack and apply database migrations. Install the required models on the inference host. [Docker Compose setup](docs/10_Deployment_Handbook.md#docker-compose-startup)
+3. **Provision employees.** Create the organization’s first Owner account, then use **Admin Panel → Users** to create staff accounts and assign their departments and roles. Company IT can also configure SSO and SCIM provisioning. Share the sign-in URL after provisioning access. The company’s install guide can be linked from the EKIP website. [SSO and SCIM setup](docs/SSO_and_SCIM.md)
+
+### Company pilot checklist
+
+- [ ] Publish a versioned install bundle with the Compose files, environment template, and upgrade instructions.
+- [ ] Verify a clean installation over HTTPS on the target host. For a company-only instance, restrict public organization signup after provisioning the Owner.
+- [ ] Test owner and employee sign-in, document upload and indexing, cited answers, and role-based access. Verify SQL, SSO, and connectors with the company’s configuration if enabled.
+- [ ] Restore a backup on a separate host and measure indexing and chat performance under expected load.
+
+Admin-created accounts and a shared sign-in URL are available for a pilot. Expiring email invitations are a separate onboarding feature.
+
+[Release acceptance checks](docs/PHASE_3_RELEASE.md#acceptance-still-open) · [Backup and restore](docs/12_Backup_and_Restore.md) · [Air-gapped deployment](docs/13_Air_Gapped_Deployment.md)
+
 ## Quickstart
 
-Use **Docker Compose v2**. On Windows, run Docker Desktop with the Linux/WSL 2 engine. The first run needs internet access and room for container images, Python packages, and model files.
+Run the stack locally with **Docker Compose v2**. On Windows, run Docker Desktop with the Linux/WSL 2 engine. The first run needs internet access and room for container images, Python packages, and model files.
 
 ```sh
 git clone https://github.com/Jnanamithran/ekip-platform.git

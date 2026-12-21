@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Menu } from "lucide-react";
+import { CircleHelp, Menu } from "lucide-react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/AuthContext";
-import { ADMIN_TABS, hasPermission } from "../lib/nav";
+import { ADMIN_TABS, hasPermission, isAdminArea } from "../lib/nav";
 import KnowledgeNotifications from "../components/documents/KnowledgeNotifications";
+import AdminPageGuide from "../components/account/AdminPageGuide";
 import OnboardingTour from "../components/account/OnboardingTour";
 import DashboardSidebar from "./DashboardSidebar";
 import CommandPalette from "../components/ui/CommandPalette";
@@ -50,6 +51,8 @@ export default function DashboardLayout() {
   if (!user) return null;
 
   const isAskView = location.pathname.includes("/ask");
+  const isAdminConsolePage = location.pathname === "/app/admin" ||
+    ADMIN_TABS.some((tab) => tab.path.split("?")[0] === location.pathname);
   const crumbs = getBreadcrumb(location.pathname, location.search);
 
   return (
@@ -97,6 +100,13 @@ export default function DashboardLayout() {
 
           <div className="flex items-center gap-2" data-tour="command-palette">
             {hasPermission(user, "documents:search") && <KnowledgeNotifications />}
+            {isAdminArea(location.pathname) && (
+              <button type="button" aria-label="Show page guide" title="Show page guide"
+                className="inline-flex size-8 items-center justify-center rounded-lg border border-line bg-surface text-secondary hover:bg-subtle"
+                onClick={() => window.dispatchEvent(new Event("ekip:admin-guide"))}>
+                <CircleHelp className="size-4" aria-hidden="true" />
+              </button>
+            )}
             <CommandPalette user={user} />
           </div>
         </header>
@@ -105,17 +115,18 @@ export default function DashboardLayout() {
           <StatusBanner tone="error" title="Workspace settings could not load" message={bootstrapError}
             onRetry={() => revalidate().catch(() => {})} />
         </div>}
-        <main
-          className={
+        <main className={
             isAskView
               ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
               : "min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8"
-          }
-        >
-          <Outlet />
+          }>
+          {isAdminArea(location.pathname) && !isAdminConsolePage ? (
+            <div className="min-w-0" data-admin-guide="content"><Outlet /></div>
+          ) : <Outlet />}
         </main>
       </div>
       <OnboardingTour />
+      <AdminPageGuide />
     </div>
   );
 }

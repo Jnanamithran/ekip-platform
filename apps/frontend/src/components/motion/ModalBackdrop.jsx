@@ -21,7 +21,7 @@ export default function ModalBackdrop({ children, onMouseDown, onClose, drawer =
 
   return createPortal(
     <motion.dialog ref={ref} aria-label={label}
-      className={"fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-transparent text-content open:flex backdrop:bg-overlay " +
+      className={"fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-transparent text-content open:flex backdrop:bg-overlay backdrop:backdrop-blur-sm " +
         (drawer === "left" ? "justify-start" : drawer ? "justify-end" : "items-center justify-center p-4 sm:p-6")}
       initial={reducedMotion ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}

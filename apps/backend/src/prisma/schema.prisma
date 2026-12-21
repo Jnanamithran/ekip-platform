@@ -607,6 +607,7 @@ model UserPreference {
   auto_scroll Boolean @default(true)
   sidebar_collapsed Boolean @default(false)
   has_completed_onboarding Boolean @default(false)
+  admin_tour_state Json @default("{}")
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
   workspace Workspace @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
   default_model ModelConfig? @relation(fields: [default_model_id], references: [id], onDelete: SetNull)
