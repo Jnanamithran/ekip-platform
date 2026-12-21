@@ -1,8 +1,60 @@
 @import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 @theme{--font-sans:"Geist Variable",sans-serif;--font-mono:"Geist Mono Variable",monospace}
-html{scroll-behavior:smooth;scroll-padding-top:4rem;color-scheme:light}
-body{background:#fff;color:#0a0a0a}
-.dots{background-image:radial-gradient(#d4d4d4 1px,transparent 1px);background-size:18px 18px}
+@theme inline {
+  --color-site-page: var(--site-page);
+  --color-site-surface: var(--site-surface);
+  --color-site-subtle: var(--site-subtle);
+  --color-site-ink: var(--site-ink);
+  --color-site-copy: var(--site-copy);
+  --color-site-muted: var(--site-muted);
+  --color-site-line: var(--site-line);
+  --color-site-outline: var(--site-outline);
+  --color-site-solid: var(--site-solid);
+  --color-site-on-solid: var(--site-on-solid);
+  --color-site-highlight: var(--site-highlight);
+}
+
+:root {
+  color-scheme: light;
+  --site-page: #fff;
+  --site-surface: #fff;
+  --site-subtle: #fafafa;
+  --site-ink: #0a0a0a;
+  --site-copy: #525252;
+  --site-muted: #686868;
+  --site-line: #e5e5e5;
+  --site-outline: #d4d4d4;
+  --site-solid: #171717;
+  --site-on-solid: #fff;
+  --site-highlight: #fef9c2;
+  --site-highlight-violet: #e9d5ff;
+  --site-highlight-orange: #fed7aa;
+  --site-dots: #d4d4d4;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --site-page: #101012;
+  --site-surface: #1b1b20;
+  --site-subtle: #151518;
+  --site-ink: #f4f4f5;
+  --site-copy: #c5c5ce;
+  --site-muted: #a6a6b0;
+  --site-line: #34343c;
+  --site-outline: #666672;
+  --site-solid: #f4f4f5;
+  --site-on-solid: #18181b;
+  --site-highlight: #513e17;
+  --site-highlight-violet: #473262;
+  --site-highlight-orange: #583822;
+  --site-dots: #2d2d35;
+}
+
+html{scroll-behavior:smooth;scroll-padding-top:4rem}
+body{background:var(--site-page);color:var(--site-ink)}
+.dots{background-image:radial-gradient(var(--site-dots) 1px,transparent 1px);background-size:18px 18px}
 .fade{mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
 .marquee{animation:m 35s linear infinite}.fade:hover .marquee{animation-play-state:paused}
 @keyframes m{to{transform:translateX(-50%)}}
@@ -10,6 +62,6 @@ body{background:#fff;color:#0a0a0a}
 .beam:before{content:"";position:absolute;inset:-100%;background:conic-gradient(transparent 80%,#0a0a0a);animation:s 6s linear infinite}
 .beam>*{position:relative;margin:1px;background:#fff}
 @keyframes s{to{rotate:1turn}}
-.flow:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#0a0a0a,transparent);animation:f 2s linear infinite}
+.flow:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--site-ink),transparent);animation:f 2s linear infinite}
 @keyframes f{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.marquee,.beam:before,.flow:after{animation:none}}
