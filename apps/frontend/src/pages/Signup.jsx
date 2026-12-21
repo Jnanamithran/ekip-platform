@@ -54,7 +54,7 @@ export default function Signup() {
           className="pointer-events-none absolute -top-24 -left-24 size-72 rounded-full bg-accent/10 blur-3xl"
         />
         <div className="relative flex items-center gap-2.5">
-          <img src="/favicon.svg" alt="EKIP" className="size-8 rounded-lg" />
+          <img src="/logo-icon.png" alt="EKIP" className="size-8 rounded-lg object-contain dark:invert" />
           <span className="font-display text-lg font-semibold tracking-tight text-content">EKIP</span>
         </div>
 
@@ -89,7 +89,7 @@ export default function Signup() {
         <div className="w-full max-w-md space-y-6">
           <div className="space-y-1.5">
             <div className="mb-3 flex items-center gap-2 lg:hidden">
-              <img src="/favicon.svg" alt="EKIP" className="size-7 rounded-lg" />
+              <img src="/logo-icon.png" alt="EKIP" className="size-7 rounded-lg object-contain dark:invert" />
               <span className="font-display text-base font-semibold tracking-tight text-content">EKIP</span>
             </div>
             <h1 className="font-display text-2xl font-semibold tracking-tight text-content">
