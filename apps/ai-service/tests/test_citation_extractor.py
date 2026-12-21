@@ -44,7 +44,7 @@ def test_uses_overlap_when_source_tag_is_missing():
     assert cited.answer == result.answer
     assert [citation.chunk_id for citation in cited.citations] == ['chunk-2']
 
-    result.answer = 'A paraphrase with no matching words.'
+    result.answer = 'The office closes at 6 p.m.'
     cited = extract_citations(result, 'How much annual leave?')
-    assert cited.has_answer
-    assert [citation.chunk_id for citation in cited.citations] == ['chunk-1', 'chunk-2']
+    assert not cited.has_answer
+    assert cited.citations == []
