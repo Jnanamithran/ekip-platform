@@ -29,7 +29,7 @@ function Arch(){const ref=useRef(),seen=useInView(ref),[on,set]=useState(0)
   return <div ref={ref} className="dots flex flex-col items-stretch rounded-2xl border border-neutral-200 p-6 md:flex-row md:items-center">{box(0)}<Wire/><div className="space-y-2">{box(1)}{box(2)}</div><Wire/>{box(3)}<Wire/><div className="space-y-2">{box(4)}{box(5)}</div></div>}
 const Wire=()=><div aria-hidden className="flow relative mx-auto h-px w-10 flex-1 overflow-hidden bg-neutral-300 max-md:my-3 max-md:rotate-90"/>
 export default function App(){return <>
-  <header className="sticky top-0 z-50 border-b border-neutral-200 bg-white"><nav className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 text-sm"><a href="#" className="mr-auto text-lg font-bold">EKIP</a>{[['Features','features'],['How it works','how'],['Security','security']].map(([n,h])=><a key={h} href={'#'+h} className="hidden hover:underline sm:block">{n}</a>)}<Gh/></nav></header>
+  <header className="sticky top-0 z-50 border-b border-neutral-200 bg-white/95 backdrop-blur"><nav className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-5 text-sm"><a href="#" className="mr-auto flex items-center gap-2 text-lg font-bold tracking-tight"><img src="/logo-icon.png" alt="EKIP" className="size-7 object-contain"/><span>EKIP</span></a>{[['Features','features'],['How it works','how'],['Security','security']].map(([n,h])=><a key={h} href={'#'+h} className="hidden text-neutral-700 hover:text-neutral-950 hover:underline sm:block">{n}</a>)}<Gh/></nav></header>
   <main>
     <Hero/>
     <div className="border-y border-neutral-200 py-6"><p className="mb-4 text-center font-mono text-xs text-neutral-500">BUILT WITH</p><div className="fade overflow-hidden"><div className="marquee flex w-max">{[...LOGOS,...LOGOS].map((l,i)=><span key={i} aria-hidden={i>=LOGOS.length} className="mr-12 flex items-center gap-2 text-neutral-500"><svg viewBox="0 0 24 24" className="size-6" fill="#404040"><path d={l.path}/></svg>{l.title}</span>)}</div></div></div>
@@ -45,5 +45,41 @@ export default function App(){return <>
     <Section id="all" eyebrow="Everything" title="All of EKIP"><Everything/></Section>
     <div className="dots border-t border-neutral-200 px-5 py-24 text-center"><h2 className="mb-8 text-4xl font-semibold tracking-tight">Read the code. Run it yourself.</h2><a href={REPO} className={black}>View on GitHub</a></div>
   </main>
-  <footer className="border-t border-neutral-200 p-8 text-center text-sm text-neutral-500">EKIP · A final-year engineering project, in progress · MIT License</footer>
+  <footer className="border-t border-neutral-200 bg-neutral-50">
+    <div className="mx-auto max-w-6xl px-5 py-12">
+      <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="space-y-3 sm:col-span-2">
+          <a href="#" className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-neutral-900">
+            <img src="/logo-icon.png" alt="EKIP" className="size-7 object-contain"/>
+            <span>EKIP</span>
+          </a>
+          <p className="max-w-sm text-sm leading-relaxed text-neutral-600">
+            Enterprise Knowledge Intelligence Platform — local-first, role-based document search and question answering with verifiable citations.
+          </p>
+        </div>
+        <div>
+          <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-neutral-900">Product</h3>
+          <ul className="mt-3 space-y-2 text-sm text-neutral-600">
+            <li><a href="#features" className="hover:text-neutral-950 hover:underline">Features</a></li>
+            <li><a href="#how" className="hover:text-neutral-950 hover:underline">How it works</a></li>
+            <li><a href="#security" className="hover:text-neutral-950 hover:underline">Security</a></li>
+            <li><a href="#all" className="hover:text-neutral-950 hover:underline">Everything</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-neutral-900">Resources</h3>
+          <ul className="mt-3 space-y-2 text-sm text-neutral-600">
+            <li><a href={REPO} className="hover:text-neutral-950 hover:underline">GitHub</a></li>
+            <li><a href={`${REPO}#documentation`} className="hover:text-neutral-950 hover:underline">Documentation</a></li>
+            <li><a href={`${REPO}/blob/main/docs/11_Project_Roadmap.md`} className="hover:text-neutral-950 hover:underline">Roadmap</a></li>
+            <li><a href={`${REPO}/blob/main/LICENSE`} className="hover:text-neutral-950 hover:underline">MIT License</a></li>
+          </ul>
+        </div>
+      </div>
+      <div className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 pt-6 text-xs text-neutral-500">
+        <p>© {new Date().getFullYear()} EKIP · MIT License</p>
+        <p>Local-first · Self-hosted · Open source</p>
+      </div>
+    </div>
+  </footer>
 </>}

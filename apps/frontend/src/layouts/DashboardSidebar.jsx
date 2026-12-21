@@ -216,7 +216,7 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
     <aside className={"flex h-full shrink-0 flex-col border-r border-line bg-rail " + (collapsed ? "w-14" : "w-[260px]")}>
       <div className="flex min-h-13 items-center gap-2 px-2">
         {!collapsed && <>
-          <img src="/favicon.svg" alt="EKIP" className="size-7 rounded" />
+          <img src="/logo-icon.png" alt="EKIP" className="size-7 rounded object-contain dark:invert" />
           <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={workspace}>{workspace}</span>
         </>}
         <button type="button" className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg hover:bg-subtle"
