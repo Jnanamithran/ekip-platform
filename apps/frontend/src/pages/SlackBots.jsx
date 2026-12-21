@@ -6,6 +6,7 @@ import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Checkbox from "../components/ui/Checkbox";
 import Input from "../components/ui/Input";
+import Modal from "../components/ui/Modal";
 import Select from "../components/ui/Select";
 import StatusBanner from "../components/ui/StatusBanner";
 
@@ -13,6 +14,7 @@ export default function SlackBots() {
   const [bots, setBots] = useState([]);
   const [assistants, setAssistants] = useState([]);
   const [editingId, setEditingId] = useState(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
   const [channels, setChannels] = useState("");
   const [assistantId, setAssistantId] = useState("");
@@ -43,6 +45,7 @@ export default function SlackBots() {
 
   function resetForm() {
     setEditingId(null);
+    setFormOpen(false);
     setName("");
     setChannels("");
     setAssistantId("");
@@ -54,6 +57,7 @@ export default function SlackBots() {
 
   function startEdit(bot) {
     setEditingId(bot.id);
+    setFormOpen(true);
     setName(bot.name);
     setChannels((bot.channel_ids || []).join(", "));
     setAssistantId(bot.assistant_id || "");
@@ -107,7 +111,12 @@ export default function SlackBots() {
         title="Not active at runtime"
         message="This screen stores encrypted Slack bot configurations only. No live Slack Socket Mode listener is running yet."
       />
-      <Card className="p-4">
+      <Button type="button" onClick={() => { resetForm(); setFormOpen(true); }}>
+        <MessageSquare className="size-3.5" aria-hidden="true" /> Add Slack bot
+      </Button>
+
+      {formOpen && <Modal title={editingId ? "Edit Slack bot" : "Add Slack bot"} onClose={resetForm}>
+        {error && <StatusBanner tone="error" message={error} className="mb-3" onDismiss={() => setError("")} />}
         <form onSubmit={save} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input id="slack-name" label="Bot configuration name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Support Slack Bot" />
@@ -130,9 +139,9 @@ export default function SlackBots() {
             {editingId && <Button type="button" variant="secondary" onClick={resetForm}>Cancel</Button>}
           </div>
         </form>
-      </Card>
+      </Modal>}
 
-      {error && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
+      {error && !formOpen && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
       {notice && <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />}
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

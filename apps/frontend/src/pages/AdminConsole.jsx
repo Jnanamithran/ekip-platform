@@ -64,7 +64,7 @@ export default function AdminConsole({ defaultTab }) {
             </span>
           )}
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-content">
+        <h1 data-admin-guide="heading" className="text-2xl font-semibold tracking-tight text-content">
           {activeEntry?.label || "Admin Panel"}
         </h1>
         {TAB_DESCRIPTIONS[activeTab] && (
@@ -76,7 +76,7 @@ export default function AdminConsole({ defaultTab }) {
         <>
           {availableTabs.some((tab) => tab.id === "audit") && user.role_scope !== "department" && <AnomalyAlerts />}
 
-          <div className="min-w-0 pt-1">
+          <div className="min-w-0 pt-1" data-admin-guide="content">
             {activeTab === "users" && <ManageUsers embedded />}
             {activeTab === "roles" && <RoleManagement embedded />}
             {activeTab === "departments" && <DepartmentEdit embedded />}

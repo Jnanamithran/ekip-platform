@@ -5,6 +5,7 @@ import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
+import Modal from "../components/ui/Modal";
 import StatusBanner from "../components/ui/StatusBanner";
 
 export default function ApiKeys() {
@@ -12,6 +13,7 @@ export default function ApiKeys() {
   const [name, setName] = useState("");
   const [days, setDays] = useState(30);
   const [createdToken, setCreatedToken] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -41,6 +43,7 @@ export default function ApiKeys() {
       });
       setCreatedToken(res.token || "");
       setName("");
+      setFormOpen(false);
       await load();
     } catch (err) {
       setError(err.message);
@@ -61,7 +64,12 @@ export default function ApiKeys() {
 
   return (
     <div className="space-y-4">
-      <Card className="p-4">
+      <Button type="button" onClick={() => { setError(""); setFormOpen(true); }}>
+        <KeyRound className="size-3.5" aria-hidden="true" /> Create API key
+      </Button>
+
+      {formOpen && <Modal title="Create API key" busy={busy} onClose={() => setFormOpen(false)}>
+        {error && <StatusBanner tone="error" message={error} className="mb-3" onDismiss={() => setError("")} />}
         <form onSubmit={create} className="flex flex-wrap items-end gap-3">
           <div className="min-w-56 flex-1">
             <Input id="apikey-name" label="New API key name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="CI integration key" required />
@@ -70,17 +78,17 @@ export default function ApiKeys() {
             <Input id="apikey-days" label="Expires (days)" type="number" min={1} max={90} value={days} onChange={(e) => setDays(e.target.value)} required />
           </div>
           <Button type="submit" disabled={busy || !name.trim()}>
-            <KeyRound className="size-3.5" aria-hidden="true" /> Create Key
+            {busy ? "Creating…" : "Create key"}
           </Button>
         </form>
-        {createdToken && (
-          <StatusBanner tone="success" className="mt-3" title="Copy this key now — it will not be shown again">
-            <code className="mt-1 block break-all rounded bg-subtle p-2 font-mono text-xs text-content">{createdToken}</code>
-          </StatusBanner>
-        )}
-      </Card>
+      </Modal>}
 
-      {error && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
+      {createdToken && (
+        <StatusBanner tone="success" title="Copy this key now — it will not be shown again">
+          <code className="mt-1 block break-all rounded bg-subtle p-2 font-mono text-xs text-content">{createdToken}</code>
+        </StatusBanner>
+      )}
+      {error && !formOpen && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
 
       <Card className="overflow-x-auto">
         {keys.length === 0 ? (

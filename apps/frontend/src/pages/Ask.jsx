@@ -152,18 +152,14 @@ export default function Ask() {
 
   const activeConversation = conversations.find(({ id }) => id === conversationId);
   const project = projects.find(({ id }) => id === activeConversation?.project_id);
-  const settings = chatSettings[conversationId] || { modelId: "", internal: true, web: false, thinking: false, scope: {} };
+  const settings = chatSettings[conversationId] || { modelId: "", thinking: false, scope: {} };
   const models = bootstrap?.availableModels || [];
   const effectiveModel = models.find(({ id }) => id === (settings.modelId || project?.default_model_id || bootstrap?.preferences.defaultModelId)) ||
     models.find(({ isDefault }) => isDefault) || models.find(({ modelId }) => modelId === user.chat_model);
-  const webAllowed = Boolean(bootstrap?.capabilities.webSearchWithLocalModel ||
-    (bootstrap?.capabilities.webSearchForExternalModels && effectiveModel?.external &&
-      ["OPENAI", "GEMINI", "ANTHROPIC"].includes(effectiveModel.providerType)));
   const accessKey = [user.workspace_id, user.role_id, ...(user.permissions || [])].join(":");
   const autoScroll = bootstrap?.preferences.autoScroll !== false;
 
   function updateSettings(changes) {
-    if (changes.internal === false && sourceId === "auto") setSourceId("");
     setChatSettings((current) => ({ ...current, [conversationId]: { ...settings, ...changes } }));
   }
   function setMode(mode) {
@@ -190,6 +186,8 @@ export default function Ask() {
     );
 
   const canSubmit = canSend && Boolean(query.trim());
+  const canRecap = canSearchDocuments && Boolean(activeConversation && !activeConversation.shared) &&
+    !pending && !clearing && !historyLoading && !branchSourceTurnId;
 
   const slashCommands = useMemo(() => {
     if (!/^\/[^\s]*$/.test(query)) return [];
@@ -338,9 +336,9 @@ export default function Ask() {
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
-  async function runQuery(repeat) {
+  async function runQuery(repeat, { recap = false } = {}) {
     const questionText = (repeat ?? query).trim();
-    if (!canSend || !questionText) return;
+    if (!(recap ? canRecap : canSend) || !questionText) return;
     const question = { id: crypto.randomUUID(), query: questionText };
     const sourceTurnId = branchSourceTurnId;
     const activeConversation = conversations.find(({ id }) => id === conversationId);
@@ -378,10 +376,12 @@ export default function Ask() {
             : {}),
     }));
 
-    setDrafts((current) => ({ ...current, [conversationId]: "" }));
-    setPending({ ...question, database, branching: Boolean(sourceTurnId), conversationId });
-    setProcessingStage("Starting your search");
-    setQuery("");
+    if (!recap) {
+      setDrafts((current) => ({ ...current, [conversationId]: "" }));
+      setQuery("");
+    }
+    setPending({ ...question, database: recap ? undefined : database, branching: Boolean(sourceTurnId), conversationId });
+    setProcessingStage(recap ? "Reviewing this chat" : "Starting your search");
 
     let targetConversationId = conversationId;
     pendingBuffer.current = "";
@@ -390,18 +390,18 @@ export default function Ask() {
       Array.isArray(value) ? value.length > 0 : Boolean(value)));
     const streamOptions = {
       ...(bootstrap && { settings: {
-        modelId: settings.modelId || undefined, internalSearch: settings.internal,
-        webSearchEnabled: webAllowed && settings.web, thinking: settings.thinking,
+        modelId: settings.modelId || undefined, thinking: settings.thinking,
         sourceScope: wireScope,
       } }),
       signal: controller.signal,
-      research: research && !database,
+      research: !recap && research && !database,
       onEvent(kind, data) {
         if (controller.signal.aborted) return;
         if (kind === "progress") {
           const label = ({
             searching: "Searched permitted documents", reranking: "Ranked relevant passages",
             generating: "Generated answer", research_plan: "Planned research", research_search: "Searched a research step",
+            recapping: "Summarizing this chat",
           })[data] || "Checked documents";
           if (!steps.includes(label)) steps.push(label);
           setProcessingStage(label);
@@ -444,7 +444,7 @@ export default function Ask() {
           )
         );
       }
-      if (autoRoute) {
+      if (!recap && autoRoute) {
         setPending((current) => ({
           ...current,
           database,
@@ -500,7 +500,7 @@ export default function Ask() {
             },
           });
         }
-      } else if (database) {
+      } else if (!recap && database) {
         const sqlResult = await askSql(question.query, database.id, targetConversationId, {
           signal: controller.signal,
           conversationHistory: recentTurns,
@@ -514,7 +514,7 @@ export default function Ask() {
           sqlResult,
         });
       } else {
-        const result = await askQuestion(question.query, question.id, targetConversationId, verifyClaim, streamOptions);
+        const result = await askQuestion(question.query, question.id, targetConversationId, !recap && verifyClaim, streamOptions);
         if (controller.signal.aborted) return;
         answerSaved = true;
         appendHistory(targetConversationId, { ...question, id: result.history_id || question.id, result: { ...result, steps } });
@@ -523,10 +523,10 @@ export default function Ask() {
       if (controller.signal.aborted || err?.name === "AbortError") {
         return;
       }
-      const error = database ? sqlErrorMessage(err) : err.message;
+      const error = !recap && database ? sqlErrorMessage(err) : err.message;
       appendHistory(targetConversationId, {
         ...question,
-        sourceName: database?.name,
+        sourceName: recap ? "Chat recap" : database?.name,
         result: { error },
       });
     } finally {
@@ -779,7 +779,7 @@ export default function Ask() {
     const scopeDoc = searchParams.get("scopeDoc");
     if (scopeDoc && conversationId) {
       setChatSettings((current) => ({ ...current, [conversationId]: {
-        modelId: "", web: false, thinking: false, ...current[conversationId], internal: true,
+        modelId: "", thinking: false, ...current[conversationId],
         scope: { documentIds: [scopeDoc] },
       } }));
       setSearchParams({}, { replace: true });
@@ -866,6 +866,10 @@ export default function Ask() {
             <button type="button" aria-label="Chat actions" className="inline-flex size-9 items-center justify-center rounded-lg hover:bg-subtle"
               onClick={(event) => setChatMenu(event.currentTarget)}><Ellipsis size={18} /></button>
             {chatMenu && <PopoverMenu label="Chat actions" anchor={chatMenu} onClose={() => setChatMenu(null)} items={[
+              ...(canSearchDocuments && !activeConversation.shared ? [{
+                label: "Summarize this chat", disabled: !canRecap,
+                run: () => runQuery("Summarize this chat", { recap: true }),
+              }] : []),
               { label: "Export", run: exportActive },
               { label: "View sources", disabled: !history.some((item) => item.result?.sources?.length), run: () => {
                 const message = history.findLast((item) => item.result?.sources?.length);
@@ -950,8 +954,9 @@ export default function Ask() {
                   <div className="max-w-[85%] self-end rounded-xl bg-subtle px-4 py-3">
                     <div className="mb-1 flex items-center justify-between gap-3">
                       <span className="font-mono text-[10px] uppercase tracking-wider text-muted">
-                        {entry.sourceName ??
-                          (isSql ? "SQL" : entry.result?.claim_status ? "Claim check" : "Documents")}
+                        {entry.result?.pipeline === "chat" || entry.sqlResult?.pipeline === "chat" ? "Chat" : entry.sourceName ??
+                          (isSql ? "SQL" : entry.result?.pipeline === "conversation" ? "Chat recap"
+                            : entry.result?.claim_status ? "Claim check" : "Documents")}
                       </span>
                       {!isSql && entry.result && !entry.result.error && (
                         <button
@@ -1029,7 +1034,8 @@ export default function Ask() {
                       result={entry.result}
                       historyId={entry.id}
                       showSteps={bootstrap?.preferences.showReasoningSteps !== false}
-                      onRegenerate={!activeConversation?.shared && !pending ? () => runQuery(entry.query) : undefined}
+                      onRegenerate={!activeConversation?.shared && !pending
+                        ? () => runQuery(entry.query, { recap: entry.result.pipeline === "conversation" }) : undefined}
                       rating={entry.rating}
                       selectedSourceId={activeCitation?.source?.id}
                       onAskSuggestion={(suggestion) => {
@@ -1098,8 +1104,8 @@ export default function Ask() {
             )}
 
             {effectiveModel?.external && <p className="text-xs text-secondary">
-              {settings.internal && effectiveModel.allowRestrictedDocs ? "Internal excerpts leave the local network."
-                : settings.internal ? "Turn off Internal Search to use this external model." : "This request leaves the local network."}
+              {effectiveModel.allowRestrictedDocs ? "This model receives permitted excerpts from your workspace documents."
+                : "Choose a local model to search workspace documents."}
             </p>}
             <form
               onSubmit={(e) => {

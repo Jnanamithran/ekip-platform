@@ -36,6 +36,15 @@ def test_ask_keeps_grounded_paraphrase_with_source_tag(monkeypatch):
     assert "format" not in client.request
 
 
+def test_ask_does_not_attach_unrelated_citations_to_an_uncited_answer(monkeypatch):
+    chunk = make_chunk("Employees receive a yearly leave entitlement of 20 days.")
+    monkeypatch.setattr(generator, "OLLAMA_CLIENT", FakeOllama("Lisbon."))
+    result = generator.generate_answer("What is the capital of Portugal?", [chunk])
+    answer = extract_citations(result, "What is the capital of Portugal?")
+    assert not answer.has_answer
+    assert answer.citations == []
+
+
 def test_verify_claim_rejects_fabricated_exact_quote(monkeypatch):
     chunk = make_chunk("Annual leave is 20 days per year.")
     client = FakeOllama(json.dumps({"status": "supported", "evidence": [

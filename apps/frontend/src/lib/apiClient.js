@@ -550,6 +550,15 @@ export function getDocumentsPage(cursor, filters = {}, signal) {
     return apiFetch('/ai/documents' + (query.size ? '?' + query : ''), { signal });
 }
 
+export async function getUploadQueueStatus(ids, signal) {
+    const requests = [];
+    for (let start = 0; start < ids.length; start += 100) {
+        const query = new URLSearchParams({ ids: ids.slice(start, start + 100).join(',') });
+        requests.push(apiFetch('/ai/documents/queue-status?' + query, { signal }));
+    }
+    return (await Promise.all(requests)).flatMap(({ documents }) => documents);
+}
+
 export async function compareDocuments(documentIds, query) {
     return apiFetch('/ai/compare', {
         method: 'POST',

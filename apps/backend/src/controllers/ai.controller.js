@@ -9,6 +9,8 @@ const { logInternalError } = require('../utils/logging');
 const { canViewPersonalData, maskPersonalText, maskPersonalPayload } = require('../services/piiMasking');
 const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
 const { askSettings, AskSettingsError } = require('../services/askSettings');
+const { RECAP_MODEL, buildConversationRecap, isConversationRecap } = require('../services/conversationRecap');
+const { workspaceChatIntent, workspaceChatReply } = require('../services/workspaceConversation');
 const { resolveForAsk } = require('./teamAssistants.controller');
 const { resolveDocumentFolder, lockDocumentFolders } = require('../services/documentFolders');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
@@ -35,14 +37,14 @@ const AI_SERVICE_HEADERS = process.env.AI_SERVICE_API_KEY
   ? { 'x-ekip-service-key': process.env.AI_SERVICE_API_KEY }
   : {};
 const QDRANT_URL = process.env.QDRANT_URL || 'http://localhost:6333';
-async function resolveConversation(req, conversationId, question, projectId) {
+async function resolveConversation(req, conversationId, question, projectId, strictScope = false) {
   if (conversationId != null && (typeof conversationId !== 'string' || !/^[\w-]{1,100}$/.test(conversationId))) {
     return { error: { status: 400, message: 'A valid conversation_id is required' } };
   }
   const owner = { user_id: req.user.user_id };
   if (conversationId) {
     const conversation = await prisma.aiConversation.findFirst({
-      where: { id: conversationId, ...owner },
+      where: { id: conversationId, ...owner, ...(strictScope && { org_id: req.user.org_id, workspace_id: req.user.workspace_id }) },
       select: { id: true },
     });
     return conversation || { error: { status: 404, message: 'Conversation not found' } };
@@ -213,91 +215,99 @@ async function askSql(req, res) {
     return res.status(403).json({ error: 'SQL queries require an organization and workspace' });
   }
 
+  const chatReply = workspaceChatReply(question, req.user);
   const sourceId = dataSourceId.trim();
   let source;
-  try {
-    source = await resolveSqlSource(prisma, req.user, sourceId);
-  } catch {
-    return res.status(500).json({ error: 'Could not read saved data source credentials' });
-  }
-  if (source.status === 404) return res.status(404).json({ error: 'Data source not found' });
-  if (source.status === 403) return res.status(403).json({ error: 'You do not have access to this data source' });
-  if (source.status === 409) {
-    return res.status(409).json({
-      code: source.code,
-      error: 'This data source is disabled or needs an authorization policy.',
-    });
+  if (!chatReply) {
+    try {
+      source = await resolveSqlSource(prisma, req.user, sourceId);
+    } catch {
+      return res.status(500).json({ error: 'Could not read saved data source credentials' });
+    }
+    if (source.status === 404) return res.status(404).json({ error: 'Data source not found' });
+    if (source.status === 403) return res.status(403).json({ error: 'You do not have access to this data source' });
+    if (source.status === 409) {
+      return res.status(409).json({
+        code: source.code,
+        error: 'This data source is disabled or needs an authorization policy.',
+      });
+    }
   }
 
   let conversation;
   try {
-    conversation = await resolveConversation(req, conversationId, question);
+    conversation = await resolveConversation(req, conversationId, question, undefined, Boolean(chatReply));
   } catch (err) {
     logInternalError('[ai] SQL conversation lookup failed', err);
     return res.status(500).json({ error: 'Could not open conversation' });
   }
   if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
 
-  let conversationHistory = sanitizeConversationHistory(rawConversationHistory);
-  if (!conversationHistory.length) {
-    try {
-      const recentTurns = await prisma.aiAnswerHistory.findMany({
-        where: { conversation_id: conversation.id, user_id: req.user.user_id },
-        orderBy: { created_at: 'desc' },
-        take: 3,
-        select: { question: true, answer: true, sql: true },
-      });
-      if (Array.isArray(recentTurns) && recentTurns.length) {
-        conversationHistory = sanitizeConversationHistory(recentTurns.slice().reverse());
-      }
-    } catch {
-      // History enrichment is best-effort for SQL follow-ups.
-    }
-  }
-
   let result;
-  try {
-    const response = await axios.post(`${AI_SERVICE_URL}/sql/ask`, {
-      question: question.trim(),
-      data_source_id: sourceId,
-      tenant: {
-        org_id,
-        workspace_id,
-        department_ids: req.user.department_ids || [req.user.department_id],
-        role_id: req.user.role_id,
-      },
-      source,
-      ...(conversationHistory.length > 0 && { conversation_history: conversationHistory }),
-    }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
-    result = response.data;
-  } catch (err) {
-    const status = err.response?.status;
-    const detail = err.response?.data?.detail;
-    if (status === 422 && detail?.code === 'NO_AUTHORIZED_TABLE') {
-      return res.status(422).json({
-        code: 'NO_AUTHORIZED_TABLE',
-        error: 'Your question could not be matched to any table or column you have access to. Try asking "What tables do I have access to?" or rephrasing with specific table or entity names.',
+  if (chatReply) {
+    result = { sql: null, columns: [], rows: [], row_count: 0, truncated: false, chart_hint: null,
+      summary: chatReply, intent: 'meta_or_chat', pipeline: 'chat' };
+  } else {
+    let conversationHistory = sanitizeConversationHistory(rawConversationHistory);
+    if (!conversationHistory.length) {
+      try {
+        const recentTurns = await prisma.aiAnswerHistory.findMany({
+          where: { conversation_id: conversation.id, user_id: req.user.user_id },
+          orderBy: { created_at: 'desc' },
+          take: 3,
+          select: { question: true, answer: true, sql: true },
+        });
+        if (Array.isArray(recentTurns) && recentTurns.length) {
+          conversationHistory = sanitizeConversationHistory(recentTurns.slice().reverse());
+        }
+      } catch {
+        // History enrichment is best-effort for SQL follow-ups.
+      }
+    }
+
+    try {
+      const response = await axios.post(`${AI_SERVICE_URL}/sql/ask`, {
+        question: question.trim(),
+        data_source_id: sourceId,
+        tenant: {
+          org_id,
+          workspace_id,
+          department_ids: req.user.department_ids || [req.user.department_id],
+          role_id: req.user.role_id,
+        },
+        source,
+        ...(conversationHistory.length > 0 && { conversation_history: conversationHistory }),
+      }, { headers: AI_SERVICE_HEADERS, timeout: 120_000 });
+      result = response.data;
+    } catch (err) {
+      const status = err.response?.status;
+      const detail = err.response?.data?.detail;
+      if (status === 422 && detail?.code === 'NO_AUTHORIZED_TABLE') {
+        return res.status(422).json({
+          code: 'NO_AUTHORIZED_TABLE',
+          error: 'Your question could not be matched to any table or column you have access to. Try asking "What tables do I have access to?" or rephrasing with specific table or entity names.',
+        });
+      }
+      if (status === 502 && detail === 'Generated SQL failed validation') {
+        return res.status(422).json({
+          code: 'SQL_VALIDATION_FAILED',
+          error: 'The generated query did not pass security validation. Try rephrasing your question around your authorized tables.',
+        });
+      }
+      if (status === 502 && detail === 'SQL query failed after one retry') {
+        return res.status(502).json({
+          code: 'SQL_EXECUTION_FAILED',
+          error: 'The database query failed to execute. Try rephrasing your question or narrowing the filters.',
+        });
+      }
+      if (status >= 400 && status < 500 && status !== 401) {
+        return res.status(status).json({ error: 'SQL query rejected' });
+      }
+      const timedOut = err.code === 'ECONNABORTED';
+      return res.status(timedOut ? 504 : 502).json({
+        error: timedOut ? 'SQL query timed out' : 'SQL query service unavailable',
       });
     }
-    if (status === 502 && detail === 'Generated SQL failed validation') {
-      return res.status(422).json({
-        code: 'SQL_VALIDATION_FAILED',
-        error: 'The generated query did not pass security validation. Try rephrasing your question around your authorized tables.',
-      });
-    }
-    if (status === 502 && detail === 'SQL query failed after one retry') {
-      return res.status(502).json({
-        code: 'SQL_EXECUTION_FAILED',
-        error: 'The database query failed to execute. Try rephrasing your question or narrowing the filters.',
-      });
-    }
-    if (status >= 400 && status < 500 && status !== 401) {
-      return res.status(status).json({ error: 'SQL query rejected' });
-    }
-    const timedOut = err.code === 'ECONNABORTED';
-    return res.status(timedOut ? 504 : 502).json({
-      error: timedOut ? 'SQL query timed out' : 'SQL query service unavailable',
-    });
   }
 
   if (!isStructuredSqlResult(result)) {
@@ -332,7 +342,7 @@ async function askSql(req, res) {
         org_id,
         workspace_id,
         sources: [],
-        model: '',
+        model: chatReply ? 'sql-chat' : '',
         has_answer: !result.cannot_answer_reason,
         query_role_id: req.user.role_id,
         query_department_id: req.user.department_id,
@@ -359,6 +369,9 @@ async function classifyAskRoute(req, res) {
   if (req.user.is_owner || permissions.has('documents:search')) availableRoutes.push('documents');
   if (req.user.is_owner || permissions.has('data:query')) availableRoutes.push('sql');
   if (!availableRoutes.length) return res.status(403).json({ error: 'No query source is available' });
+  if (availableRoutes.includes('documents') && (isConversationRecap(query) || workspaceChatIntent(query))) {
+    return res.json({ route: 'documents' });
+  }
 
   try {
     const response = await axios.post(`${AI_SERVICE_URL}/route/classify`, {
@@ -587,14 +600,16 @@ async function ask(req, res) {
       return res.status(400).json({ error: 'Enter a question of up to 2,000 characters.' });
     }
 
-    const configuration = req.publicApiKeyId ? null : await askSettings(prisma, req, controller.signal);
-    const assistantId = configuration?.internalSearch === false ? null : (req.body.assistant_id ?? configuration?.assistantId);
+    const recap = !req.publicApiKeyId && req.body.verify_claim !== true && isConversationRecap(req.body.query);
+    const smallTalk = !req.body.verify_claim && workspaceChatReply(req.body.query, req.user);
+    const configuration = recap || smallTalk || req.publicApiKeyId ? null : await askSettings(prisma, req);
+    const assistantId = req.body.assistant_id ?? configuration?.assistantId;
 
     const research = req.body.research === true && req.body.verify_claim !== true;
     const url = AI_SERVICE_URL + (research ? '/research' : '/ask');
     let assistant;
     let assistantDocumentIds;
-    if (assistantId != null) {
+    if (!recap && !smallTalk && assistantId != null) {
       if (typeof assistantId !== 'string' || !/^[\w-]{1,100}$/.test(assistantId)) {
         return res.status(400).json({ error: 'A valid assistant is required.' });
       }
@@ -605,22 +620,49 @@ async function ask(req, res) {
       assistantDocumentIds = new Set(assistant.sources.map(({ document_id }) => document_id));
     }
     const savedQuestion = redactPersonalData ? maskPersonalText(req.body.query) : req.body.query;
-    const conversation = await resolveConversation(req, req.body.conversation_id, savedQuestion, configuration?.projectId);
+    const conversation = await resolveConversation(req, req.body.conversation_id, savedQuestion, configuration?.projectId, recap);
     if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
 
     // Fast paths for greetings and accessible-document metadata queries so
     // Internal Search doesn't burn time returning NOT_FOUND from Qdrant.
     const trimmedQuery = req.body.query.trim();
-    const isGreeting = /^(hi|hai|hii+|hello|hey|yo|good (morning|afternoon|evening))[\s!.,?]*$/i.test(trimmedQuery);
     const isDocListQuery =
       !assistantId &&
-      (/\b(what|which|list|show)\b.*\b(docs?|documents?|files?)\b.*\b(access|available|can i (see|read|view|access)|have)\b/i.test(trimmedQuery) ||
-        /^(list|show)\s+(all\s+)?(my\s+)?(docs?|documents?|files?)[\s?.!]*$/i.test(trimmedQuery));
+      (/^(what|which) (all )?(docs?|documents?|files?) (can i (access|see|read|view)|do i have( access to)?|are (available|accessible)( to me)?)[\s?.!]*$/i.test(trimmedQuery) ||
+        /^(list|show) (me )?(all )?(my |accessible |available )?(docs?|documents?|files?)[\s?.!]*$/i.test(trimmedQuery));
 
-    if (!req.body.verify_claim && (isGreeting || isDocListQuery)) {
+    if (recap || smallTalk || (!req.body.verify_claim && isDocListQuery)) {
       let answerText = '';
-      if (isGreeting) {
-        answerText = 'Hi! How can I help you today? Ask me a question about your documents, or ask "What documents can I access?" to see your indexed files.';
+      let contextVersions;
+      if (recap) {
+        if (streaming) send('progress', 'recapping');
+        failureMessage = 'Could not summarize this chat.';
+        const summarize = async (transcript) => {
+          try {
+            const { data } = await axios.post(AI_SERVICE_URL + '/conversation/recap', transcript, {
+              headers: AI_SERVICE_HEADERS, signal: controller.signal,
+            });
+            if (typeof data?.answer !== 'string' || !data.answer.trim() || data.answer.trim().toUpperCase() === 'NOT_FOUND') {
+              throw new Error('Empty recap');
+            }
+            return data.answer;
+          } catch (error) {
+            logInternalError('[ai] chat recap generation failed', error, error.response?.status);
+            throw new AskSettingsError(503, 'RECAP_UNAVAILABLE', 'The local model could not summarize this chat. Please retry.');
+          }
+        };
+        const result = await buildConversationRecap(prisma, req.user, conversation.id, currentAskDocumentAccess,
+          summarize, { mask: redactPersonalData, signal: controller.signal });
+        controller.signal.throwIfAborted();
+        answerText = result.answer;
+        contextVersions = result.contextVersions;
+        const ids = Object.keys(contextVersions);
+        const active = await currentAskDocumentAccess(req.user, ids, { requirePersonalData: !redactPersonalData });
+        if (active.length !== ids.length || active.some(({ id, access_version }) => contextVersions[id] !== access_version)) {
+          return fail(409, 'Document access changed while summarizing this chat. Please retry.');
+        }
+      } else if (smallTalk) {
+        answerText = smallTalk;
       } else {
         const docs = await prisma.document.findMany({
           where: { ...documentAccessWhere(req.user), status: 'Indexed' },
@@ -642,6 +684,7 @@ async function ask(req, res) {
           answerText = `You currently have access to **${docs.length}** indexed ${docs.length === 1 ? 'document' : 'documents'}:\n\n${lines.join('\n')}${suffix}`;
         }
       }
+      const latency = Math.round(performance.now() - started);
       const saved = await prisma.aiAnswerHistory.create({
         data: {
           request_id: requestId,
@@ -653,17 +696,20 @@ async function ask(req, res) {
           answer: answerText,
           sources: [],
           has_answer: true,
-          model: 'system',
-          latency_ms: Math.round(performance.now() - started),
+          model: recap ? RECAP_MODEL : 'system',
+          ...(recap && { context_document_versions: contextVersions }),
+          latency_ms: latency,
         },
         select: { id: true },
       });
+      if (recap) await touchConversation(req, conversation.id, savedQuestion);
       const payload = {
         answer: answerText,
         sources: [],
         has_answer: true,
-        pipeline: 'metadata',
-        model: 'system',
+        pipeline: recap ? 'conversation' : smallTalk ? 'chat' : 'metadata',
+        model: recap ? RECAP_MODEL : 'system',
+        ...(recap && { latency_ms: latency }),
         history_id: saved.id,
         conversation_id: conversation.id,
         conversation_title: conversation.title,
@@ -701,13 +747,11 @@ async function ask(req, res) {
         ? { model: configuration.model.legacy }
         : req.user.chat_model && !configuration?.model?.wire ? { model: req.user.chat_model } : {}),
       ...(configuration && {
-        internal_search: configuration.internalSearch,
         thinking: configuration.thinking,
         ...(configuration.instructions && { personal_instructions: configuration.instructions }),
         ...(configuration.model?.wire && { provider: configuration.model.wire }),
         ...(configuration.fallback && { fallback_provider: configuration.fallback }),
         ...(configuration.scope && { source_document_ids: configuration.scope }),
-        ...(configuration.internalSearch === false && configuration.webSources && { web_context: configuration.webSources }),
       }),
       stream: streaming,
       rbac,
@@ -751,7 +795,7 @@ async function ask(req, res) {
           if (event === 'event: progress') send('progress', data);
           if (event === 'event: error') return fail(502, 'Document search failed. Please retry.');
           if (event === 'event: context') {
-            if (configuration?.internalSearch === false || !isJsonObject(data) ||
+            if (!isJsonObject(data) ||
                 !Object.keys(data).length || Object.keys(data).length > 100 ||
                 Object.values(data).some((v) => !Number.isInteger(v) || v < 1) ||
                 !contextWithinScope(Object.keys(data))) {
@@ -760,7 +804,7 @@ async function ask(req, res) {
             versions = data;
           }
           if (event === 'event: token') {
-            if ((!versions && configuration?.internalSearch !== false) || typeof data !== 'string') {
+            if (!versions || typeof data !== 'string') {
               return fail(502, 'Missing document authorization.');
             }
             tokens += data;
@@ -807,7 +851,6 @@ async function ask(req, res) {
     const contextVersions = resp.data.context_document_versions;
     if (
       !isJsonObject(contextVersions) ||
-      (configuration?.internalSearch === false && Object.keys(contextVersions).length > 0) ||
       Object.keys(contextVersions).length > 100 ||
       !contextWithinScope(Object.keys(contextVersions)) ||
       Object.entries(contextVersions).some(
@@ -846,7 +889,6 @@ async function ask(req, res) {
       ? 'No retained, accessible edition supplied enough evidence for that date.'
       : resp.data.unsupported_reason === 'model_returned_not_found'
       ? 'The model did not find an explicit answer in the retrieved passages.'
-      : configuration?.internalSearch === false ? ''
       : 'No matching passages were found in the documents available to you. Check that the document finished indexing and that you have access.';
     failureMessage = 'Answer was generated but could not be saved to history';
     const historyEntry = await prisma.aiAnswerHistory.create({
@@ -858,7 +900,6 @@ async function ask(req, res) {
         answer: resp.data.answer,
         sources,
         ...(configuration && { context_document_versions: contextVersions }),
-        ...(configuration?.webSources && { web_sources: configuration.webSources }),
         model: resp.data.model,
         ...(modelConfigKey && { model_config_key: modelConfigKey, model_latency_ms: modelLatencyMs }),
         has_answer: resp.data.has_answer,
@@ -881,7 +922,6 @@ async function ask(req, res) {
       sources,
       model: resp.data.model,
       ...(configuration && { latency_ms: modelLatencyMs }),
-      ...(configuration?.webSources && { web_sources: configuration.webSources }),
       has_answer: resp.data.has_answer,
       unsupported_sentences: resp.data.unsupported_sentences || [],
       ...(resp.data.unsupported_reason && { unsupported_reason: resp.data.unsupported_reason }),
@@ -905,6 +945,7 @@ async function ask(req, res) {
   } catch (err) {
     if (controller.signal.aborted) return;
     if (err instanceof AskSettingsError) {
+      if (res.headersSent) return fail(err.status, err.message);
       return res.status(err.status).json({ error: err.message, code: err.code });
     }
     logInternalError('[ai] /ask failed', err, err.response?.status);
@@ -1049,7 +1090,8 @@ async function listAnswerHistory(req, res) {
       answerScopes.push({ sql: null });
     }
     if (org_id && workspace_id && (is_owner || permissions.includes('data:query'))) {
-      answerScopes.push({ sql: { not: null }, org_id, workspace_id });
+      answerScopes.push({ sql: { not: null }, org_id, workspace_id },
+        { sql: null, model: 'sql-chat', org_id, workspace_id });
     }
     const entries = await prisma.aiAnswerHistory.findMany({
       where: { user_id, ...(conversationId && { conversation_id: conversationId }), OR: answerScopes },
@@ -1088,6 +1130,9 @@ async function listAnswerHistory(req, res) {
           answer: entry.answer,
           sources: canViewPersonalData(req.user) ? sources : sources.map((source) => ({ ...source, pii_masked: true })),
           model: entry.model,
+          ...(entry.model === RECAP_MODEL && { pipeline: 'conversation' }),
+          ...(entry.model === 'system' && { pipeline: workspaceChatIntent(entry.question) ? 'chat' : 'metadata' }),
+          ...(entry.model === 'sql-chat' && { pipeline: 'chat' }),
           ...(entry.web_sources && { web_sources: entry.web_sources }),
           ...(entry.latency_ms != null && { latency_ms: entry.latency_ms }),
           has_answer: entry.has_answer,
@@ -1105,7 +1150,8 @@ async function listAnswerHistory(req, res) {
             ...storedSqlResult(entry.sql_result),
           } : {
             ...(conflict && { conflict }),
-            answer_summary: conflict ? 'The cited versions disagree on the answer.'
+            answer_summary: [RECAP_MODEL, 'system', 'sql-chat'].includes(entry.model) ? ''
+              : conflict ? 'The cited versions disagree on the answer.'
               : sources.length
               ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${documentCount} document${documentCount === 1 ? '' : 's'}.`
               : 'No supporting passages were found in the documents available to you.',
@@ -2864,6 +2910,27 @@ async function deleteDocument(req, res) {
   }
 }
 
+async function getUploadQueueStatus(req, res) {
+  const ids = typeof req.query.ids === 'string' ? req.query.ids.split(',') : [];
+  if (!ids.length || ids.length > 100 || ids.some((id) => !/^[\w-]{1,100}$/.test(id))) {
+    return res.status(400).json({ error: 'Provide up to 100 valid document IDs.' });
+  }
+  try {
+    const documents = await prisma.document.findMany({
+      where: {
+        ...documentAccessWhere(req.user, { manageAccess: true }),
+        uploaded_by: req.user.user_id,
+        id: { in: [...new Set(ids)] },
+      },
+      select: { id: true, status: true, progress: true, stage: true, ingestion_job: { select: { status: true } } },
+    });
+    return res.set('Cache-Control', 'no-store').json({ documents });
+  } catch (error) {
+    logInternalError('[ai] upload queue status failed', error);
+    return res.status(500).json({ error: 'Could not load indexing status.' });
+  }
+}
+
 async function updateDocumentProgress(req, res) {
   const { id } = req.params;
   const { stage, progress, chunk_count: chunkCount } = req.body;
@@ -2960,6 +3027,7 @@ module.exports = {
   previewDocument,
   querySpreadsheet,
   getDocumentPageImage,
+  getUploadQueueStatus,
   updateDocumentProgress,
   deleteDocument,
   deleteDocumentFolder,

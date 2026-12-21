@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Plus } from "lucide-react";
 import ModalBackdrop from "../components/motion/ModalBackdrop";
 import PageTransition from "../components/motion/PageTransition";
 import {
@@ -14,6 +14,7 @@ import {
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Checkbox from "../components/ui/Checkbox";
+import Modal from "../components/ui/Modal";
 import Select from "../components/ui/Select";
 import StatusBanner from "../components/ui/StatusBanner";
 import Badge, { RoleBadge } from "../components/ui/Badge";
@@ -30,6 +31,7 @@ export default function ManageUsers({ embedded = false }) {
   const [notice, setNotice] = useState("");
   const [busyId, setBusyId] = useState(null);
   const [editingId, setEditingId] = useState(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({
     email: "",
     role_id: "",
@@ -117,6 +119,7 @@ export default function ManageUsers({ embedded = false }) {
   }
 
   function startEdit(user) {
+    setError("");
     setEditingId(user.id);
     setForm({
       email: user.email,
@@ -164,6 +167,7 @@ export default function ManageUsers({ embedded = false }) {
     try {
       const { user: created } = await createAdminUser(newUser);
       setUsers((previous) => [{ ...created, can_manage: true }, ...previous]);
+      setCreateOpen(false);
       setNewUser({
         email: "",
         password: "",
@@ -225,6 +229,7 @@ export default function ManageUsers({ embedded = false }) {
       return groups;
     }, {})
   ).sort(([firstId], [secondId]) => deptName(firstId).localeCompare(deptName(secondId)));
+  const editingUser = users.find((user) => user.id === editingId);
 
   const content = (
     <div className="page-stack max-w-4xl">
@@ -240,13 +245,18 @@ export default function ManageUsers({ embedded = false }) {
       {notice && (
         <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />
       )}
-      {error && !loading && (
+      {error && !loading && !createOpen && !editingUser && (
         <StatusBanner tone="error" message={error} onRetry={load} onDismiss={() => setError("")} />
       )}
 
-      <Card className="p-5">
+      <Button type="button" onClick={() => { setError(""); setCreateOpen(true); }}>
+        <Plus className="size-3.5" aria-hidden="true" /> Add a user
+      </Button>
+
+      {createOpen && (
+      <Modal title="Add a user" className="max-w-2xl" busy={busyId === "new-user"} onClose={() => setCreateOpen(false)}>
+        {error && <StatusBanner tone="error" message={error} className="mb-3" onDismiss={() => setError("")} />}
         <form onSubmit={createUser} className="grid gap-3 sm:grid-cols-2">
-          <h2 className="text-sm font-semibold text-content sm:col-span-2">Add a user</h2>
           <input
             required
             type="email"
@@ -340,7 +350,8 @@ export default function ManageUsers({ embedded = false }) {
             </p>
           )}
         </form>
-      </Card>
+      </Modal>
+      )}
 
       <Card className="divide-y divide-line overflow-hidden">
         {loading ? (
@@ -359,7 +370,6 @@ export default function ManageUsers({ embedded = false }) {
               {departmentUsers.map((user) => {
                 const inactive = user.active === false;
                 const busy = busyId === user.id;
-                const editing = editingId === user.id;
                 return (
                   <div
                     key={user.id}
@@ -391,101 +401,7 @@ export default function ManageUsers({ embedded = false }) {
                       <RoleBadge role={user.role} />
                     </div>
 
-                    {editing ? (
-                      <div className="flex flex-col gap-2.5 sm:pl-10">
-                        <input
-                          className="form-control"
-                          type="email"
-                          value={form.email}
-                          onChange={(e) => setForm({ ...form, email: e.target.value })}
-                        />
-                        <div className="grid gap-2 min-[420px]:grid-cols-2">
-                          <Select
-                            value={form.role_id}
-                            disabled={user.id === currentUser?.user_id}
-                            onChange={(e) => setForm({ ...form, role_id: e.target.value })}
-                          >
-                            {!assignableRolesForDepartment(
-                              form.department_id || user.department_id
-                            ).some((role) => role.id === user.role_id) && (
-                              <option value={user.role_id} disabled>
-                                {user.role}
-                              </option>
-                            )}
-                            {assignableRolesForDepartment(
-                              form.department_id || user.department_id
-                            ).map((role) => (
-                              <option key={role.id} value={role.id}>
-                                {role.name}
-                                {role.scope === "department"
-                                  ? ` — ${deptName(role.department_id)}`
-                                  : ""}
-                              </option>
-                            ))}
-                          </Select>
-                          <Select
-                            value={form.department_id}
-                            onChange={(e) =>
-                              setForm((current) => {
-                                const department_id = e.target.value;
-                                const matchingRoles = assignableRolesForDepartment(department_id);
-                                return {
-                                  ...current,
-                                  department_id,
-                                  role_id: matchingRoles.some((role) => role.id === current.role_id)
-                                    ? current.role_id
-                                    : matchingRoles[0]?.id || "",
-                                };
-                              })
-                            }
-                          >
-                            {manageableDepartments.map((d) => (
-                              <option key={d.id} value={d.id}>
-                                {d.name}
-                              </option>
-                            ))}
-                          </Select>
-                        </div>
-                        <div className="flex flex-wrap gap-3 pl-0.5">
-                          {manageableDepartments
-                            .filter(
-                              (department) =>
-                                department.id !== (form.department_id || user.department_id)
-                            )
-                            .map((department) => (
-                              <Checkbox
-                                key={department.id}
-                                checked={form.additional_department_ids.includes(department.id)}
-                                onChange={(event) => {
-                                  const checked = event.target.checked;
-                                  setForm((current) => ({
-                                    ...current,
-                                    additional_department_ids: checked
-                                      ? [...current.additional_department_ids, department.id]
-                                      : current.additional_department_ids.filter(
-                                          (id) => id !== department.id
-                                        ),
-                                  }));
-                                }}
-                                label={department.name}
-                              />
-                            ))}
-                        </div>
-                        <div className="flex gap-2">
-                          <Button type="button" size="sm" disabled={busy} onClick={() => saveEdit(user)}>
-                            Save
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setEditingId(null)}
-                          >
-                            Cancel
-                          </Button>
-                        </div>
-                      </div>
-                    ) : user.can_manage && user.id !== currentUser?.user_id ? (
+                    {user.can_manage && user.id !== currentUser?.user_id ? (
                       <div className="flex flex-wrap gap-2 sm:pl-10">
                         <Button
                           type="button"
@@ -523,6 +439,82 @@ export default function ManageUsers({ embedded = false }) {
           ))
         )}
       </Card>
+
+      {editingUser && (
+        <Modal title={`Edit ${editingUser.email}`} className="max-w-2xl"
+          busy={busyId === editingUser.id} onClose={() => setEditingId(null)}>
+          {error && <StatusBanner tone="error" message={error} className="mb-3" onDismiss={() => setError("")} />}
+          <div className="space-y-3">
+            <input
+              className="form-control"
+              type="email"
+              value={form.email}
+              onChange={(event) => setForm({ ...form, email: event.target.value })}
+            />
+            <div className="grid gap-2 min-[420px]:grid-cols-2">
+              <Select
+                value={form.role_id}
+                disabled={editingUser.id === currentUser?.user_id}
+                onChange={(event) => setForm({ ...form, role_id: event.target.value })}
+              >
+                {!assignableRolesForDepartment(form.department_id || editingUser.department_id)
+                  .some((role) => role.id === editingUser.role_id) && (
+                  <option value={editingUser.role_id} disabled>{editingUser.role}</option>
+                )}
+                {assignableRolesForDepartment(form.department_id || editingUser.department_id).map((role) => (
+                  <option key={role.id} value={role.id}>
+                    {role.name}{role.scope === "department" ? ` — ${deptName(role.department_id)}` : ""}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                value={form.department_id}
+                onChange={(event) => setForm((current) => {
+                  const department_id = event.target.value;
+                  const matchingRoles = assignableRolesForDepartment(department_id);
+                  return {
+                    ...current,
+                    department_id,
+                    role_id: matchingRoles.some((role) => role.id === current.role_id)
+                      ? current.role_id
+                      : matchingRoles[0]?.id || "",
+                  };
+                })}
+              >
+                {manageableDepartments.map((department) => (
+                  <option key={department.id} value={department.id}>{department.name}</option>
+                ))}
+              </Select>
+            </div>
+            <div className="flex flex-wrap gap-3 pl-0.5">
+              {manageableDepartments
+                .filter((department) => department.id !== (form.department_id || editingUser.department_id))
+                .map((department) => (
+                  <Checkbox
+                    key={department.id}
+                    checked={form.additional_department_ids.includes(department.id)}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setForm((current) => ({
+                        ...current,
+                        additional_department_ids: checked
+                          ? [...current.additional_department_ids, department.id]
+                          : current.additional_department_ids.filter((id) => id !== department.id),
+                      }));
+                    }}
+                    label={department.name}
+                  />
+                ))}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-line pt-3">
+              <Button type="button" variant="secondary" onClick={() => setEditingId(null)}>Cancel</Button>
+              <Button type="button" disabled={busyId === editingUser.id} onClick={() => saveEdit(editingUser)}>
+                {busyId === editingUser.id ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {tempPw && (
         <ModalBackdrop>

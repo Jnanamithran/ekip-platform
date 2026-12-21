@@ -167,9 +167,6 @@ def extract_citations(result: GenerationResult, query: str) -> CitedAnswer:
             best = max(passages, key=lambda num: len(words & passages[num]))
             if len(words & passages[best]) >= 0.30 * len(words) and best not in numbers:
                 numbers.append(best)
-        if not numbers:
-            numbers = list(chunk_map)[:2]
-
     for num in numbers:
         chunk = chunk_map[num]
         citations.append(Citation(

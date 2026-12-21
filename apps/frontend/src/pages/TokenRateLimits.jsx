@@ -6,6 +6,7 @@ import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Checkbox from "../components/ui/Checkbox";
 import Input from "../components/ui/Input";
+import Modal from "../components/ui/Modal";
 import Select from "../components/ui/Select";
 import StatusBanner from "../components/ui/StatusBanner";
 
@@ -13,6 +14,7 @@ export default function TokenRateLimits() {
   const [limits, setLimits] = useState([]);
   const [roles, setRoles] = useState([]);
   const [editingId, setEditingId] = useState(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState("");
   const [scopeType, setScopeType] = useState("global");
   const [roleId, setRoleId] = useState("");
@@ -43,6 +45,7 @@ export default function TokenRateLimits() {
 
   function resetForm() {
     setEditingId(null);
+    setFormOpen(false);
     setName("");
     setScopeType("global");
     setRoleId("");
@@ -54,6 +57,7 @@ export default function TokenRateLimits() {
 
   function startEdit(item) {
     setEditingId(item.id);
+    setFormOpen(true);
     setName(item.name);
     setScopeType(item.scope_type);
     setRoleId(item.role_id || "");
@@ -108,7 +112,12 @@ export default function TokenRateLimits() {
         title="Not active at runtime"
         message="This screen stores quota rules only. Per-window token quotas are not enforced against Ask or local Ollama requests yet."
       />
-      <Card className="p-4">
+      <Button type="button" onClick={() => { resetForm(); setFormOpen(true); }}>
+        <Plus className="size-3.5" aria-hidden="true" /> Add rate limit
+      </Button>
+
+      {formOpen && <Modal title={editingId ? "Edit token rate limit" : "Add token rate limit"} onClose={resetForm}>
+        {error && <StatusBanner tone="error" message={error} className="mb-3" onDismiss={() => setError("")} />}
         <form onSubmit={save} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <Input id="trl-name" label="Rule name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Daily Standard Quota" />
@@ -134,9 +143,9 @@ export default function TokenRateLimits() {
             {editingId && <Button type="button" variant="secondary" onClick={resetForm}>Cancel</Button>}
           </div>
         </form>
-      </Card>
+      </Modal>}
 
-      {error && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
+      {error && !formOpen && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
       {notice && <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} />}
 
       <Card className="overflow-x-auto">
