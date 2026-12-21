@@ -101,6 +101,8 @@ model User {
   federated_identity     FederatedIdentity?
   failed_login_attempts  Int                        @default(0)
   locked_until           DateTime?
+  mfa_enabled            Boolean                    @default(false)
+  mfa_secret             String?
   department             Department                 @relation(fields: [department_id], references: [id])
   role                   OrganizationRole           @relation(fields: [role_id], references: [id], onDelete: Restrict)
   owned_organization     Organization?              @relation("OrganizationOwner")

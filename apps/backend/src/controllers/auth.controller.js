@@ -3,6 +3,8 @@ const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 const { signAccessToken } = require('../utils/jwt');
 const { validatePassword } = require('../utils/passwordPolicy');
+const { encryptToken, decryptToken } = require('../utils/integrationSecurity');
+const { generateSecret, verifyTotp, buildOtpAuthUri } = require('../utils/totp');
 const audit = require('../utils/audit');
 const {
   generateRefreshToken,
@@ -73,7 +75,7 @@ function auditLogin(req, user, status, details = {}) {
 
 async function login(req, res) {
   try {
-    const { email, password } = req.body || {};
+    const { email, password, totp_code: totpCode } = req.body || {};
     if (!email || !password) {
       await auditLogin(req, null, 'failure', { reason: 'missing_credentials' });
       return res.status(400).json({ error: 'Email and password are required' });
@@ -128,6 +130,34 @@ async function login(req, res) {
       });
     }
 
+    // If TOTP MFA is enabled, require a valid 6-digit authenticator code
+    if (user.mfa_enabled && user.mfa_secret) {
+      if (!totpCode) {
+        return res.status(401).json({
+          error: 'Enter the 6-digit code from your authenticator app.',
+          code: 'MFA_REQUIRED',
+        });
+      }
+      const secret = decryptToken(user.mfa_secret);
+      if (!verifyTotp(secret, totpCode)) {
+        const failedLoginAttempts = user.locked_until ? 1 : user.failed_login_attempts + 1;
+        const data = {
+          failed_login_attempts: failedLoginAttempts,
+          locked_until: failedLoginAttempts >= MAX_FAILED_ATTEMPTS
+            ? new Date(Date.now() + LOCKOUT_MS)
+            : null,
+        };
+        await prisma.user.update({ where: { id: user.id }, data });
+        await auditLogin(req, user, data.locked_until ? 'lockout' : 'failure', {
+          reason: data.locked_until ? 'mfa_lockout_started' : 'invalid_mfa_code',
+        });
+        return res.status(401).json({
+          error: 'Invalid verification code.',
+          code: 'MFA_INVALID',
+        });
+      }
+    }
+
     // Successful login — clear any leftover counter or expired lock
     if (user.failed_login_attempts !== 0 || user.locked_until !== null) {
       await prisma.user.update({
@@ -146,6 +176,10 @@ async function login(req, res) {
 }
 
 async function getMe(req, res) {
+  const mfa = await prisma.user.findUnique({
+    where: { id: req.user.user_id },
+    select: { mfa_enabled: true },
+  });
   res.json({
     user: {
       user_id: req.user.user_id,
@@ -163,8 +197,81 @@ async function getMe(req, res) {
       authorized_department_ids: req.user.authorized_department_ids,
       workspace_id: req.user.workspace_id,
       org_id: req.user.org_id,
+      mfa_enabled: Boolean(mfa?.mfa_enabled),
     },
   });
+}
+
+async function setupMfa(req, res) {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.user_id },
+      select: { id: true, email: true, mfa_enabled: true },
+    });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (user.mfa_enabled) {
+      return res.status(409).json({ error: 'Two-factor authentication is already enabled.' });
+    }
+    const secret = generateSecret();
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { mfa_secret: encryptToken(secret) },
+    });
+    res.json({
+      secret,
+      otpauth_uri: buildOtpAuthUri({ secret, email: user.email, issuer: 'EKIP' }),
+    });
+  } catch (err) {
+    logInternalError('[auth] mfa setup failed', err);
+    res.status(500).json({ error: 'Could not start MFA setup' });
+  }
+}
+
+async function enableMfa(req, res) {
+  try {
+    const { code } = req.body || {};
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.user_id },
+      select: { id: true, mfa_enabled: true, mfa_secret: true },
+    });
+    if (!user || !user.mfa_secret) {
+      return res.status(400).json({ error: 'Start MFA setup first.' });
+    }
+    if (user.mfa_enabled) {
+      return res.status(409).json({ error: 'Two-factor authentication is already enabled.' });
+    }
+    if (!verifyTotp(decryptToken(user.mfa_secret), code)) {
+      return res.status(400).json({ error: 'Invalid 6-digit code. Check your authenticator app clock and try again.' });
+    }
+    await prisma.user.update({ where: { id: user.id }, data: { mfa_enabled: true } });
+    await audit.log(req, 'auth.mfa_enabled', { type: 'user', id: user.id });
+    res.json({ mfa_enabled: true, message: 'Two-factor authentication enabled.' });
+  } catch (err) {
+    logInternalError('[auth] mfa enable failed', err);
+    res.status(500).json({ error: 'Could not enable MFA' });
+  }
+}
+
+async function disableMfa(req, res) {
+  try {
+    const { code } = req.body || {};
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.user_id },
+      select: { id: true, mfa_enabled: true, mfa_secret: true },
+    });
+    if (!user || !user.mfa_enabled || !user.mfa_secret) {
+      return res.status(400).json({ error: 'Two-factor authentication is not enabled.' });
+    }
+    if (!verifyTotp(decryptToken(user.mfa_secret), code)) {
+      return res.status(400).json({ error: 'Invalid 6-digit verification code.' });
+    }
+    await prisma.user.update({ where: { id: user.id }, data: { mfa_enabled: false, mfa_secret: null } });
+    await audit.log(req, 'auth.mfa_disabled', { type: 'user', id: user.id });
+    res.json({ mfa_enabled: false, message: 'Two-factor authentication disabled.' });
+  } catch (err) {
+    logInternalError('[auth] mfa disable failed', err);
+    res.status(500).json({ error: 'Could not disable MFA' });
+  }
 }
 
 async function changePassword(req, res) {
@@ -286,4 +393,4 @@ async function logout(req, res) {
   }
 }
 
-module.exports = { issueSession, login, getMe, refresh, logout, changePassword };
+module.exports = { issueSession, login, getMe, refresh, logout, changePassword, setupMfa, enableMfa, disableMfa };

@@ -103,6 +103,11 @@ export default function TokenRateLimits() {
 
   return (
     <div className="space-y-4">
+      <StatusBanner
+        tone="warning"
+        title="Not active at runtime"
+        message="This screen stores quota rules only. Per-window token quotas are not enforced against Ask or local Ollama requests yet."
+      />
       <Card className="p-4">
         <form onSubmit={save} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

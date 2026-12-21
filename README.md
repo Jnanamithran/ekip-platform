@@ -26,12 +26,12 @@
 
 | Feature | What it does |
 | --- | --- |
-| **Document Q&A** | Upload PDF, DOCX, XLSX, CSV, and TXT files into durable indexing jobs with SHA-256 deduplication, clean version replacement, edition tracking, structure-aware chunking, claim verification, and conflict-aware citations with PDF region highlights. |
+| **Document Q&A** | Upload PDF, DOCX, XLSX, CSV, TXT, PPTX, and Markdown files into durable indexing jobs with SHA-256 deduplication, clean version replacement, edition tracking, structure-aware chunking, claim verification, and conflict-aware citations with PDF region highlights. |
 | **Natural-language SQL & unified router** | Ask plain-language questions against authorized external PostgreSQL sources with table, column, and row-level policies, read-only execution, charts, and CSV export, or let Ask automatically route across documents and SQL. |
 | **Chat, prompts & comparison** | Manage saved conversation threads, edit and branch from past turns, share conversations with live viewer permission checks, reuse personal or workspace prompts in **Prompt Library**, compare two document editions side by side, and jump via the `Ctrl/Cmd+K` **Command Palette**. |
 | **Workspace & RBAC administration** | Manage users, department document libraries, ranked organization-wide or department-scoped roles, query/retrieval analytics, knowledge gaps, evaluation feedback candidates, and an append-only audit log. |
 | **RAG debugging & simulation** | Inspect retrieval/reranking traces and saved trace history in the **RAG Playground** and test document eligibility without LLM calls in the **Permission Simulator**. |
-| **Google Drive import** | Bring supported files into EKIP with Google OAuth. Imported copies use the access rules you assign in EKIP. |
+| **Source connectors** | Connect local folders, GitHub, Google Drive, Jira, Confluence, Notion, Slack, SharePoint, and Dropbox via **Source Connectors** with department and role access rules. |
 | **Scanned PDFs** | Add the optional visual service (`ColPali` + `Qwen2-VL`) to index scanned pages and answer questions about retrieved page images. |
 
 Set up OAuth before importing from Drive. [Google Drive integration guide](docs/06_Backend_Handbook.md#google-drive-apis)

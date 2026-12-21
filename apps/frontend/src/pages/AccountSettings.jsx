@@ -9,6 +9,7 @@ import StatusBanner from "../components/ui/StatusBanner";
 import Badge from "../components/ui/Badge";
 import { PreferenceForm } from "../components/account/Preferences";
 import ApiKeys from "../components/account/ApiKeys";
+import MfaSettings from "../components/account/MfaSettings";
 import { hasPermission } from "../lib/nav";
 
 export default function AccountSettings() {
@@ -70,6 +71,7 @@ export default function AccountSettings() {
 
       {bootstrap && <Card className="space-y-4 p-5"><h2 className="text-base font-semibold">Preferences</h2><PreferenceForm /></Card>}
       {hasPermission(user, "documents:search") && <ApiKeys />}
+      <MfaSettings key={String(Boolean(user?.mfa_enabled))} initialEnabled={Boolean(user?.mfa_enabled)} />
 
       <Card className="p-5">
         <h2 className="text-sm font-semibold text-content">Change password</h2>

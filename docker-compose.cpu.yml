@@ -1,0 +1,11 @@
+# Text-only / no-GPU override for EKIP.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up --build -d
+#
+# Starts postgres, qdrant, ollama, migrate, backend, ai-service, and frontend
+# without requiring an NVIDIA GPU or downloading ColPali / Qwen2-VL weights.
+services:
+  ai-service:
+    environment:
+      VISUAL_SERVICE_ENABLED: "false"
+      VISUAL_SERVICE_URL: ""

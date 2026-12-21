@@ -81,8 +81,8 @@ export function AuthProvider({ children }) {
       return me;
     }
   }
-  async function doLogin(email, password) {
-    await api.login(email, password);
+  async function doLogin(email, password, totpCode) {
+    await api.login(email, password, totpCode);
     return hydrateLogin();
   }
   async function doCompleteSso(connection, ticket) {

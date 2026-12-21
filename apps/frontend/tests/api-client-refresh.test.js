@@ -29,6 +29,15 @@ function setupStorage() {
     return values;
 }
 
+test('upload retry helpers recognize 429 and retry-after', async () => {
+    const { isUploadRateLimit, uploadRetryDelayMs } = await import(moduleUrl + '#upload-retry');
+    assert.equal(isUploadRateLimit({ status: 429 }), true);
+    assert.equal(isUploadRateLimit({ code: 'RATE_LIMITED' }), true);
+    assert.equal(isUploadRateLimit({ status: 500 }), false);
+    assert.equal(uploadRetryDelayMs({ retryAfter: '15' }), 16_000);
+    assert.equal(uploadRetryDelayMs({}), 60_000);
+});
+
 test('retries with the token rotated by another tab', async () => {
     const values = setupStorage();
     const attempted = [];

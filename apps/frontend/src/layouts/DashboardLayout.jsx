@@ -4,7 +4,7 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/AuthContext";
 import { ADMIN_TABS, hasPermission } from "../lib/nav";
 import KnowledgeNotifications from "../components/documents/KnowledgeNotifications";
-import Onboarding from "../components/account/Preferences";
+import OnboardingTour from "../components/account/OnboardingTour";
 import DashboardSidebar from "./DashboardSidebar";
 import CommandPalette from "../components/ui/CommandPalette";
 import StatusBanner from "../components/ui/StatusBanner";
@@ -95,7 +95,7 @@ export default function DashboardLayout() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" data-tour="command-palette">
             {hasPermission(user, "documents:search") && <KnowledgeNotifications />}
             <CommandPalette user={user} />
           </div>
@@ -115,7 +115,7 @@ export default function DashboardLayout() {
           <Outlet />
         </main>
       </div>
-      <Onboarding />
+      <OnboardingTour />
     </div>
   );
 }

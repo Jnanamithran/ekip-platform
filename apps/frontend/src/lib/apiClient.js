@@ -150,14 +150,22 @@ export async function completeSso(connection, ticket) {
     setTokens(data);
 }
 
-export async function login(email, password) {
+export async function login(email, password, totpCode) {
     const res = await fetch(API_URL + '/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+            email,
+            password,
+            ...(totpCode ? { totp_code: totpCode } : {}),
+        }),
     });
     const data = await parseJsonSafe(res);
-    if (!res.ok) throw new Error(data?.error ?? 'Login failed');
+    if (!res.ok) {
+        const err = new Error(data?.error ?? 'Login failed');
+        if (data?.code) err.code = data.code;
+        throw err;
+    }
     setTokens(data);
     return data;
 }
@@ -441,6 +449,18 @@ export async function getPageImage(documentId, pageNum, versionNumber) {
  * Backend route: POST /ai/ingest (multipart/form-data)
  * Response: { message, document_id, filename, chunk_count, status }
  */
+export function isUploadRateLimit(error) {
+    return error?.status === 429 ||
+        error?.code === 'RATE_LIMITED' ||
+        /upload limit|too many (?:upload|document)/i.test(error?.message || '');
+}
+
+export function uploadRetryDelayMs(error) {
+    const retryAfter = Number.parseInt(error?.retryAfter, 10);
+    if (Number.isFinite(retryAfter) && retryAfter >= 0) return (retryAfter + 1) * 1000;
+    return 60_000;
+}
+
 function sendDocumentUpload(formData, token, onProgress) {
     return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -466,6 +486,8 @@ function sendDocumentUpload(formData, token, onProgress) {
             } else {
                 reject(Object.assign(new Error(data?.error ?? 'Request failed (' + xhr.status + ')'), {
                     status: xhr.status,
+                    code: data?.code,
+                    retryAfter: xhr.getResponseHeader('Retry-After'),
                 }));
             }
         });

@@ -22,9 +22,15 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
 
-MODEL_NAME = "BAAI/bge-small-en-v1.5"
-VECTOR_SIZE = 384
-EMBEDDING_BATCH_SIZE = 64
+MODEL_NAME = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5").strip() or "BAAI/bge-small-en-v1.5"
+VECTOR_SIZE = int(os.getenv("EMBEDDING_VECTOR_SIZE", "384"))
+EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "64"))
+_DEFAULT_QUERY_PREFIX = (
+    "Represent this sentence for searching relevant passages: "
+    if "bge-" in MODEL_NAME.lower()
+    else ""
+)
+QUERY_PREFIX = os.getenv("EMBEDDING_QUERY_PREFIX", _DEFAULT_QUERY_PREFIX)
 
 _model: SentenceTransformer | None = None
 
@@ -62,9 +68,10 @@ def embed_texts(texts: List[str]) -> List[List[float]]:
 
 
 def embed_queries(queries: List[str]) -> List[List[float]]:
-    """Apply BGE's retrieval instruction to query vectors only."""
-    prefix = "Represent this sentence for searching relevant passages: "
-    return embed_texts([prefix + query for query in queries])
+    """Apply the configured retrieval instruction prefix to query vectors only."""
+    if not QUERY_PREFIX:
+        return embed_texts(queries)
+    return embed_texts([QUERY_PREFIX + query for query in queries])
 
 
 @lru_cache(maxsize=1)

@@ -169,8 +169,8 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
   }
   const workspace = user.workspace_name || user.organization_name || "Workspace";
 
-  function entry(label, Icon, run) {
-    return <button type="button" title={label} aria-label={label} onClick={run} className={actionClass}>
+  function entry(label, Icon, run, tourId) {
+    return <button type="button" title={label} aria-label={label} data-tour={tourId} onClick={run} className={actionClass}>
       <Icon size={17} className="shrink-0" aria-hidden="true" />
       {!collapsed && <span className="truncate">{label}</span>}
     </button>;
@@ -250,9 +250,9 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
             </section>
           ))}
         </> : canChat && <>
-          {entry("New Session", SquarePen, () => create())}
-          {entry("Search Chats", Search, () => window.dispatchEvent(new Event("ekip:command-palette")))}
-          {canAssistants && entry("Explore Assistants", Sparkles, () => go("/app/assistants"))}
+          {entry("New Session", SquarePen, () => create(), "new-session")}
+          {entry("Search Chats", Search, () => window.dispatchEvent(new Event("ekip:command-palette")), "search-chats")}
+          {canAssistants && entry("Explore Assistants", Sparkles, () => go("/app/assistants"), "assistants")}
           {collapsed ? entry("New Project", Folder, () => setEdit({})) : <>
             <div className="mt-4 flex items-center justify-between px-2 text-xs font-medium text-secondary">
               <h2>Projects</h2>
@@ -295,6 +295,7 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
       <footer className="shrink-0 space-y-1 border-t border-line p-2">
         {error && !collapsed && <p role="alert" className="break-words text-xs text-danger">{error}</p>}
         <button type="button" title={user.role || "Account"} aria-label="Account & Preferences"
+          data-tour="account-menu"
           aria-haspopup="menu" aria-expanded={Boolean(menu && !menu.thread && !menu.project)}
           onClick={(event) => setMenu({ anchor: event.currentTarget })}
           className="flex min-h-9 w-full items-center gap-2 rounded-lg px-1 text-left hover:bg-subtle">

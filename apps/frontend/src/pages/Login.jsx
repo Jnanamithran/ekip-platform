@@ -15,6 +15,8 @@ export default function Login() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [mfaRequired, setMfaRequired] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [connection, setConnection] = useState("");
@@ -53,9 +55,12 @@ export default function Login() {
     setSubmitting(true);
     setError("");
     try {
-      const user = await login(email, password);
+      const user = await login(email, password, mfaRequired ? totpCode.trim() : undefined);
       navigate(navForUser(user)[0]?.path || "/app/account");
     } catch (err) {
+      if (err.code === "MFA_REQUIRED") {
+        setMfaRequired(true);
+      }
       setError(err.message);
     } finally {
       setSubmitting(false);
@@ -138,6 +143,21 @@ export default function Login() {
                 onChange={(e) => setPassword(e.target.value)}
                 required
               />
+              {mfaRequired && (
+                <Input
+                  id="totp-code"
+                  label="Authenticator code"
+                  hint="Enter the 6-digit code from your authenticator app."
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  placeholder="123456"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  required
+                  autoFocus
+                />
+              )}
               {error && <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />}
               <Button type="submit" disabled={submitting} className="mt-1 w-full">
                 {submitting ? "Signing in…" : "Sign in"}

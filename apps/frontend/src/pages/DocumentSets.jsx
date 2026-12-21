@@ -87,6 +87,11 @@ export default function DocumentSets() {
 
   return (
     <div className="space-y-4">
+      <StatusBanner
+        tone="warning"
+        title="Not active at runtime"
+        message="This screen stores document set records only. Retrieval scoping currently uses folders, roles, and Team Assistants."
+      />
       <Card className="p-4">
         <form onSubmit={save} className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

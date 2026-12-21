@@ -10,10 +10,12 @@ import {
   getDocumentsPage,
   getDocumentFolders,
   getOrganizationRoles,
+  isUploadRateLimit,
   reindexDocument,
   updateDocumentAccess,
   updateDocumentFolderAccess,
   uploadDocument,
+  uploadRetryDelayMs,
 } from "../lib/apiClient";
 import { droppedDocumentFiles, selectedDocumentFiles } from "../lib/documentDrop";
 import { useAuth } from "../lib/AuthContext";
@@ -57,6 +59,7 @@ export default function Upload() {
   const [loadingMore, setLoadingMore] = useState(false);
   const documentView = useRef(null);
   const [uploadQueue, setUploadQueue] = useState([]);
+  const cancelledUploadKeys = useRef(new Set());
   const [loadError, setLoadError] = useState("");
   const [deleteError, setDeleteError] = useState("");
   const [deletingIds, setDeletingIds] = useState([]);
@@ -313,40 +316,63 @@ export default function Upload() {
 
     // Process files sequentially
     for (const item of newItems) {
-      try {
-        const result = await uploadDocument(
-          item.file,
-          (pct) => {
+      cancelledUploadKeys.current.delete(item.key);
+      let waitingForRetry = true;
+      while (waitingForRetry) {
+        if (cancelledUploadKeys.current.has(item.key)) break;
+        try {
+          const result = await uploadDocument(
+            item.file,
+            (pct) => {
+              setUploadQueue((q) =>
+                q.map((x) => (x.key === item.key ? { ...x, progress: pct } : x))
+              );
+            },
+            roleIds,
+            selectedDeptId || undefined,
+            item.folderPath,
+            requireReview
+          );
+          const status = {
+            unchanged: "Already indexed",
+            draft_saved: "Draft saved",
+            replacement_queued: "Replacement queued",
+            already_queued: "Already queued for indexing",
+          }[result?.disposition] || "Queued for indexing";
+          if (!cancelledUploadKeys.current.has(item.key)) {
             setUploadQueue((q) =>
-              q.map((x) => (x.key === item.key ? { ...x, progress: pct } : x))
+              q.map((x) =>
+                x.key === item.key
+                  ? { ...x, status, progress: 100, error: null }
+                  : x
+              )
             );
-          },
-          roleIds,
-          selectedDeptId || undefined,
-          item.folderPath,
-          requireReview
-        );
-        const status = {
-          unchanged: "Already indexed",
-          draft_saved: "Draft saved",
-          replacement_queued: "Replacement queued",
-          already_queued: "Already queued for indexing",
-        }[result?.disposition] || "Queued for indexing";
-        setUploadQueue((q) =>
-          q.map((x) =>
-            x.key === item.key
-              ? { ...x, status, progress: 100 }
-              : x
-          )
-        );
-      } catch (err) {
-        setUploadQueue((q) =>
-          q.map((x) =>
-            x.key === item.key
-              ? { ...x, status: "Failed", error: err.message || "Upload failed" }
-              : x
-          )
-        );
+          }
+          waitingForRetry = false;
+        } catch (err) {
+          if (isUploadRateLimit(err) && !cancelledUploadKeys.current.has(item.key)) {
+            const delayMs = uploadRetryDelayMs(err);
+            setUploadQueue((q) =>
+              q.map((x) =>
+                x.key === item.key
+                  ? { ...x, status: "Waiting for upload slot", progress: 0, error: null }
+                  : x
+              )
+            );
+            await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+            continue;
+          }
+          waitingForRetry = false;
+          if (!cancelledUploadKeys.current.has(item.key)) {
+            setUploadQueue((q) =>
+              q.map((x) =>
+                x.key === item.key
+                  ? { ...x, status: "Failed", error: err.message || "Upload failed" }
+                  : x
+              )
+            );
+          }
+        }
       }
     }
 
@@ -799,7 +825,10 @@ export default function Upload() {
             </h3>
             <button
               type="button"
-              onClick={() => setUploadQueue([])}
+              onClick={() => {
+                cancelledUploadKeys.current = new Set(uploadQueue.map((item) => item.key));
+                setUploadQueue([]);
+              }}
               className="text-xs text-muted hover:text-content"
             >
               Clear

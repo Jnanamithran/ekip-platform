@@ -607,6 +607,75 @@ async function ask(req, res) {
     const savedQuestion = redactPersonalData ? maskPersonalText(req.body.query) : req.body.query;
     const conversation = await resolveConversation(req, req.body.conversation_id, savedQuestion, configuration?.projectId);
     if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
+
+    // Fast paths for greetings and accessible-document metadata queries so
+    // Internal Search doesn't burn time returning NOT_FOUND from Qdrant.
+    const trimmedQuery = req.body.query.trim();
+    const isGreeting = /^(hi|hai|hii+|hello|hey|yo|good (morning|afternoon|evening))[\s!.,?]*$/i.test(trimmedQuery);
+    const isDocListQuery =
+      !assistantId &&
+      (/\b(what|which|list|show)\b.*\b(docs?|documents?|files?)\b.*\b(access|available|can i (see|read|view|access)|have)\b/i.test(trimmedQuery) ||
+        /^(list|show)\s+(all\s+)?(my\s+)?(docs?|documents?|files?)[\s?.!]*$/i.test(trimmedQuery));
+
+    if (!req.body.verify_claim && (isGreeting || isDocListQuery)) {
+      let answerText = '';
+      if (isGreeting) {
+        answerText = 'Hi! How can I help you today? Ask me a question about your documents, or ask "What documents can I access?" to see your indexed files.';
+      } else {
+        const docs = await prisma.document.findMany({
+          where: { ...documentAccessWhere(req.user), status: 'Indexed' },
+          select: {
+            filename: true,
+            version_number: true,
+            department: { select: { name: true } },
+          },
+          orderBy: [{ department: { name: 'asc' } }, { filename: 'asc' }],
+          take: 100,
+        });
+        if (!docs.length) {
+          answerText = 'You do not currently have access to any indexed documents.';
+        } else {
+          const lines = docs.map(
+            (doc) => `- ${doc.filename}${doc.department?.name ? ` (${doc.department.name})` : ''} · v${doc.version_number || 1}`
+          );
+          const suffix = docs.length === 100 ? '\n\n(Showing the first 100 accessible documents.)' : '';
+          answerText = `You currently have access to **${docs.length}** indexed ${docs.length === 1 ? 'document' : 'documents'}:\n\n${lines.join('\n')}${suffix}`;
+        }
+      }
+      const saved = await prisma.aiAnswerHistory.create({
+        data: {
+          request_id: requestId,
+          org_id: req.user.org_id,
+          workspace_id: req.user.workspace_id,
+          user_id: req.user.user_id,
+          conversation_id: conversation.id,
+          question: savedQuestion,
+          answer: answerText,
+          sources: [],
+          has_answer: true,
+          model: 'system',
+          latency_ms: Math.round(performance.now() - started),
+        },
+        select: { id: true },
+      });
+      const payload = {
+        answer: answerText,
+        sources: [],
+        has_answer: true,
+        pipeline: 'metadata',
+        model: 'system',
+        history_id: saved.id,
+        conversation_id: conversation.id,
+        conversation_title: conversation.title,
+      };
+      if (streaming) {
+        send('token', answerText);
+        send('citations', payload);
+        res.end();
+        return;
+      }
+      return res.json(payload);
+    }
     if (typeof req.body.query === 'string') {
       auditEntry = {
         question: savedQuestion,
