@@ -1,0 +1,9 @@
+{$EKIP_API_DOMAIN:api.localhost} {
+	encode gzip
+	reverse_proxy backend:5000
+}
+
+{$EKIP_DOMAIN:localhost} {
+	encode gzip
+	reverse_proxy frontend:5173
+}

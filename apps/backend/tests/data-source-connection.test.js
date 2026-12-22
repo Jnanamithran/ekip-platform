@@ -1,5 +1,6 @@
 process.env.JWT_SECRET = 'test-secret-that-is-at-least-32-characters-long';
 process.env.TOKEN_ENCRYPTION_KEY = '01'.repeat(32);
+process.env.SQL_SOURCE_ALLOWED_HOSTS = 'db.example.test';
 
 const request = require('supertest');
 const jwt = require('jsonwebtoken');

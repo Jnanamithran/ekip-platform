@@ -1234,7 +1234,7 @@ function documentFailureStage(err) {
   const detail = err.response?.data?.detail;
   if (
     err.config?.url === `${AI_SERVICE_URL}/ingest`
-    && [422, 502].includes(err.response?.status)
+    && [413, 422, 502].includes(err.response?.status)
     && typeof detail === 'string'
   ) {
     return detail;
@@ -2315,7 +2315,7 @@ async function processIngestAttempt(job, { renew, complete }) {
     try {
       await axios.post(AI_SERVICE_URL + '/index/refresh-latest', {
         org_id: orgId, workspace_id: document.department.workspace_id, filename: document.filename,
-      }, { headers: AI_SERVICE_HEADERS });
+      }, { headers: AI_SERVICE_HEADERS, timeout: 15000 });
     } catch (err) {
       logInternalError('[ai] latest flags need reconciliation', err);
     }

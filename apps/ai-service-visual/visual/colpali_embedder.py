@@ -134,7 +134,17 @@ def ensure_visual_collection() -> None:
 # ── Core embedding helpers ────────────────────────────────────────────────────
 
 def _render_document_page(doc: pymupdf.Document, page_num: int) -> Image.Image:
-    pix = doc[page_num - 1].get_pixmap(dpi=RENDER_DPI)
+    page = doc[page_num - 1]
+    max_pixels = int(os.getenv("MAX_PDF_RENDER_PIXELS", "25000000"))
+    scale = RENDER_DPI / 72.0
+    width = int(page.rect.width * scale) + 1
+    height = int(page.rect.height * scale) + 1
+    if width * height > max_pixels:
+        raise ValueError(
+            f"PDF page renders to {width}x{height} ({width * height:,} pixels), "
+            f"exceeding the {max_pixels:,} pixel limit (MAX_PDF_RENDER_PIXELS)."
+        )
+    pix = page.get_pixmap(dpi=RENDER_DPI)
     return Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
 
 

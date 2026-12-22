@@ -1,0 +1,60 @@
+name: Check Migration Order
+
+on:
+  pull_request:
+    paths:
+      - 'apps/backend/src/prisma/migrations/**'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/backend/src/prisma/migrations/**'
+
+jobs:
+  check-order:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify migration format, no renames/deletes, and monotonic order vs main
+        run: |
+          python3 - <<'EOF'
+          import os, re, subprocess, sys
+
+          mig_dir = "apps/backend/src/prisma/migrations"
+          pat = re.compile(r"^(\d{14})_[a-z0-9_]+$")
+
+          def list_migs(ref=None):
+              if ref is None:
+                  return sorted(d for d in os.listdir(mig_dir) if os.path.isdir(os.path.join(mig_dir, d)))
+              out = subprocess.check_output(
+                  ["git", "ls-tree", "--name-only", f"{ref}:{mig_dir}"],
+                  text=True,
+              )
+              return sorted(line for line in out.splitlines() if re.match(r"^\d{14}_", line))
+
+          current = list_migs()
+          invalid = [e for e in current if not pat.match(e)]
+          if invalid:
+              print("Invalid migration directory names:", invalid, file=sys.stderr)
+              sys.exit(1)
+
+          try:
+              base = list_migs("origin/main")
+          except subprocess.CalledProcessError:
+              base = []
+
+          if base:
+              removed = set(base) - set(current)
+              if removed:
+                  print("Renamed or deleted migrations detected:", sorted(removed), file=sys.stderr)
+                  sys.exit(1)
+              latest_base = base[-1]
+              new_migs = sorted(set(current) - set(base))
+              out_of_order = [m for m in new_migs if m <= latest_base]
+              if out_of_order:
+                  print(f"New migrations must sort after {latest_base}:", out_of_order, file=sys.stderr)
+                  sys.exit(1)
+
+          print(f"Verified {len(current)} migration directories against origin/main.")
+          EOF

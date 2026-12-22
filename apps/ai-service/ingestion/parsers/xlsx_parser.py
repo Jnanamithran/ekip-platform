@@ -6,14 +6,54 @@ Good for factual/lookup-style queries (e.g. "what's the price of item X").
 """
 
 import logging
+import os
 from contextlib import closing
+from zipfile import ZipFile
 
 import openpyxl
 from openpyxl.utils import column_index_from_string, get_column_letter
-from ..schema import IngestResult, PageContent, FileType
+from ..schema import IngestResult, IngestionLimitExceeded, PageContent, FileType
 
 
 logger = logging.getLogger(__name__)
+DEFAULT_MAX_XLSX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+DEFAULT_MAX_XLSX_CELLS = 250_000
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    value = int(raw)
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
+def _check_xlsx_limits(file_path: str) -> None:
+    max_bytes = _positive_int_env("MAX_XLSX_UNCOMPRESSED_BYTES", DEFAULT_MAX_XLSX_UNCOMPRESSED_BYTES)
+    max_cells = _positive_int_env("MAX_XLSX_CELLS", DEFAULT_MAX_XLSX_CELLS)
+
+    with ZipFile(file_path) as archive:
+        uncompressed = sum(info.file_size for info in archive.infolist())
+    if uncompressed > max_bytes:
+        raise IngestionLimitExceeded(
+            f"XLSX uncompressed size ({uncompressed:,} bytes) exceeds the "
+            f"{max_bytes:,} byte limit (MAX_XLSX_UNCOMPRESSED_BYTES)."
+        )
+
+    cell_count = 0
+    with closing(openpyxl.load_workbook(file_path, read_only=True, data_only=True, keep_links=False)) as wb:
+        for sheet in wb.worksheets:
+            if sheet.sheet_state != "visible":
+                continue
+            sheet.reset_dimensions()
+            for row in sheet.iter_rows(values_only=True):
+                cell_count += len(row)
+                if cell_count > max_cells:
+                    raise IngestionLimitExceeded(
+                        f"XLSX exceeds the {max_cells:,} cell limit (MAX_XLSX_CELLS)."
+                    )
 
 
 def _hidden_columns(sheet):
@@ -57,6 +97,7 @@ def _count_uncached_formulas(file_path: str, cached_workbook: openpyxl.Workbook)
 
 
 def parse_xlsx(file_path: str, filename: str) -> IngestResult:
+    _check_xlsx_limits(file_path)
     pages = []
     omitted_hidden = False
     with closing(openpyxl.load_workbook(file_path, data_only=True)) as workbook:
@@ -102,7 +143,7 @@ def parse_xlsx(file_path: str, filename: str) -> IngestResult:
                     continue
 
                 row_text = f"Sheet: {sheet.title} | " + " | ".join(paired)
-                last_column = max(headers, default=1)
+                last_column = max(len(values), max(headers, default=1))
                 pages.append(PageContent(
                     page_num=row_num,
                     text=row_text,

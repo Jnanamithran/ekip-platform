@@ -256,10 +256,16 @@ async def ingest(
         def index_pdf():
             # Keep PDF operations off the event loop and yield the model between pages.
             import pymupdf
+            max_pages = int(os.getenv("MAX_PDF_PAGES", "500"))
             with pymupdf.open(str(tmp_path)) as doc:
                 total_pages = len(doc)
             if not total_pages:
                 raise HTTPException(status_code=422, detail="PDF has zero pages — nothing to embed.")
+            if total_pages > max_pages:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"PDF has {total_pages} pages, exceeding the {max_pages} page limit (MAX_PDF_PAGES).",
+                )
             if requested_pages is not None:
                 return index_visual_pages(
                     pdf_path=str(tmp_path),

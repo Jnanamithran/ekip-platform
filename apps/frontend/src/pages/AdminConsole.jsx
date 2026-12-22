@@ -15,13 +15,7 @@ import AuditLog from "./AuditLog";
 import EvaluationCandidates from "./EvaluationCandidates";
 import DocumentAccessAudit from "./DocumentAccessAudit";
 import ModelRegistry from "./ModelRegistry";
-import DocumentSets from "./DocumentSets";
-import SlackBots from "./SlackBots";
-import AgentActions from "./AgentActions";
-import SearchSettings from "./SearchSettings";
-import DocumentProcessing from "./DocumentProcessing";
 import ApiKeys from "./ApiKeys";
-import TokenRateLimits from "./TokenRateLimits";
 import QueryHistory from "./QueryHistory";
 
 const TAB_DESCRIPTIONS = {
@@ -33,13 +27,7 @@ const TAB_DESCRIPTIONS = {
   "knowledge-gaps": "Clustered unanswered questions from the last 90 days.",
   "knowledge-health": "Monitor stale editions, duplicate content, and recorded conflicts.",
   models: "Manage approved Ollama and external LLM providers and evaluation reports.",
-  "search-settings": "Configure default hybrid search, reranking, and caching parameters.",
-  "document-processing": "Configure chunking strategy, OCR thresholds, and visual routing defaults.",
-  "document-sets": "Group authorized documents into reusable sets across folders.",
-  "slack-bots": "Configure encrypted Slack bot connections and default channel assistants.",
-  actions: "Define external HTTP actions available to custom agents.",
   "api-keys": "Issue personal API keys and manage or revoke active workspace keys.",
-  "token-rate-limits": "Set global and role-scoped token and query budgets.",
   audit: "Browse and export the append-only organization compliance log.",
   "document-access": "Audit document role grants, stale access, and vector index drift.",
   "evaluation-candidates": "Review opted-in feedback and export synthetic evaluation fixtures.",
@@ -87,13 +75,7 @@ export default function AdminConsole({ defaultTab }) {
             {activeTab === "audit" && <AuditLog embedded />}
             {activeTab === "document-access" && <DocumentAccessAudit />}
             {activeTab === "models" && <ModelRegistry />}
-            {activeTab === "search-settings" && <SearchSettings />}
-            {activeTab === "document-processing" && <DocumentProcessing />}
-            {activeTab === "document-sets" && <DocumentSets />}
-            {activeTab === "slack-bots" && <SlackBots />}
-            {activeTab === "actions" && <AgentActions />}
             {activeTab === "api-keys" && <ApiKeys />}
-            {activeTab === "token-rate-limits" && <TokenRateLimits />}
             {activeTab === "evaluation-candidates" && <EvaluationCandidates embedded />}
           </div>
         </>

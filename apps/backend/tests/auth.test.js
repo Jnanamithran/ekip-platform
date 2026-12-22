@@ -403,6 +403,7 @@ describe('POST /ai/sql/ask', () => {
     columns: [{ column_name: 'id' }],
   }];
   beforeEach(() => {
+    process.env.SQL_SOURCE_ALLOWED_HOSTS = 'fixture.test';
     const { password, ...fields } = connection;
     mockPrisma.dataSource.findFirst.mockReset().mockResolvedValue({
       ...fields,
@@ -1293,6 +1294,7 @@ describe('Authentication audit events', () => {
   const authorization = `Bearer ${sign(payload)}`;
 
   beforeEach(() => {
+    process.env.SQL_SOURCE_ALLOWED_HOSTS = 'fixture.test';
     mockPrisma.auditLog.create.mockClear();
     mockPrisma.$transaction.mockResolvedValue([]);
   });
