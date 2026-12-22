@@ -159,14 +159,6 @@ const NAV_ITEMS = [
     permissions: ["workspace:manage"],
   },
   {
-    label: "RAG Playground",
-    path: "/app/playground",
-    section: "Tools",
-    icon: "playground",
-    permissions: ["documents:search", "playground:run"],
-    requireAll: true,
-  },
-  {
     label: "Permission Simulator",
     path: "/app/permission-simulator",
     section: "Tools",

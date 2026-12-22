@@ -72,12 +72,6 @@ router.patch(
   '/documents/:id/supersedes', requirePermission('documents:search'),
   requirePermission('documents:reindex'), documentVersions.setSupersedes
 );
-const playgroundPermissions = [requirePermission('documents:search'), requirePermission(PLAYGROUND_RUN)];
-router.get('/playground/options', ...playgroundPermissions, playground.options);
-router.get('/playground/traces', ...playgroundPermissions, playground.listTraces);
-router.get('/playground/traces/:id', ...playgroundPermissions, playground.getTrace);
-router.post('/playground', ...playgroundPermissions, queryLimiter, playground.run);
-router.post('/playground/authorize-context', ...playgroundPermissions, playground.authorizeContext);
 const simulatorPermissions = [requirePermission('documents:search'), requireAnyPermission(SIMULATE_ROLES, SIMULATE_USERS)];
 router.get('/permission-simulator/options', ...simulatorPermissions, permissionSimulator.options);
 router.post('/permission-simulator', ...simulatorPermissions, queryLimiter, permissionSimulator.run);
