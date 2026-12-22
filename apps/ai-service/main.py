@@ -68,7 +68,7 @@ from generation.sql_validation import SqlValidationError
 from generation.tenant_sql import SqlTableRowPolicy, SqlTenantScope
 from citations.extractor import extract_citations
 from ingestion.service import ingest_document
-from ingestion.schema import FileType
+from ingestion.schema import FileType, IngestionLimitExceeded
 from chunking.service import chunk_document
 from data_sources import introspect_schema
 
@@ -1788,9 +1788,21 @@ async def ingest(
             )
 
         await update_document('Saving uploaded file', 10)
+        max_ingest_bytes = int(os.getenv('MAX_INGEST_FILE_BYTES', str(50 * 1024 * 1024)))
+        if max_ingest_bytes <= 0:
+            raise ValueError('MAX_INGEST_FILE_BYTES must be a positive integer')
         with tempfile.TemporaryDirectory() as temp_dir:
             file_path = Path(temp_dir) / f'{uuid.uuid4()}{Path(filename).suffix}'
-            await asyncio.to_thread(file_path.write_bytes, await file.read())
+            total_bytes = 0
+            with open(file_path, 'wb') as out:
+                while chunk := await file.read(1024 * 1024):
+                    total_bytes += len(chunk)
+                    if total_bytes > max_ingest_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f'File exceeds the {max_ingest_bytes:,} byte ingestion limit (MAX_INGEST_FILE_BYTES).',
+                        )
+                    out.write(chunk)
 
             # --- Step 1: parse the uploaded file into pages ---
             await update_document('Parsing document pages', 20)
@@ -2004,6 +2016,9 @@ async def ingest(
             }
     except HTTPException:
         raise
+    except IngestionLimitExceeded as exc:
+        logger.warning('Document ingestion rejected (%s)', exc)
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except Exception as exc:
         logger.error('Document ingestion failed (%s)', type(exc).__name__)
         raise HTTPException(status_code=500, detail='Document indexing failed') from exc
@@ -2071,14 +2086,18 @@ async def preview_pdf_page_image(
         raise HTTPException(status_code=413, detail='File exceeds the 50 MB preview limit')
     try:
         import pymupdf
+        from ingestion.parsers.pdf_parser import check_pdf_render_pixels
 
         with pymupdf.open(stream=content, filetype='pdf') as document:
             if page_num > len(document):
                 raise HTTPException(status_code=404, detail='PDF page not found')
+            check_pdf_render_pixels(document[page_num - 1], 144)
             image = document[page_num - 1].get_pixmap(dpi=144, alpha=False).tobytes('jpeg')
         return Response(image, media_type='image/jpeg', headers={'Cache-Control': 'private, no-store'})
     except HTTPException:
         raise
+    except IngestionLimitExceeded as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except Exception as exc:
         logger.warning('PDF page rendering failed (%s)', type(exc).__name__)
         raise HTTPException(status_code=422, detail='PDF page could not be rendered') from exc

@@ -6,14 +6,32 @@ We batch every N paragraphs into one PageContent unit — keeps chunking
 input consistent with PDF's page-based structure.
 """
 
+import os
+from zipfile import ZipFile
+
 from docx import Document
 from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
-from ..schema import IngestResult, PageContent, FileType
+from ..schema import IngestResult, IngestionLimitExceeded, PageContent, FileType
 
 PARAGRAPHS_PER_BLOCK = 15  # tune based on avg paragraph length
+DEFAULT_MAX_DOCX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+
+
+def _check_docx_limits(file_path: str) -> None:
+    raw = os.getenv("MAX_DOCX_UNCOMPRESSED_BYTES")
+    max_bytes = int(raw) if raw and raw.strip() else DEFAULT_MAX_DOCX_UNCOMPRESSED_BYTES
+    if max_bytes <= 0:
+        raise ValueError("MAX_DOCX_UNCOMPRESSED_BYTES must be a positive integer")
+    with ZipFile(file_path) as archive:
+        uncompressed = sum(info.file_size for info in archive.infolist())
+    if uncompressed > max_bytes:
+        raise IngestionLimitExceeded(
+            f"DOCX uncompressed size ({uncompressed:,} bytes) exceeds the "
+            f"{max_bytes:,} byte limit (MAX_DOCX_UNCOMPRESSED_BYTES)."
+        )
 
 
 def _style_hidden(style) -> bool | None:
@@ -27,6 +45,7 @@ def _style_hidden(style) -> bool | None:
 
 
 def parse_docx(file_path: str, filename: str) -> IngestResult:
+    _check_docx_limits(file_path)
     doc = Document(file_path)
     defaults = doc.styles.element.xpath("./w:docDefaults/w:rPrDefault/w:rPr/w:vanish")
     default_hidden = bool(defaults) and defaults[0].get(qn("w:val"), "true") not in {"0", "false", "off"}

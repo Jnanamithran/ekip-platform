@@ -11,14 +11,39 @@ from collections import defaultdict
 
 import pymupdf  # PyMuPDF
 import numpy as np
-from ..schema import ExtractedTable, IngestResult, PageContent, FileType
+from ..schema import ExtractedTable, IngestResult, IngestionLimitExceeded, PageContent, FileType
 
 # A page with fewer native text characters may be a scan.
 SCANNED_DOC_CHAR_THRESHOLD = 50
 logger = logging.getLogger(__name__)
 MARGIN_REPEAT_RATIO = 0.40
 MARGIN_HEIGHT_RATIO = 0.08
+DEFAULT_MAX_PDF_PAGES = 500
+DEFAULT_MAX_PDF_RENDER_PIXELS = 25_000_000
+OCR_RENDER_DPI = 200
 DOCUMENT_VERSION = re.compile(r"(?<![a-z0-9])(?:version|rev|v)\s*[._-]?\s*(\d+(?:\.\d+)*)(?![a-z0-9])", re.I)
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    value = int(raw)
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
+def check_pdf_render_pixels(page, dpi: int, max_pixels: int | None = None) -> None:
+    limit = _positive_int_env("MAX_PDF_RENDER_PIXELS", DEFAULT_MAX_PDF_RENDER_PIXELS) if max_pixels is None else max_pixels
+    scale = dpi / 72.0
+    width = int(page.rect.width * scale) + 1
+    height = int(page.rect.height * scale) + 1
+    if width * height > limit:
+        raise IngestionLimitExceeded(
+            f"PDF page renders to {width}x{height} ({width * height:,} pixels), "
+            f"exceeding the {limit:,} pixel limit (MAX_PDF_RENDER_PIXELS)."
+        )
 
 
 def _repeating_margin_regions(doc) -> dict[int, list[tuple[float, float, float, float]]]:
@@ -99,7 +124,8 @@ def _pixmap_to_rgb_array(pix) -> "np.ndarray":
 def _render_page_to_rgb(doc, page_num: int) -> "np.ndarray":
     """Render a single page of an open document to a HxWx3 uint8 RGB array."""
     page = doc[page_num - 1]
-    pix = page.get_pixmap(dpi=200)
+    check_pdf_render_pixels(page, OCR_RENDER_DPI)
+    pix = page.get_pixmap(dpi=OCR_RENDER_DPI)
     return _pixmap_to_rgb_array(pix)
 
 
@@ -236,6 +262,11 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
 
     doc = pymupdf.open(file_path)
     try:
+        max_pages = _positive_int_env("MAX_PDF_PAGES", DEFAULT_MAX_PDF_PAGES)
+        if len(doc) > max_pages:
+            raise IngestionLimitExceeded(
+                f"PDF has {len(doc)} pages, exceeding the {max_pages} page limit (MAX_PDF_PAGES)."
+            )
         try:
             raw_first_page = _visible_page_text(doc[0])[0] if len(doc) else ""
         except Exception:
@@ -283,6 +314,7 @@ def parse_pdf(file_path: str, filename: str) -> IngestResult:
                 if has_page_content:
                     scanned_page_count += 1
                     # OCR sparse pages before routing unresolved content to ColPali.
+                    check_pdf_render_pixels(page, OCR_RENDER_DPI)
                     try:
                         ocr_text = try_ocr_page(file_path, page_num, doc=doc)
                     except Exception:

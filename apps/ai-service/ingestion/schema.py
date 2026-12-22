@@ -9,6 +9,10 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
+class IngestionLimitExceeded(ValueError):
+    """Raised when an uploaded file exceeds a configured resource limit."""
+
+
 class FileType(str, Enum):
     PDF = "pdf"
     DOCX = "docx"
