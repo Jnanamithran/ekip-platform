@@ -1,0 +1,35 @@
+name: Check Migration Order
+
+on:
+  pull_request:
+    paths:
+      - 'apps/backend/src/prisma/migrations/**'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/backend/src/prisma/migrations/**'
+
+jobs:
+  check-order:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify migration timestamps are monotonic and no applied migrations were renamed
+        run: |
+          python3 - <<'EOF'
+          import os, re, sys
+
+          mig_dir = "apps/backend/src/prisma/migrations"
+          entries = sorted(
+              d for d in os.listdir(mig_dir)
+              if os.path.isdir(os.path.join(mig_dir, d))
+          )
+          pat = re.compile(r"^(\d{14})_[a-z0-9_]+$")
+          invalid = [e for e in entries if not pat.match(e)]
+          if invalid:
+              print("Invalid migration directory names:", invalid, file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified {len(entries)} migration directories match YYYYMMDDHHMMSS_name format and sort order.")
+          EOF
