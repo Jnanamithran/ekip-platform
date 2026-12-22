@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Restore a PostgreSQL custom-format backup created by scripts/backup.sh.
-# Usage: DATABASE_URL=postgresql://... ./scripts/restore.sh backups/ekip-YYYYMMDDTHHMMSSZ.dump
+# Full restore wrapper delegating to ops/backup_restore.py.
+# Restores PostgreSQL, uploaded files, and Qdrant snapshots.
+# Usage: PROJECT_NAME=ekip ./scripts/restore.sh backups/ekip-YYYYMMDDTHHMMSSZ
 
-if [[ -z "${DATABASE_URL:-}" ]]; then
-  echo "ERROR: DATABASE_URL is required." >&2
+PROJECT_NAME="${PROJECT_NAME:-ekip}"
+BACKUP_TARGET="${1:-}"
+if [[ -z "$BACKUP_TARGET" || ! -d "$BACKUP_TARGET" ]]; then
+  echo "ERROR: Provide an existing backup directory created by scripts/backup.sh." >&2
   exit 1
 fi
 
-DUMP_FILE="${1:-}"
-if [[ -z "$DUMP_FILE" || ! -f "$DUMP_FILE" ]]; then
-  echo "ERROR: Provide an existing backup dump file path." >&2
-  exit 1
-fi
-
-pg_restore --clean --if-exists --no-owner --no-acl --dbname="$DATABASE_URL" "$DUMP_FILE"
-echo "Restored backup from ${DUMP_FILE}"
+python3 ops/backup_restore.py --project "$PROJECT_NAME" restore "$BACKUP_TARGET"
+echo "Full restore completed from ${BACKUP_TARGET}"
