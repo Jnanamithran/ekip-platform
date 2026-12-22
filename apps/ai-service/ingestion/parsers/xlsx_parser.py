@@ -143,7 +143,7 @@ def parse_xlsx(file_path: str, filename: str) -> IngestResult:
                     continue
 
                 row_text = f"Sheet: {sheet.title} | " + " | ".join(paired)
-                last_column = max(headers, default=1)
+                last_column = max(len(values), max(headers, default=1))
                 pages.append(PageContent(
                     page_num=row_num,
                     text=row_text,
