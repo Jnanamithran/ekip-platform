@@ -167,4 +167,83 @@ router.put('/web-search', async (req, res, next) => {
   } catch (error) { return next(error); }
 });
 
+router.post('/ollama/pull', async (req, res) => {
+  const model = typeof req.body?.model === 'string' ? req.body.model.trim() : '';
+  if (!/^[a-zA-Z0-9._:/-]{1,120}$/.test(model)) {
+    return res.status(400).json({ error: 'Enter a valid Ollama model tag (for example, qwen2.5:14b).' });
+  }
+
+  const ollamaUrl = (process.env.OLLAMA_URL || 'http://localhost:11434').replace(/\/+$/, '');
+  res.set({
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-store',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
+
+  const send = (payload) => {
+    if (!res.destroyed && !res.writableEnded) {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    }
+  };
+
+  const controller = new AbortController();
+  req.on('close', () => controller.abort());
+
+  try {
+    const upstream = await fetch(`${ollamaUrl}/api/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: model, stream: true }),
+      signal: controller.signal,
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      const text = await upstream.text().catch(() => '');
+      send({ error: text || `Ollama returned HTTP ${upstream.status}` });
+      return res.end();
+    }
+
+    const reader = upstream.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const event = JSON.parse(trimmed);
+          send(event);
+        } catch {
+          // ignore partial JSON line
+        }
+      }
+    }
+
+    if (buffer.trim()) {
+      try {
+        send(JSON.parse(buffer.trim()));
+      } catch {
+        // ignore trailing fragment
+      }
+    }
+
+    await audit.log(req, 'model.pull', { type: 'ollama_model', id: model }).catch(() => {});
+    send({ done: true, status: 'success' });
+    return res.end();
+  } catch (error) {
+    if (error.name !== 'AbortError') {
+      send({ error: error.message || 'Could not reach Ollama to pull model.' });
+    }
+    return res.end();
+  }
+});
+
 module.exports = router;

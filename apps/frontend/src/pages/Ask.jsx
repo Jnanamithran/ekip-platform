@@ -570,6 +570,7 @@ export default function Ask() {
                   result: {
                     answer: turn.answer,
                     sources: turn.sources,
+                    unsupported_sentences: turn.unsupported_sentences,
                     model: turn.model,
                     has_answer: turn.has_answer,
                   },
@@ -625,6 +626,7 @@ export default function Ask() {
                     result: {
                       answer: turn.answer,
                       sources: turn.sources,
+                      unsupported_sentences: turn.unsupported_sentences,
                       model: turn.model,
                       has_answer: turn.has_answer,
                     },
@@ -747,6 +749,7 @@ export default function Ask() {
                           result: {
                             answer: turn.answer,
                             sources: turn.sources,
+                            unsupported_sentences: turn.unsupported_sentences,
                             model: turn.model,
                             has_answer: turn.has_answer,
                           },

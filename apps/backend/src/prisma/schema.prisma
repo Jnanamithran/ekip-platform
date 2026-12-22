@@ -547,6 +547,7 @@ model AiAnswerHistory {
   question      String
   answer        String
   sources       Json
+  unsupported_sentences String[] @default([])
   model         String
   model_config_key String?
   model_latency_ms Int?

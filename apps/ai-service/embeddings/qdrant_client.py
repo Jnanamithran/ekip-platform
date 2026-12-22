@@ -97,8 +97,18 @@ def _ensure_collection() -> None:
             sparse_vectors_config={"sparse": SparseVectorParams(modifier=Modifier.IDF)},
         )
 
+    collection = get_client().get_collection(COLLECTION_NAME)
+    vectors = collection.config.params.vectors
+    dense = vectors.get("dense") if isinstance(vectors, dict) else None
+    if dense is None or dense.size != VECTOR_SIZE:
+        size = dense.size if dense is not None else "unavailable"
+        raise ValueError(
+            f"Qdrant collection {COLLECTION_NAME} has dense vector size {size}; "
+            f"expected {VECTOR_SIZE}. Re-index documents into a compatible collection."
+        )
+
     client = get_write_client()
-    existing_payload_indexes = set(get_client().get_collection(COLLECTION_NAME).payload_schema)
+    existing_payload_indexes = set(collection.payload_schema)
     # Repair existing collections too; installations created before these
     # indexes existed must not keep scanning tenant and role filters.
     for field, schema_type in RBAC_PAYLOAD_INDEXES.items():

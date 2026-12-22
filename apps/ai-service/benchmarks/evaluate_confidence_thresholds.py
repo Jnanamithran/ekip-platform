@@ -3,10 +3,9 @@
 import argparse
 import json
 from pathlib import Path
-from types import SimpleNamespace
-
 from benchmarks.demo_corpus import load_evaluation_fixture
-from reranking.reranker import _MODEL_NAME, rerank
+from reranking.reranker import RERANKER_MODEL, rerank
+from retrieval.schema import RetrievedChunk
 
 
 FIXTURE = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "demo_corpus"
@@ -17,7 +16,7 @@ def evaluate() -> dict:
     allowed = [passage for passage in fixture["passages"] if passage["scope"] == "allowed"]
     scored = []
     for question in fixture["questions"]:
-        candidates = [SimpleNamespace(
+        candidates = [RetrievedChunk(
             chunk_id=passage["id"],
             document_id=passage["id"],
             filename=passage["id"],
@@ -85,7 +84,7 @@ def evaluate() -> dict:
         if row["min_score"] == 6.62 and row["min_margin"] == 0.19
     )
     return {
-        "reranker_model": _MODEL_NAME,
+        "reranker_model": RERANKER_MODEL,
         "fixture": "tests/fixtures/demo_corpus",
         "question_count": len(scored),
         "supported_question_count": sum(row["supported"] for row in scored),

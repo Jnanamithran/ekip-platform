@@ -46,7 +46,10 @@ def test_playground_reports_weighted_stages_and_authorized_prompt(monkeypatch, r
     monkeypatch.setattr(main, "authorize_document_context", authorize)
     predict = Mock(return_value=[0.2, 0.9])
     monkeypatch.setattr(reranker, "_get_reranker", lambda: SimpleNamespace(
-        predict=predict, tokenizer=SimpleNamespace(encode=lambda text, **_: text.split(), decode=lambda tokens: " ".join(tokens)),
+        predict=predict, tokenizer=SimpleNamespace(
+            encode=lambda text, **_: text.split(), decode=lambda tokens: " ".join(tokens),
+            num_special_tokens_to_add=lambda **_: 3,
+        ),
     ))
     chat = Mock(return_value={"message": {"content": json.dumps({
         "can_answer": True, "evidence": [{"source": 1, "quote": "Verification note for dense-doc."}],

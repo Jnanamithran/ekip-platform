@@ -130,9 +130,12 @@ fails.
    writing history. The final citations event carries the saved answer.
    JSON clients can still use the same endpoint.
 7. Source tags resolve to the packed passages. Untagged answers use sentence
-   overlap of at least 30%, then the first two sources as a fallback.
-   These fallback links identify candidate evidence and do not certify that
-   every claim is supported. Claim verification keeps its separate evidence checks.
+   overlap of at least 30% to select fallback citations. The answer checks
+   numeric values, currency amounts, percentages, and common written dates
+   against the text excerpts cited by each sentence. The citation warning
+   lists sentences whose values could not be matched and stays with the answer
+   in history. This checks literal values. Confirm that the surrounding context
+   supports the claim before relying on the answer.
 
 Run the edition fixture with `python evaluate.py --fixture question_set_versions.json --variants hybrid-rerank`.
 The pull-request gate checks exact source editions for agreement,
@@ -294,6 +297,9 @@ page-image previews.
 | Variable | Typical local value | Purpose |
 | --- | --- | --- |
 | `QDRANT_URL` | `http://localhost:6333` | Qdrant service URL |
+| `EMBEDDING_MODEL` / `EMBEDDING_VECTOR_SIZE` | `BAAI/bge-small-en-v1.5` / `384` | Dense encoder and collection dimensions |
+| `RERANKER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | CPU cross-encoder with one raw relevance score per query-passage pair |
+| `RERANKER_REWRITE_SCORE` / `RERANKER_MIN_SCORE` | `-2.5` / `-6` | Raw score thresholds for rewriting a query and keeping passages in Ask |
 | `OLLAMA_URL` | `http://localhost:11434` | Ollama service URL |
 | `LLM_MODEL` | `qwen3.5:4b` | Ollama model for document answers, route classification, and query rewriting |
 | `LLM_FALLBACK_MODEL` | `llama3.2:3b` | Used when the configured model is missing |
@@ -322,6 +328,17 @@ page-image previews.
 | `QWEN_MODEL` | `Qwen/Qwen2-VL-2B-Instruct` | Visual QA model |
 | `VISUAL_STORAGE` | `uploads/visual` | Rendered visual page storage |
 | `RENDER_DPI` | `150` | PDF rendering resolution |
+
+For multilingual retrieval, the repository's [English and Malayalam benchmark](../apps/ai-service/benchmarks/multilingual/README.md)
+tested `intfloat/multilingual-e5-small` with `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`.
+The supported multilingual E5 models apply `query: ` and `passage: ` to their
+respective inputs by default. Override them with `EMBEDDING_QUERY_PREFIX` and
+`EMBEDDING_PASSAGE_PREFIX` when another recipe requires it. Set and validate
+both reranker thresholds on representative queries before serving a custom
+model. When changing the dense encoder or its passage prefix, build and verify
+a fresh index in separate Qdrant storage before switching traffic. Equal
+vector dimensions alone do not make embeddings from different models compatible.
+Changing the reranker alone leaves stored vectors usable.
 
 The AI service logs one RAG timing record per request, with resolved version,
 retrieved count, top reranker score, cache status, time to first visible token

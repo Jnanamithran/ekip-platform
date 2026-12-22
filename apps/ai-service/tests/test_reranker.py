@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from reranking import reranker
 from retrieval.schema import RetrievedChunk
 
@@ -12,7 +14,7 @@ def test_reranker_scores_child_and_preserves_parent_metadata(monkeypatch):
         section_title="Travel voucher policy", structure_type="text", score=0.4,
     )
     calls = []
-    model = SimpleNamespace(predict=lambda pairs: calls.extend(pairs) or [0.9])
+    model = SimpleNamespace(tokenizer=WordTokenizer(), predict=lambda pairs, **_: calls.extend(pairs) or [0.9])
     monkeypatch.setattr(reranker, "_get_reranker", lambda: model)
 
     result = reranker.rerank("When do vouchers expire?", [chunk], top_n=1)[0]
@@ -30,6 +32,9 @@ class WordTokenizer:
     def decode(self, tokens):
         return " ".join(tokens)
 
+    def num_special_tokens_to_add(self, pair=False):
+        return 3 if pair else 2
+
 
 def test_reranker_uses_context_but_returns_original_chunk(monkeypatch):
     chunk = RetrievedChunk(
@@ -37,11 +42,11 @@ def test_reranker_uses_context_but_returns_original_chunk(monkeypatch):
         text="They are available for 90 days.", context="This section covers temporary accommodation vouchers.",
         score=0.4,
     )
-    model = SimpleNamespace(tokenizer=WordTokenizer(), predict=lambda pairs: [1.2])
+    model = SimpleNamespace(tokenizer=WordTokenizer())
     monkeypatch.setattr(reranker, "_get_reranker", lambda: model)
     captured = []
 
-    def predict(pairs):
+    def predict(pairs, **_):
         captured.extend(pairs)
         return [1.2]
 
@@ -56,13 +61,28 @@ def test_reranker_uses_context_but_returns_original_chunk(monkeypatch):
     assert result[0].context == chunk.context
 
 
-def test_reranker_passage_fits_512_tokens_and_trims_context_first():
+def test_reranker_accounts_for_query_and_trims_metadata_before_source(monkeypatch):
     chunk = RetrievedChunk(
         chunk_id="c1", document_id="doc1", filename="policy.pdf", page_num=2,
-        text="source " * 510, context="metadata " * 20, score=0.4,
+        text="source " * 500, context="metadata " * 20, score=0.4,
     )
+    captured = []
+    model = SimpleNamespace(tokenizer=WordTokenizer(), predict=lambda pairs, **_: captured.extend(pairs) or [1.2])
+    monkeypatch.setattr(reranker, "_get_reranker", lambda: model)
+    result = reranker.rerank("query " * 15, [chunk])
 
-    passage = reranker._passage_text(chunk, WordTokenizer())
+    query, passage = captured[0]
+    assert len(query.split()) + len(passage.split()) + 3 == 512
+    assert all(word == "source" for word in passage.split())
+    assert result[0].text == chunk.text
 
-    assert len(passage.split()) == 512
-    assert passage.startswith("metadata metadata")
+
+def test_custom_reranker_requires_model_specific_thresholds(monkeypatch):
+    monkeypatch.delenv("RERANKER_REWRITE_SCORE", raising=False)
+    monkeypatch.delenv("RERANKER_MIN_SCORE", raising=False)
+    with pytest.raises(ValueError, match="custom RERANKER_MODEL"):
+        reranker.reranker_thresholds("another-model")
+
+    monkeypatch.setenv("RERANKER_REWRITE_SCORE", "0.5")
+    monkeypatch.setenv("RERANKER_MIN_SCORE", "-0.5")
+    assert reranker.reranker_thresholds("another-model") == (0.5, -0.5)

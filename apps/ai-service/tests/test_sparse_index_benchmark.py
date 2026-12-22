@@ -55,6 +55,7 @@ def test_existing_qdrant_collection_gets_missing_rbac_payload_indexes(monkeypatc
     client = Mock()
     client.get_collections.return_value.collections = [SimpleNamespace(name=qdrant_client.COLLECTION_NAME)]
     client.get_collection.return_value.payload_schema = {"org_id": object()}
+    client.get_collection.return_value.config.params.vectors = {"dense": SimpleNamespace(size=qdrant_client.VECTOR_SIZE)}
     monkeypatch.setattr(qdrant_client, "get_client", lambda: client)
     monkeypatch.setattr(qdrant_client, "get_write_client", lambda: client)
 
@@ -64,6 +65,21 @@ def test_existing_qdrant_collection_gets_missing_rbac_payload_indexes(monkeypatc
     assert indexed_fields == set(qdrant_client.RBAC_PAYLOAD_INDEXES) - {"org_id"}
     assert "allowed_role_ids" in indexed_fields
     assert "workspace_id" in indexed_fields
+
+
+def test_incompatible_qdrant_dimensions_preserve_existing_collection(monkeypatch):
+    client = Mock()
+    client.get_collections.return_value.collections = [SimpleNamespace(name=qdrant_client.COLLECTION_NAME)]
+    client.get_collection.return_value.config.params.vectors = {"dense": SimpleNamespace(size=qdrant_client.VECTOR_SIZE + 1)}
+    monkeypatch.setattr(qdrant_client, "get_client", lambda: client)
+    monkeypatch.setattr(qdrant_client, "get_write_client", lambda: client)
+
+    with pytest.raises(ValueError, match="Re-index documents into a compatible collection"):
+        qdrant_client.ensure_collection()
+
+    client.create_collection.assert_not_called()
+    client.create_payload_index.assert_not_called()
+    client.delete_collection.assert_not_called()
 
 
 @pytest.mark.skipif(not os.getenv("QDRANT_INTEGRATION_URL"), reason="requires pinned Qdrant 1.20.0 service")

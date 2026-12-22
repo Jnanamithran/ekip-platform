@@ -1,0 +1,129 @@
+.docs-article {
+  color: var(--site-copy);
+  line-height: 1.75;
+}
+
+.docs-article section + section {
+  margin-top: 3rem;
+  border-top: 1px solid var(--site-line);
+  padding-top: 2rem;
+}
+
+.docs-article section {
+  scroll-margin-top: 1.5rem;
+}
+
+.docs-article section > * + * {
+  margin-top: 1rem;
+}
+
+.docs-article h2, .docs-article h3 {
+  color: var(--site-ink);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.docs-article h2 {
+  font-size: 1.75rem;
+  letter-spacing: -.025em;
+}
+
+.docs-article h3 {
+  margin-top: 1.5rem;
+  font-size: 1.125rem;
+}
+
+.docs-article a {
+  color: var(--site-ink);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  overflow-wrap: anywhere;
+}
+
+.docs-article ul, .docs-article ol {
+  padding-inline-start: 1.5rem;
+}
+
+.docs-article ul { list-style: disc; }
+.docs-article ol { list-style: decimal; }
+.docs-article li + li { margin-top: .5rem; }
+
+.docs-article pre, .docs-article :not(pre) > code {
+  border-radius: .5rem;
+  background: var(--site-subtle);
+  color: var(--site-ink);
+  font-size: .8125rem;
+}
+
+.docs-article pre {
+  overflow: auto;
+  border: 1px solid var(--site-line);
+  padding: .875rem 1rem;
+  line-height: 1.65;
+}
+
+.docs-article :not(pre) > code {
+  padding: .15em .3em;
+  overflow-wrap: anywhere;
+}
+
+.docs-copy-btn {
+  position: absolute;
+  top: .5rem;
+  right: .5rem;
+  border: 1px solid var(--site-line);
+  border-radius: .375rem;
+  background: var(--site-page);
+  color: var(--site-copy);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: .7rem;
+  font-weight: 500;
+  padding: .2rem .5rem;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.docs-copy-btn:hover,
+.docs-copy-btn[data-copied="true"] {
+  color: var(--site-ink);
+  border-color: var(--site-ink);
+}
+
+.docs-pager {
+  margin-top: 2.5rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+
+.docs-pager-card {
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  border: 1px solid var(--site-line);
+  border-radius: .75rem;
+  background: var(--site-subtle);
+  padding: .85rem 1rem;
+  text-decoration: none !important;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.docs-pager-card:hover {
+  border-color: var(--site-ink);
+  background: var(--site-page);
+}
+
+.docs-pager-next {
+  text-align: right;
+}
+
+.docs-pager-dir {
+  font-size: .7rem;
+  color: var(--site-muted);
+}
+
+.docs-pager-title {
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--site-ink);
+}

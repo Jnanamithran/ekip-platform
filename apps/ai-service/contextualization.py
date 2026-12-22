@@ -45,8 +45,9 @@ def _get_tokenizer():
     global _tokenizer
     if _tokenizer is None:
         from transformers import AutoTokenizer
+        from reranking.reranker import RERANKER_MODEL
 
-        _tokenizer = AutoTokenizer.from_pretrained("cross-encoder/ms-marco-MiniLM-L-6-v2")
+        _tokenizer = AutoTokenizer.from_pretrained(RERANKER_MODEL, local_files_only=os.getenv("EKIP_OFFLINE") == "1")
     return _tokenizer
 
 

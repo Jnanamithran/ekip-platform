@@ -230,6 +230,31 @@ describe('Workspace-only Ask', () => {
     }
   });
 
+  test('returns citation warnings with the answer and after reloading history', async () => {
+    const sentence = 'The reimbursement limit is $120,000.';
+    mockPrisma.user.findUnique.mockResolvedValue(asker);
+    mockPrisma.$transaction.mockImplementationOnce((callback) => callback(mockPrisma));
+    mockPrisma.document.findMany.mockResolvedValue([{ id: 'policy', access_version: 1, version_number: 1 }]);
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'warned-answer' });
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: {
+      answer: sentence, model: 'text', has_answer: true, context_document_versions: { policy: 1 },
+      sources: [{ id: 'chunk', document_id: 'policy', filename: 'policy.txt', page: 1 }],
+      unsupported_sentences: [sentence],
+    } });
+    try {
+      const answer = await ask({ query: 'How much is the reimbursement limit?' }).expect(200);
+      expect(answer.body.unsupported_sentences).toEqual([sentence]);
+      const saved = mockPrisma.aiAnswerHistory.create.mock.calls[0][0].data;
+      expect(saved.unsupported_sentences).toEqual([sentence]);
+      mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{ id: 'warned-answer', ...saved }]);
+      const history = await request(app).get('/ai/history').query({ conversation_id: 'conversation-1' })
+        .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: asker.id })).expect(200);
+      expect(history.body.entries[0].result.unsupported_sentences).toEqual([sentence]);
+    } finally {
+      post.mockRestore();
+    }
+  });
+
   test.each([
     ['So how are u?', 'check_in'],
     ['Hey, how r u?', 'check_in'],

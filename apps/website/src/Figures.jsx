@@ -1,9 +1,7 @@
 import {Fragment} from 'react'
 import {motion} from 'motion/react'
-import {siQdrant,siOllama,siGithub,siGoogledrive,siJira,siConfluence,siNotion,siDropbox} from 'simple-icons'
-import {FileText,CloudOff} from 'lucide-react'
-import {Upload,ScanText,Scissors,Binary,ShieldCheck,GitMerge,ListOrdered,Sparkles,Quote} from 'lucide-react'
-export const STEP_ICONS=[Upload,ScanText,Scissors,Binary,ShieldCheck,GitMerge,ListOrdered,Sparkles,Quote]
+import {siQdrant,siOllama,siGithub,siJira,siConfluence,siNotion,siDropbox} from 'simple-icons'
+import {FileText,CloudOff,Quote} from 'lucide-react'
 const view={once:true,amount:.4}
 const Draw=({d,delay=0})=><motion.path d={d} fill="none" stroke="currentColor" strokeWidth="1.5" initial={{pathLength:0}} whileInView={{pathLength:1}} viewport={view} transition={{duration:1,delay}}/>
 const Doc=({x,y,label,r=0})=><g transform={`translate(${x} ${y}) rotate(${r})`}><path d="M0 0h50l16 16v66H0z" fill="var(--site-surface)" stroke="currentColor"/><path d="M50 0v16h16M10 28h44M10 38h36M10 48h44" fill="none" stroke="var(--site-outline)"/><text x="33" y="72" textAnchor="middle" fontSize="11" className="font-mono">{label}</text></g>
@@ -18,12 +16,21 @@ export function ServerFigure(){return <div className="rounded-3xl border-2 borde
   <div className="flex flex-col items-center md:flex-row">{NODE.map(([l,n,c],i)=><Fragment key={n}>{i>0&&<div aria-hidden className="flow relative h-1 w-full max-w-24 flex-1 overflow-hidden bg-neutral-200 max-md:my-6 max-md:rotate-90"/>}
     <motion.div initial={{scale:.6,opacity:0}} whileInView={{scale:1,opacity:1}} viewport={view} transition={{delay:i*.2}} className="flex w-32 flex-col items-center gap-3"><span className="grid size-24 place-items-center rounded-full text-white shadow-lg" style={{background:c}}>{l?<svg viewBox="0 0 24 24" className="size-11 fill-current"><path d={l.path}/></svg>:i?<Quote size={40}/>:<FileText size={40}/>}</span>{n}</motion.div></Fragment>)}</div>
   <p className="mt-8 flex items-center justify-center gap-2 text-sm text-neutral-500"><CloudOff size={20} color="#404040"/>External AI is off unless configured</p></div>}
-const RING=[[siGithub,'GitHub'],[siGoogledrive,'Google Drive'],[siJira,'Jira'],[siConfluence,'Confluence'],[siNotion,'Notion'],[null,'Slack'],[null,'SharePoint'],[siDropbox,'Dropbox']]
+const RING=[[siGithub,'GitHub'],[null,'Google Drive™','./google-drive.png'],[siJira,'Jira'],[siConfluence,'Confluence'],[siNotion,'Notion'],[null,'Slack'],[null,'SharePoint'],[siDropbox,'Dropbox']]
 const spin=r=>({animate:{rotate:r},transition:{duration:30,repeat:Infinity,ease:'linear'}})
 const BRAND={Slack:'text-[#4A154B] dark:text-fuchsia-300',SharePoint:'text-[#038387] dark:text-teal-300'}
 export function Orbit(){return <div className="relative mx-auto aspect-square w-full max-w-md overflow-clip"><motion.div {...spin(360)} className="absolute inset-0"><div className="absolute inset-[12%] rounded-full border border-dashed border-site-outline"/>
-  {RING.map(([l,n],i)=>{const a=i/RING.length*2*Math.PI;return <div key={n} title={n} style={{left:`${50+38*Math.cos(a)}%`,top:`${50+38*Math.sin(a)}%`,marginLeft:-32,marginTop:-32}} className="absolute size-16"><motion.div {...spin(-360)} className="grid size-full place-items-center rounded-2xl border border-site-line bg-site-surface shadow-lg">{l?<svg viewBox="0 0 24 24" role="img" aria-label={n} className="size-8" fill={l===siGithub||l===siNotion?'var(--site-ink)':'#'+l.hex}><path d={l.path}/></svg>:<span className={'text-[10px] font-bold '+BRAND[n]}>{n}</span>}</motion.div></div>})}</motion.div>
-  <div className="absolute inset-0 m-auto grid size-28 place-items-center rounded-3xl border border-site-line bg-site-surface text-2xl font-bold shadow-xl">EKIP</div></div>}
+  {RING.map(([icon,name,image],i)=>{
+    const angle=i/RING.length*2*Math.PI
+    return <div key={name} title={name} style={{left:`${50+38*Math.cos(angle)}%`,top:`${50+38*Math.sin(angle)}%`}} className="absolute size-16 -translate-1/2">
+      <motion.div {...spin(-360)} className="grid size-full place-items-center rounded-2xl border border-site-line bg-site-surface shadow-lg">
+        {image ? <img src={image} alt={name} width="32" height="32" className="object-contain"/> : icon ?
+          <svg viewBox="0 0 24 24" role="img" aria-label={name} className="size-8" fill={icon===siGithub||icon===siNotion?'var(--site-ink)':'#'+icon.hex}><path d={icon.path}/></svg> :
+          <span className={'text-[10px] font-bold '+BRAND[name]}>{name}</span>}
+      </motion.div>
+    </div>
+  })}</motion.div>
+  <div className="absolute inset-0 m-auto grid size-24 place-items-center rounded-3xl border border-site-line bg-site-surface shadow-xl sm:size-28"><img src="./logo-icon.png" alt="EKIP" width="56" height="56" className="object-contain dark:invert"/></div></div>}
 const bars=(x,y,w)=>w.map((v,i)=><rect key={i} x={x} y={y+i*12} width={v} height="5" rx="2" fill="var(--site-outline)"/>)
 const page=(x,w=90)=><rect x={x} y="8" width={w} height="74" rx="6" fill="var(--site-surface)" stroke="var(--site-outline)"/>
 const ART=[

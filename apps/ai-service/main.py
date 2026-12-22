@@ -42,10 +42,11 @@ from retrieval.schema import IndexScope, RBACContext, RetrievedChunk
 from retrieval.temporal import historical_scope, requested_date
 from retrieval.rbac_filter import fetch_authorized_chunks
 from retrieval.playground import PlaygroundSettings, run_playground
+from retrieval.metrics import observe_ask, prometheus_metrics
 from retrieval.service import hybrid_retrieve
 from retrieval.ask import Plan, best_five, make_plan, pack_context, query_vectors, resolve_version_filter, search
 from embeddings.versions import VERSION, family_id, latest_ids, refresh_latest, version_number
-from reranking.reranker import rerank
+from reranking.reranker import rerank, reranker_thresholds
 from generation.generator import (
     DEFAULT_MODEL, FALLBACK_MODEL, LLMModelUnavailable, NO_DOCUMENT_ANSWER, OLLAMA_URL,
     generate_answer, generate_comparison, rewrite_query,
@@ -128,6 +129,7 @@ async def backend_connection():
 
 app = FastAPI(title='EKIP AI Service', version='0.1.0', lifespan=lifespan)
 logger = logging.getLogger(__name__)
+RERANKER_REWRITE_SCORE, RERANKER_MIN_SCORE = reranker_thresholds()
 CHUNKING_STRATEGY = os.getenv("CHUNKING_STRATEGY", "structure")
 CONTEXTUAL_RETRIEVAL_ENABLED = (
     os.getenv("CONTEXTUAL_RETRIEVAL_ENABLED", "false").lower() in {"1", "true", "yes"}
@@ -220,6 +222,11 @@ async def require_backend_service_key(x_ekip_service_key: str | None = Header(de
         AI_SERVICE_API_KEY,
     ):
         raise HTTPException(status_code=401, detail='Invalid service credentials')
+
+
+@app.get('/metrics', dependencies=[Depends(require_backend_service_key)], include_in_schema=False)
+async def metrics_endpoint():
+    return Response(prometheus_metrics(), media_type='text/plain; version=0.0.4', headers={'Cache-Control': 'no-store'})
 
 
 class DataSourceConnection(BaseModel):
@@ -724,7 +731,7 @@ async def run_text_pipeline(
         if len(shortlist) < searches:
             message += " Some questions returned no authorized passages."
         coverage = {"research_coverage": message}
-    if research_steps is None and ranked and ranked[0].score < -2.5:
+    if research_steps is None and ranked and ranked[0].score < RERANKER_REWRITE_SCORE:
         try:
             rewrite = await asyncio.to_thread(rewrite_query, query)
         except Exception as error:
@@ -736,11 +743,11 @@ async def run_text_pipeline(
             ranked = sorted(unique.values(), key=lambda c: -c.score)
 
     note = ""
-    if research_steps is None and (not ranked or ranked[0].score < -6) and plan.ids and any(plan.filters) and not verify_claim and not historical:
+    if research_steps is None and (not ranked or ranked[0].score < RERANKER_MIN_SCORE) and plan.ids and any(plan.filters) and not verify_claim and not historical:
         # Keep the same topic, workspace, revision exclusions and grants.
         relaxed = Plan(topic_ids(query, rbac.index_scope), [None], "any", False)
         ranked = await ranked_search(query, relaxed, vectors)
-        if ranked and ranked[0].score >= -6:
+        if ranked and ranked[0].score >= RERANKER_MIN_SCORE:
             found = ranked[0].version
             ranked = [c for c in ranked if c.version == found]
             label = f"v{found}" if found is not None else "an unversioned document"
@@ -749,11 +756,11 @@ async def run_text_pipeline(
 
     top_rerank_score = max((chunk.score for chunk in ranked), default=None)
     metrics["top_rerank_score"] = top_rerank_score
-    relevant = [c for c in ranked if c.score >= -6]
+    relevant = [c for c in ranked if c.score >= RERANKER_MIN_SCORE]
     if relevant and rbac.index_scope.verified_until:
         now = datetime.now(timezone.utc)
         active = {doc_id for doc_id, deadline in rbac.index_scope.verified_until.items() if deadline > now}
-        threshold = max(-2.5, top_rerank_score - 2)
+        threshold = max(RERANKER_REWRITE_SCORE, top_rerank_score - 2)
         relevant.sort(key=lambda c: (not (c.document_id in active and c.score >= threshold), -c.score))
     selected = best_five(relevant, plan.deep)
     packing = {"context_tokens": 1700, "include_neighbors": False} if research_steps is not None else {}
@@ -985,6 +992,7 @@ async def synthesize_visual_findings(question: str, text_result: dict, visual_re
         'model': cited.model,
         'has_answer': cited.has_answer,
         'conflict': cited.conflict,
+        'unsupported_sentences': cited.unsupported_sentences,
         'pipeline': 'hybrid',
         'context_document_versions': {
             **text_result.get('context_document_versions', {}),
@@ -1323,7 +1331,7 @@ async def answer_request(req, emit, metrics):
         if stable_runtime:
             answer.model_config_key = configuration_key(model_configuration(actual_model, models[actual_model]))
     if (
-        fingerprint and stable_runtime and answer.has_answer and not answer.conflict
+        fingerprint and stable_runtime and answer.has_answer and not answer.conflict and not answer.unsupported_sentences
         and answer.context_document_versions
     ):
         _answers[key] = CachedAnswer(
@@ -1415,15 +1423,23 @@ async def _run_ask(req, runner):
             loop.call_soon_threadsafe(events.put_nowait, (kind, data))
 
     async def execute():
+        outcome = 'error'
         try:
             answer = answer_for_assistant if req.assistant else runner
             result = await answer(req, emit, metrics)
             if (result.has_answer or result.conflict) and metrics["ttft_ms"] is None:
                 emit("context", result.context_document_versions)
                 emit("token", result.answer)
+            outcome = 'conflict' if result.conflict else 'answer' if result.has_answer else 'not_found'
             return result
+        except asyncio.CancelledError:
+            outcome = 'cancelled'
+            raise
         finally:
-            metrics["total_latency_ms"] = round((perf_counter() - started) * 1000)
+            elapsed = perf_counter() - started
+            score = None if metrics['cache_hit'] else metrics['top_rerank_score']
+            observe_ask(outcome, elapsed, score)
+            metrics["total_latency_ms"] = round(elapsed * 1000)
             logging.getLogger("uvicorn.error").info("RAG %s", json.dumps(metrics))
 
     if not req.stream:
@@ -1462,7 +1478,7 @@ async def visual_fallback(req, rbac, selected_ids, text_result, compare):
     score = text_result.get('_top_rerank_score')
     low_text_confidence = (
         not text_result.get('has_answer') and not text_result.get('conflict')
-    ) or (score is not None and score < -6.0)
+    ) or (score is not None and score < RERANKER_MIN_SCORE)
     if low_text_confidence:
         visual_available = await asyncio.to_thread(has_visual_docs, rbac_dict, selected_ids)
         if visual_available:
@@ -1503,6 +1519,7 @@ async def visual_fallback(req, rbac, selected_ids, text_result, compare):
         has_answer=text_result['has_answer'],
         unsupported_reason=text_result.get('unsupported_reason'),
         conflict=text_result.get('conflict', False),
+        unsupported_sentences=text_result.get('unsupported_sentences', []),
         pipeline=text_result['pipeline'],
         context_document_versions=text_result.get('context_document_versions', {}),
     )
