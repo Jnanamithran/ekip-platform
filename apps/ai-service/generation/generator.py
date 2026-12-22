@@ -711,7 +711,7 @@ def _verify_claim(
     verified = []
     entries = payload.get("evidence")
     for item in entries if isinstance(entries, list) else []:
-        if not isinstance(item, dict) or item.get("stance") not in {"supports", "contradicts"}:
+        if not isinstance(item, dict) or not isinstance(item.get("stance"), str) or item.get("stance") not in {"supports", "contradicts"}:
             continue
         matched = _verified_evidence([item], chunks, excerpts)
         if matched:
@@ -722,7 +722,7 @@ def _verify_claim(
 
     stances = {stance for _, stance, _ in verified}
     status = payload.get("status")
-    if status not in {"supported", "contradicted", "not_found"}:
+    if not isinstance(status, str) or status not in {"supported", "contradicted", "not_found"}:
         status = "not_found"
     if not verified or (status == "supported" and "supports" not in stances) or (
         status == "contradicted" and "contradicts" not in stances
