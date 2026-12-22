@@ -1,5 +1,6 @@
 process.env.JWT_SECRET = 'data-source-test-jwt-secret-at-least-32-characters';
 process.env.TOKEN_ENCRYPTION_KEY = 'ab'.repeat(32);
+process.env.SQL_SOURCE_ALLOWED_HOSTS = 'postgres.example.test';
 
 const request = require('supertest');
 const { signAccessToken } = require('../src/utils/jwt');
