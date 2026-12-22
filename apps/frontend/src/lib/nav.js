@@ -9,20 +9,6 @@ export const ADMIN_TABS = [
     permissions: ["workspace:manage"],
   },
   {
-    id: "search-settings",
-    label: "Search Settings",
-    path: "/app/admin?tab=search-settings",
-    group: "Configuration",
-    permissions: ["workspace:manage"],
-  },
-  {
-    id: "document-processing",
-    label: "Document Processing",
-    path: "/app/admin?tab=document-processing",
-    group: "Configuration",
-    permissions: ["workspace:manage"],
-  },
-  {
     id: "users",
     label: "Users",
     path: "/app/users",
