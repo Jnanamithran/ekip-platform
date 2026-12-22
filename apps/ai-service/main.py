@@ -242,8 +242,11 @@ class DataSourceConnection(BaseModel):
             for item in os.getenv('SQL_SOURCE_ALLOWED_HOSTS', '').split(',')
             if item.strip()
         }
-        if allowed and self.host.lower() not in allowed:
-            raise HTTPException(status_code=403, detail='This data source host is not allowed')
+        if not allowed or self.host.lower() not in allowed:
+            raise HTTPException(
+                status_code=403,
+                detail='This data source host is not allowed; add it to SQL_SOURCE_ALLOWED_HOSTS.',
+            )
         tls = {'sslmode': 'verify-full'} if os.getenv('SQL_SOURCE_REQUIRE_TLS') == 'true' else {}
         return {
             'host': self.host,
