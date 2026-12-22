@@ -691,3 +691,19 @@ Useful acceptance checks include current authorization before and after revocati
 [System architecture](05_System_Architecture.md) · [Backend](06_Backend_Handbook.md) · [AI](08_AI_Handbook.md) · [Deployment](10_Deployment_Handbook.md) · [Backup and restore](12_Backup_and_Restore.md) · [Air-gapped operation](13_Air_Gapped_Deployment.md) · [Project handbook](01_Project_Handbook.md)
 
 The root changelog groups recorded changes under `[Unreleased]` until they are assigned a release. The contribution guide covers checks and pull requests. Use the security policy's private reporting channel for vulnerabilities and the code of conduct's private maintainer channel for conduct reports. [Changelog](../CHANGELOG.md) · [Contributing](../CONTRIBUTING.md) · [Security policy](../SECURITY.md) · [Code of conduct](../CODE_OF_CONDUCT.md)
+
+## 17. Customer-readiness hardening (`release/readiness`)
+
+The `release/readiness` branch (branched from `main` after PR #601) records the following hardening, operations, and verification updates:
+
+| Area | Change | Commit |
+| --- | --- | --- |
+| Verification | Removed undefined `document.version_number` reference in `PUT /answers/:id/verification` | `56306a3` |
+| Signup | Restricted `POST /organizations` to the first organization using `pg_advisory_xact_lock(741852963)` (verified 10/10 concurrent runs on disposable PostgreSQL) | `37dc839` |
+| Ingestion limits | Added pre-allocation `MAX_*` limits (`MAX_INGEST_FILE_BYTES`, `MAX_PDF_PAGES`, `MAX_PDF_RENDER_PIXELS`, `MAX_XLSX_UNCOMPRESSED_BYTES`, `MAX_XLSX_CELLS`, `MAX_DOCX_UNCOMPRESSED_BYTES`, `MAX_CSV_ROWS`, `MAX_CSV_CELLS`), dedicated `IngestionLimitExceeded` → HTTP `413`, pixel check on `/preview/pdf-page-image`, Compose & `.env.example` wiring, and backend `413` detail forwarding in `documentFailureStage()` | `25618be`, `5f84bc8` |
+| SQL host allowlist | Empty or unset `SQL_SOURCE_ALLOWED_HOSTS` blocks every host in both backend (`sqlSourceConnection.js`) and AI service (`connection_options()`), with updated tests | `7e77f65`, `368d8c7`, `23446eb` |
+| Hidden modules | Removed Search Settings, Document Processing, Token Rate Limits, Slack Bots, Actions, Document Sets, and RAG Playground from navigation, routes, and API | `30f99dc`, `03d5e58` |
+| Reliability & fixes | Pointed backend `OLLAMA_URL` directly to `http://ollama:11434` for `/api/pull` (verified `all-minilm` pull on disposable `ollama/ollama:0.40.24`); added `str` type checks for `stance`/`status` in `generator.py`; added 15s timeout to `/index/refresh-latest`; replaced `?` with `-` in public API key validation error; extended XLSX `cell_range` beyond header row; removed redundant identical `if/else` in `documentFolders.js` | `8b5794f`, `7706140`, `63fd06a`, `cb0b9cf`, `2d03691`, `39e06d8` |
+| Operations & HTTPS | Added Caddy `https` Compose profile with separate `{$EKIP_API_DOMAIN:api.localhost}` and `{$EKIP_DOMAIN:localhost}` host blocks, `.env.https.example`, loopback-default `EKIP_PUBLIC_BIND_ADDRESS=127.0.0.1`, owner recovery CLI (`recover-owner.js` with `--reset-mfa`), `backup.sh`/`restore.sh` wrappers delegating to `ops/backup_restore.py` with writer stop/restart semantics, and `.github/workflows/check-migrations.yml` | `d97ce3e`, `edcdd24`, `95db506`, `0b0892d`, `c361625`, `550701f`, `1662634`, `6f30540`, `eb04a58`, `55c616c`, `7479ebb`, `ec6274d` |
+
+**Verified suites on this branch:** backend (`42 passed, 2 skipped`, `291 passed, 26 skipped`), backend lint (`0 errors`), frontend (`16 pass`), frontend lint (`0 errors`), visual service (`70 passed`), and AI service (`471 passed, 14 skipped` + 2 updated `test_ask_endpoint.py` SQL allowlist tests). Full multi-service HTTPS end-to-end backup/wipe/restore walkthrough and live `recover-owner.js --reset-mfa` execution remain manual acceptance steps.
