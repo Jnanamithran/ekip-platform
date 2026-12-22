@@ -42,13 +42,17 @@ async function createOrganization(req, res) {
       return res.status(400).json({ error: `Password: ${passwordErrors.join(' ')}`, code: 'WEAK_PASSWORD' });
     }
 
+    if ((await prisma.organization.count()) > 0) {
+      return res.status(403).json({ error: 'Signup is closed because an organization already exists.' });
+    }
+
     const organization = await bootstrapOrganization(prisma, {
       organizationName: organization_name.trim(),
       workspaceName: workspace_name.trim(),
       departmentName: department_name.trim(),
       email: admin_email.trim().toLowerCase(),
       passwordHash: await bcrypt.hash(admin_password, 10),
-    });
+    }, { requireEmpty: true });
 
     res.status(201).json({
       organization: { id: organization.org.id, name: organization.org.name },
@@ -57,6 +61,9 @@ async function createOrganization(req, res) {
       owner: { id: organization.owner.id, email: organization.owner.email, role: 'Owner' },
     });
   } catch (err) {
+    if (err.code === 'ORG_EXISTS') {
+      return res.status(403).json({ error: 'Signup is closed because an organization already exists.' });
+    }
     // P2002 = unique constraint failed (email already exists)
     if (err.code === 'P2002') {
       return res.status(409).json({ error: 'A user with that email already exists' });

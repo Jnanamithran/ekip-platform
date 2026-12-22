@@ -200,7 +200,7 @@ router.put('/answers/:id/verification', async (req, res, next) => {
     const changed = await prisma.aiAnswerHistory.updateMany({ where, data: review });
     if (!changed.count) return res.status(404).json({ error: 'Cited answer not found' });
     await audit.log(req, 'verify', { type: 'answer', id: entry.id }, { review_by: review_by.toISOString() });
-    return res.json({ ...reviewState(review), edition: document.version_number, can_verify: true });
+    return res.json({ ...reviewState(review), can_verify: true });
   } catch (error) {
     return next(error);
   }
