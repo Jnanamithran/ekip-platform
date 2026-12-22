@@ -229,12 +229,33 @@ services:
     networks:
       - ekip-net
 
+  caddy:
+    profiles:
+      - https
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - EKIP_DOMAIN=${EKIP_DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - ekip-net
+
 volumes:
   qdrant_data:
   postgres_data:
   ollama_data:
   document_uploads:
   hf-cache:
+  caddy_data:
+  caddy_config:
 
 networks:
   ekip-net:

@@ -1,0 +1,27 @@
+{$EKIP_DOMAIN:localhost} {
+	encode gzip
+
+	handle_path /api/* {
+		reverse_proxy backend:5000
+	}
+
+	handle /organizations* {
+		reverse_proxy backend:5000
+	}
+
+	handle /auth* {
+		reverse_proxy backend:5000
+	}
+
+	handle /admin* {
+		reverse_proxy backend:5000
+	}
+
+	handle /ai* {
+		reverse_proxy backend:5000
+	}
+
+	handle {
+		reverse_proxy frontend:5173
+	}
+}
