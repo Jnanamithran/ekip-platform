@@ -1,7 +1,11 @@
 {$EKIP_DOMAIN:localhost} {
 	encode gzip
 
-	handle_path /api/* {
+	handle /api/* {
+		reverse_proxy backend:5000
+	}
+
+	handle /health* {
 		reverse_proxy backend:5000
 	}
 
@@ -18,6 +22,26 @@
 	}
 
 	handle /ai* {
+		reverse_proxy backend:5000
+	}
+
+	handle /integrations* {
+		reverse_proxy backend:5000
+	}
+
+	handle /knowledge* {
+		reverse_proxy backend:5000
+	}
+
+	handle /models* {
+		reverse_proxy backend:5000
+	}
+
+	handle /me* {
+		reverse_proxy backend:5000
+	}
+
+	handle /public* {
 		reverse_proxy backend:5000
 	}
 
