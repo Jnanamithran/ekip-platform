@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="apps/website/public/logo-full.png" alt="EKIP Logo" width="220">
+</p>
+
 <h1 align="center">EKIP</h1>
 
 <p align="center"><strong>Self-hosted enterprise AI knowledge platform with permission-aware RAG, document intelligence, multi-tenancy, and local LLM inference.</strong></p>
@@ -10,12 +14,29 @@
 
 <p align="center">
   <a href="#why-ekip">Why EKIP?</a> ·
+  <a href="#demo">Demo</a> ·
   <a href="#self-hosting-for-a-company">Self-hosting</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#try-it">Try it</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+## Demo
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/Jnanamithran/ekip-platform/main/apps/website/public/demo.mp4">
+    <img src="apps/website/public/poster.jpg" alt="Watch the EKIP product demo video" width="100%">
+  </a>
+</p>
+
+<p align="center">
+  <sub>Click the preview above to watch the full demo video (<code>demo.mp4</code>) · <a href="apps/website/public/demo.webm">WebM</a></sub>
+</p>
+
+<p align="center">
+  <img src="apps/website/public/og-image.png" alt="EKIP Platform Overview" width="100%">
 </p>
 
 **Enterprise Knowledge Intelligence Platform (EKIP)** is an open-source, self-hosted knowledge platform for teams that want AI answers over internal documents and databases without sending data to third-party LLM APIs. Upload team files, ask a question in plain language, and open the cited source to verify the answer.
