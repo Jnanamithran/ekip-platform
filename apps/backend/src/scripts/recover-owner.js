@@ -32,6 +32,7 @@ async function main() {
       process.exit(1);
     }
 
+    const resetMfa = process.argv.includes('--reset-mfa') || process.env.OWNER_RECOVERY_RESET_MFA === '1';
     const password_hash = await bcrypt.hash(newPassword, 10);
     const updated = await prisma.user.update({
       where: { id: org.owner_user_id },
@@ -40,11 +41,15 @@ async function main() {
         active: true,
         failed_login_attempts: 0,
         locked_until: null,
+        ...(resetMfa ? { mfa_enabled: false, mfa_secret: null } : {}),
       },
-      select: { id: true, email: true },
+      select: { id: true, email: true, mfa_enabled: true },
     });
 
-    console.log(`Recovered owner account for organization "${org.name}": ${updated.email} (${updated.id})`);
+    console.log(
+      `Recovered owner account for organization "${org.name}": ${updated.email} (${updated.id})` +
+      (resetMfa ? ' [MFA reset]' : '')
+    );
   } finally {
     await prisma.$disconnect();
   }
