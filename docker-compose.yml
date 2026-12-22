@@ -113,7 +113,7 @@ services:
       context: ./apps/backend
       target: runtime
     ports:
-      - "${EKIP_PUBLIC_BIND_ADDRESS:-0.0.0.0}:5000:5000"
+      - "${EKIP_PUBLIC_BIND_ADDRESS:-127.0.0.1}:5000:5000"
     environment:
       - *backend_database_url
       - AI_SERVICE_URL=http://ai-service:8000
@@ -166,7 +166,7 @@ services:
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:5000}
     ports:
-      - "${EKIP_PUBLIC_BIND_ADDRESS:-0.0.0.0}:5173:5173"
+      - "${EKIP_PUBLIC_BIND_ADDRESS:-127.0.0.1}:5173:5173"
     depends_on:
       backend:
         condition: service_healthy
