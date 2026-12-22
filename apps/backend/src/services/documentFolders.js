@@ -72,11 +72,7 @@ async function resolveDocumentFolder(prisma, {
     if (folder.parent_folder_id !== (parent?.id || null)) {
       return { error: 'Folder hierarchy is inconsistent', status: 409 };
     }
-    if (folder.permissions_inherited) {
-      inheritedRoleIds = folder.allowed_roles.map(({ role_id }) => role_id);
-    } else {
-      inheritedRoleIds = folder.allowed_roles.map(({ role_id }) => role_id);
-    }
+    inheritedRoleIds = folder.allowed_roles.map(({ role_id }) => role_id);
     if (!inheritedRoleIds.length) {
       return { error: 'Folder has no configured access roles', status: 409 };
     }
