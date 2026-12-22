@@ -35,7 +35,7 @@ export default function MfaSettings({ initialEnabled = false }) {
     };
   }, [setup?.otpauth_uri]);
 
-  const qrResultMatchesSetup = qrResult?.uri === setup?.otpauth_uri;
+  const qrResultMatchesSetup = Boolean(setup?.otpauth_uri && qrResult?.uri === setup.otpauth_uri);
   const qrCode = qrResultMatchesSetup ? qrResult.dataUrl : "";
   const qrError = qrResultMatchesSetup ? qrResult.error : "";
 

@@ -45,7 +45,7 @@ export default function AccountSettings() {
   }
 
   return (
-    <PageTransition className="page-stack max-w-xl">
+    <PageTransition className="page-stack max-w-4xl">
       <div className="page-heading">
         <h1 className="text-2xl font-semibold tracking-tight text-content">Account</h1>
         <p className="text-sm text-secondary">

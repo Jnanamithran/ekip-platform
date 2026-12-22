@@ -52,7 +52,7 @@ export default function ComposerControls({ state, update, model, mode, setMode,
           </Button>}
         </>}
       </div>
-      {canSearchDocuments && <div className="flex min-w-0 items-center gap-2">
+      {canSearchDocuments && <div className="ml-auto mr-2 flex min-w-0 items-center gap-2">
         <Select aria-label="Chat model" value={modelChoices.some(({ id }) => id === state.modelId) ? state.modelId : ""}
           disabled={pending} wrapperClassName="max-w-60" onChange={(event) => update({ modelId: event.target.value })}>
           {modelOptions(modelChoices)}
