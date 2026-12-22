@@ -42,7 +42,7 @@ router.post('/api-keys', authenticate, requirePermission('documents:search'), qu
   const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
   const lifetime = req.body?.expires_in_days ?? 30;
   if (!name || name.length > 80 || !Number.isInteger(lifetime) || lifetime < 1 || lifetime > 90) {
-    return res.status(400).json({ error: 'Provide a key name (1?80 characters) and an expiration of 1?90 days' });
+    return res.status(400).json({ error: 'Provide a key name (1-80 characters) and an expiration of 1-90 days' });
   }
   const { token, digest } = createKey();
   try {
