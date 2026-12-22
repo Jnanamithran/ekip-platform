@@ -1,7 +1,15 @@
 const { OWNER_PERMISSIONS } = require('../utils/permissions');
 
-function bootstrapOrganization(prisma, { organizationName, workspaceName, departmentName, email, passwordHash }) {
+function bootstrapOrganization(prisma, { organizationName, workspaceName, departmentName, email, passwordHash }, { requireEmpty = false } = {}) {
   return prisma.$transaction(async (tx) => {
+    if (requireEmpty) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(741852963)`;
+      if ((await tx.organization.count()) > 0) {
+        const err = new Error('An organization already exists');
+        err.code = 'ORG_EXISTS';
+        throw err;
+      }
+    }
     const org = await tx.organization.create({
       data: {
         name: organizationName,
