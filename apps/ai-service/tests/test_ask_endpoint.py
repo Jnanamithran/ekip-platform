@@ -60,6 +60,7 @@ def test_sql_ask_returns_stub(sql_ask_client):
 
 
 def test_data_source_introspection_requires_service_auth_and_returns_schema(sql_ask_client, monkeypatch):
+    monkeypatch.setenv('SQL_SOURCE_ALLOWED_HOSTS', 'db.example.test')
     connect = MagicMock()
     schema = {'tables': [{'schema': 'public', 'name': 'orders'}]}
     introspect = Mock(return_value=schema)
@@ -978,6 +979,7 @@ def test_ask_preserves_gapped_and_ranged_source_numbers(monkeypatch, answer, sou
 
 
 def test_configured_sql_source_applies_wire_grants(sql_ask_client, monkeypatch):
+    monkeypatch.setenv("SQL_SOURCE_ALLOWED_HOSTS", "fixture.test")
     schema = {"tables": [
         {"name": "orders", "columns": [
             {"name": name, "data_type": "text"}
