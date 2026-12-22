@@ -117,6 +117,7 @@ services:
     environment:
       - *backend_database_url
       - AI_SERVICE_URL=http://ai-service:8000
+      - OLLAMA_URL=${OLLAMA_URL:-http://llm-queue:11435}
       - AI_SERVICE_API_KEY=${AI_SERVICE_API_KEY:?Set AI_SERVICE_API_KEY in the project root .env file}
       - RETRIEVAL_TRACE_RETENTION_DAYS=${RETRIEVAL_TRACE_RETENTION_DAYS:-30}
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in the project root .env file}
