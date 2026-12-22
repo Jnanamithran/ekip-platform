@@ -586,6 +586,7 @@ async function ask(req, res) {
   };
   const fail = (status, error) => {
     if (!res.headersSent) return res.status(status).json({ error });
+    if (res.locals) res.locals.metricsStatus = status;
     send('error', error);
     res.end();
   };
@@ -882,6 +883,8 @@ async function ask(req, res) {
     const conflict = resp.data.conflict === true;
     const claimStatus = ['supported', 'contradicted', 'not_found'].includes(resp.data.claim_status)
       ? resp.data.claim_status : undefined;
+    const unsupportedSentences = Array.isArray(resp.data.unsupported_sentences)
+      ? resp.data.unsupported_sentences.filter((sentence) => typeof sentence === 'string') : [];
     const answerSummary = conflict ? 'The cited versions disagree on the answer.'
       : sources.length
       ? `This answer is based on ${sources.length} cited passage${sources.length === 1 ? '' : 's'} from ${sourceDocumentCount} document${sourceDocumentCount === 1 ? '' : 's'}.`
@@ -899,6 +902,7 @@ async function ask(req, res) {
         question: savedQuestion,
         answer: resp.data.answer,
         sources,
+        unsupported_sentences: unsupportedSentences,
         ...(configuration && { context_document_versions: contextVersions }),
         model: resp.data.model,
         ...(modelConfigKey && { model_config_key: modelConfigKey, model_latency_ms: modelLatencyMs }),
@@ -923,7 +927,7 @@ async function ask(req, res) {
       model: resp.data.model,
       ...(configuration && { latency_ms: modelLatencyMs }),
       has_answer: resp.data.has_answer,
-      unsupported_sentences: resp.data.unsupported_sentences || [],
+      unsupported_sentences: unsupportedSentences,
       ...(resp.data.unsupported_reason && { unsupported_reason: resp.data.unsupported_reason }),
       ...(conflict && { conflict }),
       ...(claimStatus && { claim_status: claimStatus }),
@@ -1136,6 +1140,7 @@ async function listAnswerHistory(req, res) {
           ...(entry.web_sources && { web_sources: entry.web_sources }),
           ...(entry.latency_ms != null && { latency_ms: entry.latency_ms }),
           has_answer: entry.has_answer,
+          ...(entry.unsupported_sentences?.length && { unsupported_sentences: entry.unsupported_sentences }),
           ...(entry.verified_at && entry.review_by && {
             verification: {
               status: entry.review_by > new Date() && sources.every(({ document_id, version_number }) =>

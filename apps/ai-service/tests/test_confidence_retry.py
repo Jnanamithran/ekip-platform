@@ -81,6 +81,13 @@ def test_model_abstention_does_not_repeat_strong_retrieval(monkeypatch):
     assert result["sources"] == []
 
 
+def test_ask_pipeline_includes_the_citation_warning(monkeypatch):
+    result, _, _ = run_pipeline(monkeypatch, [2], "Annual leave is 200 days. [S1]")
+
+    assert result["has_answer"]
+    assert main.AskResponse(**result).unsupported_sentences == ["Annual leave is 200 days."]
+
+
 def test_low_confidence_after_one_retry_returns_unable_to_answer(monkeypatch):
     result, queries, generate = run_pipeline(monkeypatch, [-8, -7], "unused")
     assert queries == ["original question", "annual leave allowance"]

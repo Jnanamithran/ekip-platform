@@ -203,7 +203,10 @@ def test_demo_roles_keep_restricted_documents_out_of_text_pipeline(
     monkeypatch.setattr(retrieval_service, "embed_queries", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
     fixture_ranker = SimpleNamespace(
         predict=lambda pairs, **_: [0.0] * len(pairs),
-        tokenizer=SimpleNamespace(encode=lambda text, **_: text.split(), decode=lambda tokens: " ".join(tokens)),
+        tokenizer=SimpleNamespace(
+            encode=lambda text, **_: text.split(), decode=lambda tokens: " ".join(tokens),
+            num_special_tokens_to_add=lambda **_: 3,
+        ),
     )
     monkeypatch.setattr(reranker, "_get_reranker", lambda: fixture_ranker)
 
@@ -314,7 +317,10 @@ def test_admin_retrieval_preserves_caller_and_subject_grants_after_role_reorder(
     monkeypatch.setattr(retrieval_service, "embed_queries", lambda texts: [[1.0] * VECTOR_SIZE for _ in texts])
     monkeypatch.setattr(reranker, "_get_reranker", lambda: SimpleNamespace(
         predict=lambda pairs, **_: [0.0] * len(pairs),
-        tokenizer=SimpleNamespace(encode=lambda text, **_: text.split(), decode=lambda tokens: " ".join(tokens)),
+        tokenizer=SimpleNamespace(
+            encode=lambda text, **_: text.split(), decode=lambda tokens: " ".join(tokens),
+            num_special_tokens_to_add=lambda **_: 3,
+        ),
     ))
 
     grants = {

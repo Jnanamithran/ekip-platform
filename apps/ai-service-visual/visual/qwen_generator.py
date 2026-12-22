@@ -15,13 +15,15 @@ import json
 import torch
 from PIL import Image
 from pydantic import BaseModel, Field, ValidationError
-from visual.runtime import visual_device_config
+from visual.runtime import resolve_visual_profile, visual_device_config
 
 QWEN_MODEL = os.getenv("QWEN_MODEL", "Qwen/Qwen2-VL-2B-Instruct")
 NO_VISUAL_ANSWER = "I couldn't find this information in the provided pages."
 
 _model = None
 _processor = None
+_active_model_name = None
+_keep_loaded = False
 
 
 class VisualPageUsed(BaseModel):
@@ -49,21 +51,31 @@ def _parse_model_reply(reply: str) -> VisualModelAnswer:
 
 
 def get_qwen():
-    """Lazy-load Qwen2-VL with 4-bit quantization (falls back to float16)."""
-    global _model, _processor
+    """Lazy-load Qwen2-VL using a VRAM-aware runtime profile."""
+    global _model, _processor, _active_model_name, _keep_loaded
     if _model is None:
         from transformers import AutoProcessor, Qwen2VLForConditionalGeneration
 
-        print("Loading Qwen2-VL model (downloads weights only if not cached)...")
+        cfg = resolve_visual_profile(torch)
+        model_name = cfg["qwen_model"]
+        device = cfg["device"]
+        dtype = cfg["dtype"]
+        _active_model_name = model_name
+        _keep_loaded = cfg["keep_loaded"]
 
-        device, dtype = visual_device_config(torch)
+        print(
+            f"Loading {model_name} "
+            f"(profile={cfg['profile']}, device={device}, vram={cfg['vram_gb']}GB, "
+            f"4bit={cfg['quantize_4bit']}, keep_loaded={_keep_loaded})..."
+        )
+
         if device == "cpu":
             _model = Qwen2VLForConditionalGeneration.from_pretrained(
-                QWEN_MODEL,
+                model_name,
                 torch_dtype=torch.float32,
                 device_map="cpu",
             )
-        else:
+        elif cfg["quantize_4bit"]:
             # Try 4-bit quantization via bitsandbytes first.
             try:
                 from transformers import BitsAndBytesConfig
@@ -72,20 +84,26 @@ def get_qwen():
                     bnb_4bit_compute_dtype=dtype,
                 )
                 _model = Qwen2VLForConditionalGeneration.from_pretrained(
-                    QWEN_MODEL,
+                    model_name,
                     quantization_config=quantization_config,
                     device_map=device,
                 )
             except Exception:
                 print("4-bit quantization unavailable, using the CUDA model dtype...")
                 _model = Qwen2VLForConditionalGeneration.from_pretrained(
-                    QWEN_MODEL,
+                    model_name,
                     torch_dtype=dtype,
                     device_map=device,
                 )
+        else:
+            _model = Qwen2VLForConditionalGeneration.from_pretrained(
+                model_name,
+                torch_dtype=dtype,
+                device_map=device,
+            )
 
         _processor = AutoProcessor.from_pretrained(
-            QWEN_MODEL,
+            model_name,
             min_pixels=256 * 28 * 28,
             max_pixels=1280 * 28 * 28,
         )
@@ -93,11 +111,14 @@ def get_qwen():
     return _model, _processor
 
 
-def unload_qwen() -> None:
-    """Release Qwen and its GPU memory after a visual answer is generated."""
-    global _model, _processor
+def unload_qwen(force: bool = False) -> None:
+    """Release Qwen and its GPU memory unless the active profile keeps it loaded."""
+    global _model, _processor, _active_model_name
+    if _keep_loaded and not force:
+        return
     _model = None
     _processor = None
+    _active_model_name = None
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -217,6 +238,6 @@ def answer_from_images(
     return {
         **parsed_answer.model_dump(exclude_defaults=True),
         "citations": citations,
-        "model": QWEN_MODEL,
+        "model": _active_model_name or QWEN_MODEL,
         "pipeline": "visual",
     }

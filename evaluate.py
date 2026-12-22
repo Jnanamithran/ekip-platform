@@ -122,6 +122,9 @@ class FixtureReranker:
         def decode(self, tokens):
             return " ".join(tokens)
 
+        def num_special_tokens_to_add(self, pair=False):
+            return 3 if pair else 2
+
     def __init__(self):
         self.tokenizer = self.Tokenizer()
 
@@ -518,7 +521,7 @@ def evaluate(args, fixture, digest):
             judge = partial(llm_judge, judge_client, args.judge_model)
             model_info = {
                 "embedding": embedder.MODEL_NAME,
-                "reranker": reranker._MODEL_NAME,
+                "reranker": reranker.RERANKER_MODEL,
                 "generator": generator.DEFAULT_MODEL,
                 "judge": args.judge_model,
             }

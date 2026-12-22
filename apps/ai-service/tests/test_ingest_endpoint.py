@@ -144,7 +144,7 @@ def test_qdrant_collection_setup_uses_separate_read_and_write_timeouts(monkeypat
                 "optimizer_status": "ok",
                 "segments_count": 1,
                 "config": {
-                    "params": {},
+                    "params": {"vectors": {"dense": {"size": qdrant_client.VECTOR_SIZE, "distance": "Cosine"}}},
                     "hnsw_config": {"m": 16, "ef_construct": 100, "full_scan_threshold": 10000},
                     "optimizer_config": {
                         "deleted_threshold": 0.2,

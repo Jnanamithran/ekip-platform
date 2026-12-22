@@ -8,6 +8,7 @@ import Everything from './Everything'
 import ThemeToggle from './ThemeToggle'
 import {siReact,siVite,siTailwindcss,siNodedotjs,siExpress,siPrisma,siPostgresql,siFastapi,siPython,siQdrant,siOllama,siDocker} from 'simple-icons'
 import DemoVideo from './DemoVideo'
+import CitationSandbox from './CitationSandbox'
 import Cards from './Cards'
 import {Scatter,Art,Orbit} from './Figures'
 import {FileText} from 'lucide-react'
@@ -22,7 +23,7 @@ function Roles(){const [role,set]=useState(0),[list]=useAutoAnimate(),docs=DOCS.
     <p className="my-4 text-sm" aria-live="polite">{docs.length} of {DOCS.length} sample documents searched</p>
     <ul ref={list} className="space-y-2">{docs.map(([n])=><li key={n} className="flex items-center gap-3 rounded-lg border border-site-line p-3 text-sm"><FileText size={18}/>{n}</li>)}</ul></div>}
 const LOGOS=[siReact,siVite,siTailwindcss,siNodedotjs,siExpress,siPrisma,siPostgresql,siFastapi,siPython,siQdrant,siOllama,siDocker]
-const BENTO=[['Cited answers','Open the source passage, with highlights on PDF pages.','md:col-span-2'],['Claim verification','Check a statement against documents you can read.',''],['Document comparison','Compare two authorized editions side by side.',''],['Ask your database','Plain-language, read-only queries on connected PostgreSQL sources.','md:col-span-2'],['Saved and shared chats','Shared threads recheck each viewer’s access.',''],['Audit log','An append-only record of activity.',''],['Permission Simulator','Test who can reach a document, without calling a model.',''],['Scanned pages (GPU)','Visual service (ColPali, Qwen2-VL). Needs a GPU.','md:col-span-3']]
+const BENTO=[['Cited answers','Open the source passage, with highlights on PDF pages.','md:col-span-2'],['Claim verification','Check a statement against documents you can read.',''],['Document comparison','Compare two authorized editions side by side.',''],['Ask your database','Plain-language, read-only queries on connected PostgreSQL sources.','md:col-span-2'],['Saved and shared chats','Shared threads recheck each viewer’s access.',''],['Audit log','An append-only record of activity.',''],['Permission Simulator','Test who can reach a document, without calling a model.',''],['Scanned pages (GPU)','Visual service (ColPali, Qwen2-VL) that auto-detects your GPU and picks the right model and memory settings for it.','md:col-span-3']]
 const PARTS=[[siReact,'React frontend','#61DAFB'],[siNodedotjs,'Node / Express','#5FA04E'],[siPostgresql,'PostgreSQL','#4169E1'],[siFastapi,'FastAPI AI service','#009688'],[siQdrant,'Qdrant','#DC244C'],[siOllama,'Ollama','var(--site-ink)']]
 function Arch(){const ref=useRef(),seen=useInView(ref),[on,set]=useState(0)
   useEffect(()=>{if(!seen||matchMedia('(prefers-reduced-motion:reduce)').matches)return;const t=setInterval(()=>set(v=>(v+1)%6),1300);return ()=>clearInterval(t)},[seen])
@@ -30,28 +31,29 @@ function Arch(){const ref=useRef(),seen=useInView(ref),[on,set]=useState(0)
   return <div ref={ref} className="dots flex flex-col items-stretch rounded-2xl border border-site-line p-6 md:flex-row md:items-center">{box(0)}<Wire/><div className="space-y-2">{box(1)}{box(2)}</div><Wire/>{box(3)}<Wire/><div className="space-y-2">{box(4)}{box(5)}</div></div>}
 const Wire=()=><div aria-hidden className="flow relative mx-auto h-px w-10 flex-1 overflow-hidden bg-site-outline max-md:my-3 max-md:rotate-90"/>
 export default function App(){return <>
-  <header className="sticky top-0 z-50 border-b border-site-line bg-site-page/95 backdrop-blur"><nav className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-5 sm:gap-6 text-sm"><a href="#" className="mr-auto flex items-center gap-2 text-lg font-bold tracking-tight"><img src="/logo-icon.png" alt="EKIP" className="size-7 object-contain dark:invert"/><span>EKIP</span></a>{[['Features','features'],['How it works','how'],['Security','security']].map(([n,h])=><a key={h} href={'#'+h} className="hidden text-site-copy hover:text-site-ink hover:underline sm:block">{n}</a>)}<div className="flex shrink-0 items-center gap-2 sm:gap-3"><ThemeToggle/><Gh/></div></nav></header>
+  <header className="sticky top-0 z-50 border-b border-site-line bg-site-page/95 backdrop-blur"><nav className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-5 sm:gap-6 text-sm"><a href="#" className="mr-auto flex items-center gap-2 text-lg font-bold tracking-tight"><img src="./logo-icon.png" alt="" className="size-7 object-contain dark:invert"/><span>EKIP</span></a>{[['Features','features'],['How it works','how'],['Security','security']].map(([n,h])=><a key={h} href={'#'+h} className="hidden text-site-copy hover:text-site-ink hover:underline sm:block">{n}</a>)}<a href="./docs/" aria-label="Documentation" className="text-site-copy hover:text-site-ink hover:underline">Docs</a><div className="flex shrink-0 items-center gap-2 sm:gap-3"><ThemeToggle/><Gh/></div></nav></header>
   <main>
     <Hero/>
     <div className="border-y border-site-line py-6"><p className="mb-4 text-center font-mono text-xs text-site-muted">BUILT WITH</p><div className="fade overflow-hidden"><div className="marquee flex w-max">{[...LOGOS,...LOGOS].map((l,i)=><span key={i} aria-hidden={i>=LOGOS.length} className="mr-12 flex items-center gap-2 text-site-muted"><svg viewBox="0 0 24 24" className="size-6 fill-site-copy"><path d={l.path}/></svg>{l.title}</span>)}</div></div></div>
     <Section eyebrow="Demo" title="See it answer, and refuse"><DemoVideo/></Section>
+    <Section id="citations" eyebrow="Provenance" title="Click a citation. Verify the exact line."><CitationSandbox/></Section>
     <Section eyebrow="The problem" title="The answer is in a file. Which one?"><div className="grid items-center gap-10 md:grid-cols-2"><p className="text-lg text-site-copy">Policies sit in PDFs, procedures in Word, figures in Excel. EKIP lets you ask one question and open the source behind the answer.</p><Scatter/></div></Section>
     <Section eyebrow="Connectors" title="Bring your sources together"><div className="grid items-center gap-8 md:grid-cols-2"><p className="text-lg text-site-copy">Connect the tools where files already live, plus local folders. Each connector needs your own credentials.</p><Orbit/></div></Section>
-    <Section id="features" eyebrow="Features" title="Built for company documents"><Cards/></Section>
+    <Section id="features" eyebrow="Features" title="Built for enterprise documents"><Cards/></Section>
     <Section id="security" eyebrow="Security" title="If you can’t open it, EKIP won’t search it."><p className="mb-8 max-w-xl text-site-copy">Unauthorized documents are filtered out <b>before</b> retrieval. Permissions are checked again before an answer is released.</p><Roles/></Section>
     <How/>
     <Section eyebrow="Local AI" title="Your server, your models"><Terminal/></Section>
     <Section eyebrow="Architecture" title="How the parts connect"><Arch/></Section>
     <Section eyebrow="More" title="Beyond question answering"><div className="grid gap-4 md:grid-cols-3">{BENTO.map(([h,p,c],i)=><motion.article key={h} whileHover={{y:-4}} className={'rounded-2xl border border-site-line p-6 group '+c}><Art i={i}/><h3 className="font-semibold">{h}</h3><span className="sr-only">{p}</span></motion.article>)}</div></Section>
     <Section id="all" eyebrow="Everything" title="All of EKIP"><Everything/></Section>
-    <div className="dots border-t border-site-line px-5 py-24 text-center"><h2 className="mb-8 text-4xl font-semibold tracking-tight">Read the code. Run it yourself.</h2><a href={REPO} className={primaryLink}>View on GitHub</a></div>
+    <div className="dots border-t border-site-line px-5 py-24 text-center"><h2 className="mb-8 text-4xl font-semibold tracking-tight">Run EKIP yourself</h2><a href="./docs/#install" className={primaryLink}>Read the installation guide</a></div>
   </main>
   <footer className="border-t border-site-line bg-site-subtle">
     <div className="mx-auto max-w-6xl px-5 py-12">
       <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
         <div className="space-y-3 sm:col-span-2">
           <a href="#" className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-site-ink">
-            <img src="/logo-icon.png" alt="EKIP" className="size-7 object-contain dark:invert"/>
+            <img src="./logo-icon.png" alt="" className="size-7 object-contain dark:invert"/>
             <span>EKIP</span>
           </a>
           <p className="max-w-sm text-sm leading-relaxed text-site-copy">
@@ -71,8 +73,7 @@ export default function App(){return <>
           <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-site-ink">Resources</h3>
           <ul className="mt-3 space-y-2 text-sm text-site-copy">
             <li><a href={REPO} className="hover:text-site-ink hover:underline">GitHub</a></li>
-            <li><a href={`${REPO}#documentation`} className="hover:text-site-ink hover:underline">Documentation</a></li>
-            <li><a href={`${REPO}/blob/main/docs/11_Project_Roadmap.md`} className="hover:text-site-ink hover:underline">Roadmap</a></li>
+            <li><a href="./docs/" className="hover:text-site-ink hover:underline">Documentation</a></li>
             <li><a href={`${REPO}/blob/main/LICENSE`} className="hover:text-site-ink hover:underline">MIT License</a></li>
           </ul>
         </div>

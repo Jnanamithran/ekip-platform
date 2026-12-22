@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>EKIP Documentation</title>
+    <meta name="description" content="Install EKIP, ask your first question, configure access and connectors, and operate your deployment.">
+    <script>
+      let websiteTheme;
+      try {
+        websiteTheme = localStorage.getItem('ekip-website-theme');
+      } catch {}
+      document.documentElement.dataset.theme = websiteTheme === 'light' || websiteTheme === 'dark'
+        ? websiteTheme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    </script>
+    <link rel="icon" type="image/png" href="../favicon.png">
+    <link rel="stylesheet" href="/src/index.css">
+    <link rel="stylesheet" href="/src/docs.css">
+    <script type="module" src="/src/docs.jsx"></script>
+  </head>
+  <body>
+    <header class="sticky top-0 z-50 border-b border-site-line bg-site-page/95 backdrop-blur">
+      <nav aria-label="Site" class="mx-auto flex h-16 max-w-6xl items-center gap-4 px-5 sm:px-8">
+        <a href="../" aria-label="EKIP home" class="mr-auto flex items-center gap-2 font-semibold tracking-tight">
+          <img src="../logo-icon.png" alt="" width="28" height="28" class="object-contain dark:invert">
+          <span>EKIP</span>
+        </a>
+        <div id="docs-search-trigger" class="shrink-0"></div>
+        <a href="https://github.com/Jnanamithran/ekip-platform" class="text-sm text-site-copy hover:text-site-ink hover:underline">GitHub</a>
+        <div id="docs-theme-toggle" class="size-11 shrink-0"></div>
+      </nav>
+    </header>
+
+    <div class="border-b border-site-line bg-site-subtle">
+      <div class="mx-auto max-w-6xl px-5 py-12 sm:px-8 sm:py-16">
+        <h1 class="text-4xl font-semibold tracking-tight sm:text-6xl">EKIP Documentation</h1>
+        <p class="mt-4 max-w-2xl text-lg leading-relaxed text-site-copy">Set up your workspace, get your first cited answer, and learn how to connect sources and operate EKIP.</p>
+      </div>
+    </div>
+
+    <main class="mx-auto grid max-w-6xl gap-10 px-5 py-10 sm:px-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-14">
+      <nav aria-label="On this page" class="self-start rounded-2xl border border-site-line bg-site-subtle p-5 lg:sticky lg:top-24">
+        <p class="text-sm font-semibold">On this page</p>
+        <ul class="mt-3 grid gap-x-4 gap-y-2 text-sm text-site-copy sm:grid-cols-2 lg:grid-cols-1">
+          <li><a class="hover:text-site-ink hover:underline" href="#install">Install EKIP</a></li>
+          <li><a class="hover:text-site-ink hover:underline" href="#first-answer">Get your first answer</a></li>
+          <li><a class="hover:text-site-ink hover:underline" href="#documents-and-access">Documents and access</a></li>
+          <li><a class="hover:text-site-ink hover:underline" href="#connectors">Connect data sources</a></li>
+          <li><a class="hover:text-site-ink hover:underline" href="#models-and-queries">Models and queries</a></li>
+          <li><a class="hover:text-site-ink hover:underline" href="#operate">Deploy and maintain</a></li>
+          <li><a class="hover:text-site-ink hover:underline" href="#troubleshooting">Troubleshooting</a></li>
+          <li><a class="hover:text-site-ink hover:underline" href="#reference">Reference</a></li>
+        </ul>
+      </nav>
+
+      <article class="docs-article min-w-0 max-w-3xl">
+        <section id="install">
+          <h2>Install EKIP</h2>
+          <p>The Docker Compose setup runs the web app, backend, text AI service, PostgreSQL, Qdrant, and Ollama. The text setup works without an NVIDIA GPU. The first run needs Git, Docker with Compose v2, internet access, and space for images and models. On Windows, use Docker Desktop with its Linux/WSL 2 engine.</p>
+
+          <h3>Download and configure</h3>
+          <pre tabindex="0"><code>git clone https://github.com/Jnanamithran/ekip-platform.git
+cd ekip-platform</code></pre>
+          <p>Create a private <code>.env</code> in the repository root using <code>.env.example</code> as a template, or run the PowerShell or Bash generator in the <a href="https://github.com/Jnanamithran/ekip-platform#quickstart">repository quickstart</a>. Set unique values for <code>JWT_SECRET</code>, <code>AI_SERVICE_API_KEY</code>, <code>POSTGRES_PASSWORD</code>, <code>TOKEN_ENCRYPTION_KEY</code>, and <code>OAUTH_STATE_SECRET</code>. Keep the encryption key when upgrading an existing instance so it can still read stored credentials.</p>
+          <p>For a workstation install, set <code>EKIP_PUBLIC_BIND_ADDRESS=127.0.0.1</code> in the root <code>.env</code> to make the web app and backend reachable only from the local machine.</p>
+
+          <h3>Start the text stack</h3>
+          <div id="docs-install-tabs"></div>
+          <p>Compose runs database migrations before starting the backend. Once the services are ready, open <a href="http://localhost:5173">http://localhost:5173</a>. The first indexing job and question can trigger additional model downloads.</p>
+          <p>If you need scanned-page visual retrieval, add <code>ai-service-visual</code> to the startup command on a host with NVIDIA GPU support in Docker. To run the application processes directly on Windows, follow the <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/LOCAL_RUNNING.md">Windows development setup</a>. For an isolated network, see the <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/13_Air_Gapped_Deployment.md">offline deployment guide</a>.</p>
+        </section>
+
+        <section id="first-answer">
+          <h2>Get your first answer</h2>
+          <ol>
+            <li><strong>Sign up.</strong> The first account creates an organization, a workspace, a default department, and its Owner account.</li>
+            <li><strong>Upload a sample.</strong> In <strong>Documents</strong>, upload a text file containing “The library is open Monday through Friday from 9 a.m. to 5 p.m.”</li>
+            <li><strong>Wait for indexing.</strong> Once the file is marked <strong>Indexed</strong>, open <strong>Ask</strong> and enter “When is the library open?”</li>
+            <li><strong>Check the source.</strong> Open the citation and compare the excerpt with the answer. The passage, document edition, or page helps you verify what the answer is based on.</li>
+          </ol>
+        </section>
+
+        <section id="documents-and-access">
+          <h2>Documents and access</h2>
+          <p>Organize content into departments and folders. Review the selected audience when uploading or replacing a document. Use document versions to distinguish older editions from current guidance, and open the cited source when the distinction matters.</p>
+          <p>EKIP filters retrieval by the viewer’s grants and checks access again before releasing results. Before rolling out a workspace, test the same question as an authorized account and an account without access. Administrators can use <strong>Permission Simulator</strong> to inspect access, <strong>RAG Playground</strong> to review retrieval, and the audit log to inspect access changes.</p>
+          <p>To manage sign-in and user lifecycle through an identity provider, see the <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/SSO_and_SCIM.md">SSO and SCIM guide</a>. For viewer-specific redaction, see the <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/Viewer_PII_Masking.md">personal data masking guide</a>.</p>
+        </section>
+
+        <section id="connectors">
+          <h2>Connect data sources</h2>
+          <p>Connect Google Drive™ in <strong>Integrations</strong>. To configure other scheduled sources, open <strong>Admin Panel → Source Connectors → Catalog</strong>, choose a provider, and select the destination department and roles. Use the <strong>Configured</strong> view to check sync status. Check <strong>Documents</strong> separately to see whether the synced files have finished indexing.</p>
+          <p>EKIP supports mounted folders, public GitHub repositories, Google Drive, Jira Cloud, Confluence Cloud, Notion, Slack, SharePoint Online, and Dropbox. Scheduled Drive copies check a fresh direct Google user grant as well as EKIP grants. Other connector copies follow the EKIP audience selected at publish time. The <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/Source_Connectors.md">connector reference</a> lists provider permissions, supported content, and sync behavior.</p>
+          <p class="text-sm text-site-muted">Google Drive is a Google trademark.</p>
+        </section>
+
+        <section id="models-and-queries">
+          <h2>Models and queries</h2>
+          <p>Use <strong>Admin Panel → Models &amp; Providers</strong> to register an Ollama server and choose which roles can use its models. For custom model servers and optional web search, follow the <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/Workspace_Experience.md">model and search configuration guide</a>.</p>
+          <ul>
+            <li><strong>Document Ask.</strong> Search authorized documents and open citations to inspect the underlying passages.</li>
+            <li><strong>Spreadsheet Query.</strong> Filter, count, group, and aggregate across authorized workbook rows. See the <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/Spreadsheet_Query.md">Spreadsheet Query guide</a>.</li>
+            <li><strong>PostgreSQL questions.</strong> Register an approved data source with a restricted read-only account. If you use the default SQL model, install it with <code>docker compose --profile ai exec ollama ollama pull qwen2.5-coder:7b</code>. See the <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/10_Deployment_Handbook.md#production-deployment-checks">deployment notes for database sources</a>.</li>
+            <li><strong>Public Ask API.</strong> Use a scoped key for a service that needs cited answers from authorized sources. See the <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/Public_Ask_API.md">API guide and request example</a>.</li>
+          </ul>
+
+          <h3>Hardware &amp; model compatibility guide</h3>
+          <p>Approximate requirements for self-hosted deployments (4-bit quantized Ollama models unless noted). Embeddings and reranking run on CPU by default. Concurrent-user estimates assume typical enterprise Q&amp;A traffic (not every user generating at the exact same second).</p>
+          <div class="overflow-x-auto rounded-xl border border-site-line">
+            <table class="w-full min-w-[48rem] text-left text-sm">
+              <thead class="border-b border-site-line bg-site-subtle text-xs uppercase tracking-wider text-site-muted">
+                <tr>
+                  <th class="px-4 py-2.5 font-medium">Component</th>
+                  <th class="px-4 py-2.5 font-medium">Model</th>
+                  <th class="px-4 py-2.5 font-medium">Min RAM / VRAM</th>
+                  <th class="px-4 py-2.5 font-medium">Best For</th>
+                  <th class="px-4 py-2.5 font-medium">Team / Users</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-site-line text-site-copy">
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">Chat LLM (Default)</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">qwen3.5:4b</td>
+                  <td class="px-4 py-2.5">CPU 8 GB RAM or 4–6 GB VRAM</td>
+                  <td class="px-4 py-2.5">Fast cited Q&amp;A, local laptop testing</td>
+                  <td class="px-4 py-2.5">1–5 users (1–2 concurrent)</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">Chat LLM (Fallback)</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">llama3.2:3b</td>
+                  <td class="px-4 py-2.5">CPU 6 GB RAM or 3–4 GB VRAM</td>
+                  <td class="px-4 py-2.5">Low-resource CPU VPS &amp; fallback</td>
+                  <td class="px-4 py-2.5">1–3 users (1 concurrent)</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">Chat LLM (Mid)</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">llama3.1:8b</td>
+                  <td class="px-4 py-2.5">6–8 GB VRAM (or 12 GB RAM CPU)</td>
+                  <td class="px-4 py-2.5">Balanced quality, summaries, comparisons</td>
+                  <td class="px-4 py-2.5">5–15 users (2–4 concurrent)</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">Chat LLM (Strong)</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">qwen2.5:14b</td>
+                  <td class="px-4 py-2.5">12–16 GB VRAM</td>
+                  <td class="px-4 py-2.5">Complex policies, multi-doc reasoning</td>
+                  <td class="px-4 py-2.5">15–50 users (4–8 concurrent)</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">Chat LLM (Enterprise)</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">qwen2.5:32b / 70b</td>
+                  <td class="px-4 py-2.5">24 GB / 48+ GB VRAM</td>
+                  <td class="px-4 py-2.5">High-accuracy legal/finance Q&amp;A</td>
+                  <td class="px-4 py-2.5">50–200+ users (10–25 concurrent)</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">SQL LLM (Default)</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">qwen2.5-coder:7b</td>
+                  <td class="px-4 py-2.5">6–8 GB VRAM (or 12 GB RAM CPU)</td>
+                  <td class="px-4 py-2.5">Standard PostgreSQL SELECT queries</td>
+                  <td class="px-4 py-2.5">5–20 users</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">SQL LLM (Upgrade)</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">qwen2.5-coder:14b</td>
+                  <td class="px-4 py-2.5">12–16 GB VRAM</td>
+                  <td class="px-4 py-2.5">Multi-join analytics &amp; reporting SQL</td>
+                  <td class="px-4 py-2.5">20–75 users</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">Dense Embeddings</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">BAAI/bge-small-en-v1.5</td>
+                  <td class="px-4 py-2.5">~0.5 GB RAM (CPU)</td>
+                  <td class="px-4 py-2.5">Semantic document &amp; query search</td>
+                  <td class="px-4 py-2.5">100+ users (fast on CPU)</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">Sparse Embeddings</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">Qdrant/bm25</td>
+                  <td class="px-4 py-2.5">~0.3 GB RAM (CPU)</td>
+                  <td class="px-4 py-2.5">Exact IDs, SKUs, codes &amp; names</td>
+                  <td class="px-4 py-2.5">100+ users (fast on CPU)</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">Reranker</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">ms-marco-MiniLM-L-6-v2</td>
+                  <td class="px-4 py-2.5">~0.5 GB RAM (CPU)</td>
+                  <td class="px-4 py-2.5">Precision top-5 passage sorting</td>
+                  <td class="px-4 py-2.5">50+ users (CPU)</td>
+                </tr>
+                <tr>
+                  <td class="px-4 py-2.5 font-medium text-site-ink">Visual AI (Optional)</td>
+                  <td class="px-4 py-2.5 font-mono text-xs">ColPali v1.2 + Qwen2-VL-2B</td>
+                  <td class="px-4 py-2.5">6–8 GB VRAM (NVIDIA CUDA)</td>
+                  <td class="px-4 py-2.5">Scanned PDFs, charts, diagrams</td>
+                  <td class="px-4 py-2.5">1–5 concurrent visual jobs</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="operate">
+          <h2>Deploy and maintain</h2>
+          <p>For a shared deployment, configure HTTPS at your gateway and set the frontend URL and API origin for that environment. Keep internal services accessible only to their intended callers. The <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/10_Deployment_Handbook.md">deployment handbook</a> covers service ports, gateway settings, model queues, and upgrades.</p>
+          <p>Back up PostgreSQL, retained uploads, Qdrant snapshots, and deployment secrets before an upgrade. Test a restore against separate storage and verify document access with two accounts. Follow the <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/12_Backup_and_Restore.md">backup and restore guide</a>.</p>
+          <p>For a normal shutdown, use <code>docker compose --profile ai down</code> to keep persisted data. Adding <code>--volumes</code> removes the project’s named volumes and their data.</p>
+        </section>
+
+        <section id="troubleshooting">
+          <h2>Troubleshooting</h2>
+          <pre tabindex="0"><code>docker compose --profile ai ps --all
+docker compose logs --tail 100 migrate backend ai-service</code></pre>
+          <ul>
+            <li><strong>The site will not open.</strong> Check that ports <code>5173</code> and <code>5000</code> are free and that the migration container exited successfully. The backend health endpoint is <a href="http://localhost:5000/health">http://localhost:5000/health</a>.</li>
+            <li><strong>An upload stays pending.</strong> Inspect the document’s processing status and the AI service logs. Confirm the backend and AI service share the same service key and that the first model download has completed.</li>
+            <li><strong>A question returns no source.</strong> Check that the document is indexed, the search scope includes it, and the current account can open it. For a scanned PDF, check the OCR or visual service configuration.</li>
+            <li><strong>A connector is out of date.</strong> Check its last successful scan, credentials, source access, and destination grants. Review the status of the imported document before retrying.</li>
+          </ul>
+        </section>
+
+        <section id="reference">
+          <h2>Reference</h2>
+          <ul>
+            <li><a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/01_Project_Handbook.md">Project handbook and repository map</a></li>
+            <li><a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/05_System_Architecture.md">System architecture and service boundaries</a></li>
+            <li><a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/06_Backend_Handbook.md">Backend API and configuration</a></li>
+            <li><a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/08_AI_Handbook.md">Ingestion, retrieval, and AI service settings</a></li>
+            <li><a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/RAG_Evaluation_Results.md">Evaluation results and reproduction steps</a></li>
+            <li><a href="https://github.com/Jnanamithran/ekip-platform/blob/main/CONTRIBUTING.md">Contributing and development checks</a></li>
+          </ul>
+        </section>
+      </article>
+    </main>
+
+    <footer class="border-t border-site-line bg-site-subtle">
+      <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-sm text-site-copy sm:px-8">
+        <a href="../" class="hover:text-site-ink hover:underline">EKIP home</a>
+        <a href="https://github.com/Jnanamithran/ekip-platform/blob/main/LICENSE" class="hover:text-site-ink hover:underline">MIT License</a>
+      </div>
+    </footer>
+  </body>
+</html>

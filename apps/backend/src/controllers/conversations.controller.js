@@ -133,6 +133,7 @@ async function branch(req, res) {
             question: answer.question,
             answer: answer.answer,
             sources: answer.sources,
+            unsupported_sentences: answer.unsupported_sentences || [],
             ...(answer.context_document_versions && { context_document_versions: answer.context_document_versions }),
             ...(answer.web_sources && { web_sources: answer.web_sources }),
             model: answer.model,
@@ -245,6 +246,7 @@ async function sharedRead(req, res) {
       return safe
         ? { id: entry.id, query: entry.question, answer: entry.answer,
             sources: canViewPersonalData(req.user) ? sources : sources.map((source) => ({ ...source, pii_masked: true })),
+            ...(entry.unsupported_sentences?.length && { unsupported_sentences: entry.unsupported_sentences }),
             model: entry.model, has_answer: entry.has_answer }
         : { id: entry.id, withheld: true };
     });

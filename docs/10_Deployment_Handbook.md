@@ -154,6 +154,36 @@ device scheduling.
   against the deployment. Validate model capacity and latency on the
   intended hardware, including the visual path if enabled.
 
+## Monitoring Ask and ingestion
+
+The backend and text AI service expose Prometheus text metrics at `/metrics`.
+Both expect the `x-ekip-service-key` header with the configured
+`AI_SERVICE_API_KEY`. Keep these targets on the internal network and load the
+header value from your scraper's secret configuration. Scrape each replica
+individually. The backend's JSON endpoint at `/ops/metrics` remains available.
+
+- The text AI service reports Ask and Research duration by outcome and a
+  histogram of the top reranker score for uncached searches.
+- The backend reports request durations by operation and status, counts of
+  ingestion jobs by status, and pending index operations by kind. An
+  `ekip_backend_queue_metrics_up` value of `0` means the backlog could not be read.
+
+Use histogram buckets for latency percentiles. For example, this query shows
+the 95th percentile over five minutes. Replace `0.95` with `0.5` for the median.
+
+```promql
+histogram_quantile(0.95, sum by (le) (rate(ekip_ai_ask_duration_seconds_bucket[5m])))
+```
+
+Divide the `not_found` rate by the rate of completed answers, conflicts, and
+abstentions to track the share of completed searches without an answer.
+
+```promql
+sum(rate(ekip_ai_ask_duration_seconds_count{outcome="not_found"}[5m]))
+/
+sum(rate(ekip_ai_ask_duration_seconds_count{outcome=~"answer|not_found|conflict"}[5m]))
+```
+
 ## Configuration and secret handling
 
 Keep root and service `.env` files private and out of version control. Compose

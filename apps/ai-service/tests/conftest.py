@@ -21,7 +21,6 @@ collect_ignore = [
     "test_citations.py",
     "test_generation.py",
     "test_hybrid.py",
-    "test_reranker.py",
 ]
 
 

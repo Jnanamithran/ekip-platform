@@ -1,11 +1,28 @@
 import { useEffect, useState } from "react";
-import { Activity, Cpu, Upload } from "lucide-react";
-import { apiFetch } from "../lib/apiClient";
+import { Activity, Cpu, Download, Upload } from "lucide-react";
+import { apiFetch, getAccessToken } from "../lib/apiClient";
+const BASE_API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/+$/, "");
 import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
+import Input from "../components/ui/Input";
 import Select from "../components/ui/Select";
 import StatusBanner from "../components/ui/StatusBanner";
+
+const PRESET_MODELS = [
+  "qwen3.5:4b",
+  "llama3.2:3b",
+  "llama3.1:8b",
+  "qwen2.5:14b",
+  "qwen2.5-coder:7b",
+  "qwen2.5-coder:14b",
+];
+
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+}
 
 const labels = {
   recall_at_k: "Recall",
@@ -19,6 +36,10 @@ export default function Models() {
   const [selection, setSelection] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [pullModelName, setPullModelName] = useState("");
+  const [pulling, setPulling] = useState(false);
+  const [pullProgress, setPullProgress] = useState(null);
+  const [pullError, setPullError] = useState("");
 
   function install(data) {
     setReport(data);
@@ -76,6 +97,64 @@ export default function Models() {
     });
   }
 
+  async function pullOllamaModel(event) {
+    event.preventDefault();
+    const model = pullModelName.trim();
+    if (!model || pulling) return;
+    setPulling(true);
+    setPullError("");
+    setPullProgress({ status: `Starting pull for ${model}…`, completed: 0, total: 0 });
+    try {
+      const token = getAccessToken();
+      const response = await fetch(`${BASE_API_URL}/api/model-registry/ollama/pull`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ model }),
+      });
+      if (!response.ok || !response.body) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `Pull failed with HTTP ${response.status}`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finished = false;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop() || "";
+        for (const chunk of parts) {
+          const line = chunk.trim();
+          if (!line.startsWith("data:")) continue;
+          const payload = JSON.parse(line.slice(5).trim());
+          if (payload.error) throw new Error(payload.error);
+          if (payload.done) {
+            finished = true;
+            setPullProgress({ status: `${model} is ready!`, completed: 1, total: 1 });
+          } else {
+            setPullProgress({
+              status: payload.status || "Downloading…",
+              completed: payload.completed || 0,
+              total: payload.total || 0,
+            });
+          }
+        }
+      }
+      if (finished) {
+        install(await apiFetch("/models"));
+      }
+    } catch (failure) {
+      setPullError(failure.message || "Could not pull model.");
+    } finally {
+      setPulling(false);
+    }
+  }
+
   const activeModelName = report ? report.selected_model || report.default_model : "";
 
   return (
@@ -128,6 +207,77 @@ export default function Models() {
                 onChange={importEvaluation}
               />
             </label>
+          </Card>
+
+          <Card className="space-y-4 p-5">
+            <div>
+              <h2 className="text-sm font-semibold text-content">Pull or upgrade Ollama model</h2>
+              <p className="mt-0.5 text-xs text-secondary">
+                Choose a preset or enter any Ollama tag to download it directly to your local server with live progress.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {PRESET_MODELS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  disabled={pulling}
+                  onClick={() => setPullModelName(preset)}
+                  className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                    pullModelName === preset
+                      ? "border-accent bg-accent-subtle text-hero-text"
+                      : "border-line bg-rail text-secondary hover:border-control hover:text-content"
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <form className="flex flex-wrap items-end gap-2.5" onSubmit={pullOllamaModel}>
+              <div className="min-w-60 flex-1">
+                <Input
+                  id="pull-model-name"
+                  label="Ollama model tag"
+                  placeholder="e.g. qwen2.5:14b"
+                  value={pullModelName}
+                  disabled={pulling}
+                  onChange={(event) => setPullModelName(event.target.value)}
+                  required
+                />
+              </div>
+              <Button type="submit" disabled={pulling || !pullModelName.trim()}>
+                <Download className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                {pulling ? "Pulling…" : "Pull model"}
+              </Button>
+            </form>
+            {pullError && <StatusBanner tone="error" message={pullError} onDismiss={() => setPullError("")} />}
+            {pullProgress && (
+              <div className="space-y-1.5 rounded-lg border border-line bg-rail p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium text-content">{pullProgress.status}</span>
+                  {pullProgress.total > 0 && (
+                    <span className="shrink-0 font-mono tabular-nums text-muted">
+                      {Math.round((pullProgress.completed / pullProgress.total) * 100)}%
+                      {pullProgress.total > 1 &&
+                        ` · ${formatBytes(pullProgress.completed)} / ${formatBytes(pullProgress.total)}`}
+                    </span>
+                  )}
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-subtle">
+                  <div
+                    className="h-full rounded-full bg-accent transition-all duration-200"
+                    style={{
+                      width:
+                        pullProgress.total > 0
+                          ? `${Math.min(100, Math.round((pullProgress.completed / pullProgress.total) * 100))}%`
+                          : pulling
+                            ? "15%"
+                            : "0%",
+                    }}
+                  />
+                </div>
+              </div>
+            )}
           </Card>
 
           <div className="grid gap-4">

@@ -1,13 +1,15 @@
 <h1 align="center">EKIP</h1>
 
-<p align="center"><strong>Ask your company documents. Get answers with sources.</strong></p>
+<p align="center"><strong>Self-hosted enterprise AI knowledge platform with permission-aware RAG, document intelligence, multi-tenancy, and local LLM inference.</strong></p>
 
 <p align="center">
   <a href="https://github.com/Jnanamithran/ekip-platform/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Jnanamithran/ekip-platform/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-2563eb"></a>
+  <a href="CHANGELOG.md"><img alt="Changelog" src="https://img.shields.io/badge/changelog-Keep%20a%20Changelog-0f766e"></a>
 </p>
 
 <p align="center">
+  <a href="#why-ekip">Why EKIP?</a> ·
   <a href="#self-hosting-for-a-company">Self-hosting</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#try-it">Try it</a> ·
@@ -16,7 +18,16 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-**Enterprise Knowledge Intelligence Platform** is a local-first workspace for document search and question answering. Upload team files, ask a question in plain language, and open the cited source to verify the answer. EKIP applies workspace, department, and role permissions when deciding which documents a signed-in user can access.
+**Enterprise Knowledge Intelligence Platform (EKIP)** is an open-source, self-hosted knowledge platform for teams that want AI answers over internal documents and databases without sending data to third-party LLM APIs. Upload team files, ask a question in plain language, and open the cited source to verify the answer.
+
+## Why EKIP?
+
+Most RAG demos ignore enterprise access control and leak restricted chunks into the LLM prompt. EKIP is built around four core principles:
+
+- **Permission-aware RAG** — Workspace, department, and role permissions are enforced before chunks ever reach the LLM, with a built-in **Permission Simulator** to verify eligibility without LLM calls.
+- **100% local LLM inference** — Run on your own infrastructure with Ollama (no OpenAI API key required), plus optional visual support (`ColPali` + `Qwen2-VL`) for scanned PDFs.
+- **Multi-tenant & audit-ready** — Organization-wide and department-scoped RBAC, SSO/SCIM setup, append-only audit logs, and shareable conversations with live viewer permission checks.
+- **Verifiable answers** — Hybrid search (BM25 + Qdrant), reranking, claim verification, conflict-aware citations with PDF region highlights, and a **RAG Playground** for inspecting traces.
 
 Deploy EKIP on a company server or cloud VM, then share the workspace’s HTTPS sign-in link with employees. See [self-hosting for a company](#self-hosting-for-a-company).
 

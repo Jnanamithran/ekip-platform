@@ -3,8 +3,8 @@ import hashlib
 import json
 import os
 
-from embeddings.embedder import MODEL_NAME
-from reranking.reranker import _MODEL_NAME
+from embeddings.embedder import MODEL_NAME, PASSAGE_PREFIX, QUERY_PREFIX
+from reranking.reranker import RERANKER_MODEL, reranker_thresholds
 from .generator import DEFAULT_MODEL, FALLBACK_MODEL, MAX_TOKENS, SYSTEM_PROMPT, TEMPERATURE
 
 
@@ -18,11 +18,16 @@ def approved_models():
 
 
 def model_configuration(name, revision):
+    rewrite_score, min_score = reranker_thresholds()
     return {
         "model": model_tag(name),
         "model_digest": revision,
         "embedding": MODEL_NAME,
-        "reranker": _MODEL_NAME,
+        "embedding_passage_prefix": PASSAGE_PREFIX,
+        "embedding_query_prefix": QUERY_PREFIX,
+        "reranker": RERANKER_MODEL,
+        "reranker_min_score": min_score,
+        "reranker_rewrite_score": rewrite_score,
         "system_prompt_sha256": hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
         "num_ctx": 4096,
         "num_predict": MAX_TOKENS,

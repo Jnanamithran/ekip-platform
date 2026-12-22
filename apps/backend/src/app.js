@@ -34,6 +34,7 @@ app.use(cors({ origin: frontendOrigins }));
 app.use(operationalMetrics.observe);
 app.use(express.json({ limit: '100kb' }));
 app.get('/ops/metrics', operationalMetrics.snapshot);
+app.get('/metrics', operationalMetrics.prometheus);
 
 // Authentication and RBAC routes
 app.use('/auth', require('./routes/auth.routes'));
