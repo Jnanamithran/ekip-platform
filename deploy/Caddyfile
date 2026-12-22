@@ -1,51 +1,9 @@
+{$EKIP_API_DOMAIN:api.localhost} {
+	encode gzip
+	reverse_proxy backend:5000
+}
+
 {$EKIP_DOMAIN:localhost} {
 	encode gzip
-
-	handle /api/* {
-		reverse_proxy backend:5000
-	}
-
-	handle /health* {
-		reverse_proxy backend:5000
-	}
-
-	handle /organizations* {
-		reverse_proxy backend:5000
-	}
-
-	handle /auth* {
-		reverse_proxy backend:5000
-	}
-
-	handle /admin* {
-		reverse_proxy backend:5000
-	}
-
-	handle /ai* {
-		reverse_proxy backend:5000
-	}
-
-	handle /integrations* {
-		reverse_proxy backend:5000
-	}
-
-	handle /knowledge* {
-		reverse_proxy backend:5000
-	}
-
-	handle /models* {
-		reverse_proxy backend:5000
-	}
-
-	handle /me* {
-		reverse_proxy backend:5000
-	}
-
-	handle /public* {
-		reverse_proxy backend:5000
-	}
-
-	handle {
-		reverse_proxy frontend:5173
-	}
+	reverse_proxy frontend:5173
 }
