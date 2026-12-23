@@ -9,6 +9,7 @@ const {
   belowRole, belowUser, holdsPermissions, reject, hierarchyMutation, writeHierarchyAudit,
 } = require('../services/roleHierarchy');
 const { labelAuditResources } = require('../services/auditResourceLabels');
+const { invalidateSessions } = require('../services/federation');
 const prisma = new PrismaClient();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -554,11 +555,7 @@ const resetPassword = userMutation('admin.password_reset', async (db, req, attem
 
   // A reset also clears any account lock, so the user can log in
   // with the new password right away
-  await db.user.update({
-    where: { id: target.id },
-    data: { password_hash, failed_login_attempts: 0, locked_until: null },
-  });
-  await db.refreshToken.deleteMany({ where: { user_id: target.id } });
+  await invalidateSessions(db, target.id, { password_hash, failed_login_attempts: 0, locked_until: null });
   await audit.write(db, req, attempt.action, attempt.resource);
 
   return { body: { temp_password: tempPassword, message: 'Share this with the user securely.' } };

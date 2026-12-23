@@ -14,10 +14,10 @@ jest.mock('@prisma/client', () => {
 });
 
 const { PrismaClient } = require('@prisma/client');
-const { createUser, updateUser, deactivateUser, reactivateUser } = require('../src/controllers/admin.controller');
+const { createUser, updateUser, deactivateUser, reactivateUser, resetPassword } = require('../src/controllers/admin.controller');
 
 const db = new PrismaClient();
-const role = { id: 'role-1', name: 'Member', scope: 'organization', is_owner: false, org_id: 'org-1', position: 1 };
+const role = { id: 'role-1', name: 'Member', scope: 'organization', is_owner: false, org_id: 'org-1', position: 1, permissions: [] };
 const target = { id: 'target-1', department_id: 'dept-1', role, authorized_departments: [] };
 const actor = { user_id: 'actor-1', org_id: 'org-1', workspace_id: 'workspace-1', is_owner: true };
 
@@ -81,4 +81,15 @@ test('a rejected user-management action produces a failure audit entry', async (
   expect(db.auditLog.create).toHaveBeenCalledWith({
     data: expect.objectContaining({ action: 'user.deactivate', status: 'failed', resource_id: target.id }),
   });
+});
+
+test('an admin password reset invalidates access and refresh tokens', async () => {
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+  await resetPassword({ user: actor, params: { id: target.id } }, res);
+
+  expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ temp_password: expect.any(String) }));
+  expect(db.user.update).toHaveBeenCalledWith({ where: { id: target.id }, data: {
+    password_hash: 'password-hash', failed_login_attempts: 0, locked_until: null, session_version: { increment: 1 },
+  } });
+  expect(db.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { user_id: target.id } });
 });
