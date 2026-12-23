@@ -12,7 +12,7 @@ const mockPrisma = {
     findFirst: jest.fn().mockResolvedValue({ id: 'conversation-1' }),
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   },
-  aiAnswerHistory: { create: jest.fn(), findMany: jest.fn() },
+  aiAnswerHistory: { create: jest.fn(), createMany: jest.fn(), findMany: jest.fn() },
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   dataSource: { findFirst: jest.fn(), findMany: jest.fn() },
   document: { findMany: jest.fn(), findFirst: jest.fn() },
@@ -94,6 +94,25 @@ beforeEach(() => {
   mockPrisma.refreshToken.create.mockClear();
   mockPrisma.user.findUnique.mockReset();
   mockPrisma.user.update.mockReset();
+});
+
+test('branching keeps earlier web and small-talk turns', async () => {
+  mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+  const base = { sql: null, sources: [], has_answer: true, model: 'system', created_at: new Date() };
+  mockPrisma.aiConversation.findFirst.mockResolvedValue({
+    id: 'conversation-1', title: 'Example', answers: [
+      { ...base, id: 'selected' },
+      { ...base, id: 'web', answer: 'Web reply', web_sources: [{ url: 'https://example.test' }] },
+      { ...base, id: 'chat', answer: 'Hi! How can I help?' },
+    ],
+  });
+  mockPrisma.$transaction.mockImplementationOnce((callback) => callback(mockPrisma));
+  await request(app).post('/ai/conversations/conversation-1/branches')
+    .set('Authorization', `Bearer ${sign(payload)}`).send({ turn_id: 'selected' }).expect(201);
+  expect(mockPrisma.aiAnswerHistory.createMany).toHaveBeenCalledWith({ data: [
+    expect.objectContaining({ answer: 'Hi! How can I help?' }),
+    expect.objectContaining({ answer: 'Web reply', web_sources: [{ url: 'https://example.test' }] }),
+  ] });
 });
 
 describe('Chat recaps', () => {

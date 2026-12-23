@@ -109,10 +109,6 @@ async function branch(req, res) {
       return res.status(409).json({ error: 'A previous turn uses a document you can no longer access' });
     }
 
-    const copied = prefix.filter((answer) => {
-      const sources = Array.isArray(answer.sources) ? answer.sources : [];
-      return sources.length > 0 || answer.has_answer === false;
-    });
     const conversation = await prisma.$transaction(async (tx) => {
       const created = await tx.aiConversation.create({
         data: {
@@ -124,9 +120,9 @@ async function branch(req, res) {
         },
         select: { id: true, title: true, created_at: true, updated_at: true, parent_conversation_id: true, branched_from_turn_id: true },
       });
-      if (copied.length) {
+      if (prefix.length) {
         await tx.aiAnswerHistory.createMany({
-          data: copied.map((answer) => ({
+          data: prefix.map((answer) => ({
             request_id: randomUUID(),
             conversation_id: created.id,
             user_id: req.user.user_id,
@@ -140,6 +136,8 @@ async function branch(req, res) {
             has_answer: answer.has_answer,
             org_id: req.user.org_id ?? null,
             workspace_id: req.user.workspace_id ?? null,
+            query_role_id: answer.query_role_id,
+            query_department_id: answer.query_department_id,
             created_at: answer.created_at,
           })),
         });
