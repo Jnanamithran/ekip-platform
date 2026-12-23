@@ -197,6 +197,15 @@ function sanitizeConversationHistory(turns) {
     .filter(Boolean);
 }
 
+function hasMappedRowAccess(source) {
+  return source.row_policies.some((policy) =>
+    policy.rules.length > 0 && policy.rules.every(({ values }) => values.length > 0) &&
+    (source.grants === null || source.grants.some(({ schema_name, table_name }) =>
+      schema_name === policy.schema_name && table_name === policy.table_name
+    ))
+  );
+}
+
 async function askSql(req, res) {
   const started = performance.now();
   const {
@@ -230,6 +239,12 @@ async function askSql(req, res) {
       return res.status(409).json({
         code: source.code,
         error: 'This data source is disabled or needs an authorization policy.',
+      });
+    }
+    if (source.authorization_mode === 'MAPPED_ROW_POLICY' && !hasMappedRowAccess(source)) {
+      return res.status(409).json({
+        code: 'SQL_ROW_POLICY_REQUIRED',
+        error: 'Your account has no table with matching row-policy values for every rule. Ask a data source administrator to review the mappings.',
       });
     }
   }
@@ -291,7 +306,9 @@ async function askSql(req, res) {
       if (status === 502 && detail === 'Generated SQL failed validation') {
         return res.status(422).json({
           code: 'SQL_VALIDATION_FAILED',
-          error: 'The generated query did not pass security validation. Try rephrasing your question around your authorized tables.',
+          error: req.user.is_owner && source.authorization_mode === 'MAPPED_ROW_POLICY'
+            ? 'The generated query did not pass validation. Mapped row policies also apply to Owners. Choose a table with a matching value for every configured row rule.'
+            : 'The generated query did not pass security validation. Try rephrasing your question around your authorized tables.',
         });
       }
       if (status === 502 && detail === 'SQL query failed after one retry') {

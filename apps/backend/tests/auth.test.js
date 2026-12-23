@@ -59,9 +59,9 @@ const ROLE_INTERN = {
   is_owner: false,
 };
 
-function makeUser({ role = ROLE_MANAGER, isOwner = false } = {}) {
+function makeUser({ role = ROLE_MANAGER, isOwner = false, id = 'user-1' } = {}) {
   return {
-    id: 'user-1',
+    id,
     email: 'a@test.com',
     active: true,
     role_id: role.id,
@@ -72,7 +72,7 @@ function makeUser({ role = ROLE_MANAGER, isOwner = false } = {}) {
       workspace_id: 'ws-1',
       workspace: {
         org_id: 'org-1',
-        organization: { owner_user_id: isOwner ? 'user-1' : 'user-99' },
+        organization: { owner_user_id: isOwner ? id : 'user-99' },
       },
     },
   };
@@ -424,6 +424,66 @@ describe('POST /ai/sql/ask', () => {
         .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(403);
       expect(post).not.toHaveBeenCalled();
       expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test.each([false, true])('mapped SQL needs a row mapping for every rule (owner=%s)', async (isOwner) => {
+    const role = { ...ROLE_MANAGER, permissions: ['data:query'] };
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role, isOwner, id: 'row-policy-check-user' }));
+    const { password, ...fields } = connection;
+    mockPrisma.dataSource.findFirst.mockResolvedValue({
+      ...fields,
+      encrypted_password: encryptToken(password),
+      authorization_mode: 'MAPPED_ROW_POLICY',
+      is_active: true,
+      policy_version: 1,
+      table_grants,
+      row_policies: [
+        { schema_name: 'public', table_name: 'orders', column_name: 'team',
+          scope_type: 'department', scope_id: 'dept-1', external_value: 'finance' },
+        { schema_name: 'public', table_name: 'orders', column_name: 'segment',
+          scope_type: 'role', scope_id: 'other-role', external_value: 'corporate' },
+      ],
+    });
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: emptyResult });
+    try {
+      const response = await request(app).post('/ai/sql/ask')
+        .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: 'row-policy-check-user' })).send(body).expect(409);
+      expect(response.body.code).toBe('SQL_ROW_POLICY_REQUIRED');
+      expect(response.body.error).toContain('matching row-policy values');
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('an Owner can query with complete mapped row policies and gets guidance on invalid SQL', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true, id: 'row-policy-check-user' }));
+    const { password, ...fields } = connection;
+    mockPrisma.dataSource.findFirst.mockResolvedValue({
+      ...fields,
+      encrypted_password: encryptToken(password),
+      authorization_mode: 'MAPPED_ROW_POLICY',
+      is_active: true,
+      policy_version: 1,
+      row_policies: [{
+        schema_name: 'public', table_name: 'orders', column_name: 'tenant',
+        scope_type: 'organization', scope_id: 'org-1', external_value: 'company',
+      }],
+    });
+    const post = jest.spyOn(require('axios'), 'post')
+      .mockResolvedValueOnce({ data: emptyResult })
+      .mockRejectedValueOnce({ response: { status: 502, data: { detail: 'Generated SQL failed validation' } } });
+    try {
+      await request(app).post('/ai/sql/ask')
+        .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: 'row-policy-check-user' })).send(body).expect(200);
+      expect(post.mock.calls[0][1].source.row_policies[0].rules[0].values).toEqual(['company']);
+      const response = await request(app).post('/ai/sql/ask')
+        .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: 'row-policy-check-user' })).send(body).expect(422);
+      expect(response.body.code).toBe('SQL_VALIDATION_FAILED');
+      expect(response.body.error).toContain('Mapped row policies also apply to Owners');
     } finally {
       post.mockRestore();
     }
