@@ -187,7 +187,8 @@ async function update(req, res) {
   const action = req.method === 'DELETE' ? 'deprovision' : 'update';
   const fields = action === 'deprovision' ? { active: false }
     : req.method === 'PATCH' ? patchFields(req.body?.Operations)
-      : validatedUpdate({ userName: req.body?.userName, active: req.body?.active ?? true });
+      : validatedUpdate({ userName: req.body?.userName,
+        ...(Object.hasOwn(req.body || {}, 'active') && { active: req.body.active }) });
   if (!fields) return failure(res, 400, 'Only active and userName replacements are supported');
   try {
     const connection = req.scim;
