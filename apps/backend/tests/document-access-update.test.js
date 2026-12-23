@@ -26,15 +26,17 @@ const req = {
 let job;
 let saved;
 
-async function requestUpdate() {
+async function requestUpdate(body = access) {
   const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-  await updateDocumentAccess(req, res);
+  await updateDocumentAccess({ ...req, body }, res);
   return res;
 }
 
 beforeEach(() => {
   job = null;
-  saved = { id: req.params.id, department_id: 'old-department', status: 'Indexed', access_version: 1 };
+  saved = {
+    id: req.params.id, department_id: 'old-department', folder_id: 'old-folder', status: 'Indexed', access_version: 1,
+  };
   jest.resetAllMocks();
   jest.spyOn(console, 'error').mockImplementation(() => {});
   axios.get.mockResolvedValue({ data: { status: 'ok' } });
@@ -84,6 +86,7 @@ test('publishes only the saved access revision and retries a partial write in th
   const res = await requestUpdate();
   expect(res.status).toHaveBeenCalledWith(202);
   expect(res.json).toHaveBeenCalledWith({ updated: true, ...access, index_sync_pending: true });
+  expect(saved.folder_id).toBeNull();
   expect(axios.post).toHaveBeenCalledTimes(4);
   expect(job).toMatchObject({ document_id: req.params.id, kind: 'Access' });
   expect(job.available_at.getTime()).toBeGreaterThan(Date.now());
@@ -95,6 +98,15 @@ test('publishes only the saved access revision and retries a partial write in th
   expect(await nextDocumentIndexOperation()).toBe(true);
   expect(axios.post).toHaveBeenCalledTimes(8);
   expect(job).toBeNull();
+});
+
+test('preserves the folder when changing grants without moving departments', async () => {
+  axios.post.mockResolvedValue({ data: { status: 'ok' } });
+  const res = await requestUpdate({ allowed_role_ids: access.allowed_role_ids });
+  expect(res.json).toHaveBeenCalledWith({
+    updated: true, allowed_role_ids: access.allowed_role_ids, department_id: 'old-department',
+  });
+  expect(saved.folder_id).toBe('old-folder');
 });
 
 test('does not write vectors when the database transaction fails', async () => {
