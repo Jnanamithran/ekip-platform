@@ -8,6 +8,7 @@ import Everything from './Everything'
 import ThemeToggle from './ThemeToggle'
 import {siReact,siVite,siTailwindcss,siNodedotjs,siExpress,siPrisma,siPostgresql,siFastapi,siPython,siQdrant,siOllama,siDocker} from 'simple-icons'
 import DemoVideo from './DemoVideo'
+import PlainEnglish from './PlainEnglish'
 import CitationSandbox from './CitationSandbox'
 import Cards from './Cards'
 import {Scatter,Art,Orbit} from './Figures'
@@ -34,6 +35,7 @@ export default function App(){return <>
   <header className="sticky top-0 z-50 border-b border-site-line bg-site-page/95 backdrop-blur"><nav className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-5 sm:gap-6 text-sm"><a href="#" className="mr-auto flex items-center gap-2 text-lg font-bold tracking-tight"><img src="./logo-icon.png" alt="" className="size-7 object-contain dark:invert"/><span>EKIP</span></a>{[['Features','features'],['How it works','how'],['Security','security']].map(([n,h])=><a key={h} href={'#'+h} className="hidden text-site-copy hover:text-site-ink hover:underline sm:block">{n}</a>)}<a href="./docs/" aria-label="Documentation" className="text-site-copy hover:text-site-ink hover:underline">Docs</a><div className="flex shrink-0 items-center gap-2 sm:gap-3"><ThemeToggle/><Gh/></div></nav></header>
   <main>
     <Hero/>
+    <PlainEnglish/>
     <div className="border-y border-site-line py-6"><p className="mb-4 text-center font-mono text-xs text-site-muted">BUILT WITH</p><div className="fade overflow-hidden"><div className="marquee flex w-max">{[...LOGOS,...LOGOS].map((l,i)=><span key={i} aria-hidden={i>=LOGOS.length} className="mr-12 flex items-center gap-2 text-site-muted"><svg viewBox="0 0 24 24" className="size-6 fill-site-copy"><path d={l.path}/></svg>{l.title}</span>)}</div></div></div>
     <Section eyebrow="Demo" title="See it answer, and refuse"><DemoVideo/></Section>
     <Section id="citations" eyebrow="Provenance" title="Click a citation. Verify the exact line."><CitationSandbox/></Section>
