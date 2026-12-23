@@ -12,6 +12,7 @@ export default function MfaSettings({ initialEnabled = false }) {
   const [enabled, setEnabled] = useState(Boolean(initialEnabled));
   const [setup, setSetup] = useState(null);
   const [qrResult, setQrResult] = useState(null);
+  const [currentPassword, setCurrentPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -39,13 +40,18 @@ export default function MfaSettings({ initialEnabled = false }) {
   const qrCode = qrResultMatchesSetup ? qrResult.dataUrl : "";
   const qrError = qrResultMatchesSetup ? qrResult.error : "";
 
-  async function startSetup() {
+  async function startSetup(event) {
+    event.preventDefault();
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const data = await apiFetch("/auth/mfa/setup", { method: "POST" });
+      const data = await apiFetch("/auth/mfa/setup", {
+        method: "POST",
+        body: JSON.stringify({ current_password: currentPassword }),
+      });
       setSetup(data);
+      setCurrentPassword("");
       setCode("");
     } catch (err) {
       setError(err.message);
@@ -112,9 +118,20 @@ export default function MfaSettings({ initialEnabled = false }) {
       {notice && <StatusBanner tone="success" message={notice} onDismiss={() => setNotice("")} className="mb-3" />}
 
       {!enabled && !setup && (
-        <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={startSetup}>
-          {busy ? "Preparing…" : "Set up authenticator app"}
-        </Button>
+        <form onSubmit={startSetup} className="space-y-3.5">
+          <Input
+            id="mfa-current-password"
+            label="Current password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+          />
+          <Button type="submit" variant="secondary" size="sm" disabled={busy || !currentPassword}>
+            {busy ? "Preparing…" : "Set up authenticator app"}
+          </Button>
+        </form>
       )}
 
       {!enabled && setup && (

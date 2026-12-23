@@ -203,21 +203,32 @@ async function getMe(req, res) {
 }
 
 async function setupMfa(req, res) {
+  const currentPassword = req.body?.current_password;
+  if (typeof currentPassword !== 'string' || !currentPassword) {
+    return res.status(400).json({ error: 'Current password is required' });
+  }
+
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.user.user_id },
-      select: { id: true, email: true, mfa_enabled: true },
+      select: { id: true, email: true, mfa_enabled: true, password_hash: true,
+        federated_identity: { select: { user_id: true } } },
     });
     if (!user) return res.status(404).json({ error: 'User not found' });
+    if (user.federated_identity) return res.status(403).json({ error: 'Manage MFA through your identity provider' });
     if (user.mfa_enabled) {
       return res.status(409).json({ error: 'Two-factor authentication is already enabled.' });
     }
+    if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
+      return res.status(400).json({ error: 'Current password is incorrect' });
+    }
     const secret = generateSecret();
-    await prisma.user.update({
-      where: { id: user.id },
+    const result = await prisma.user.updateMany({
+      where: { id: user.id, active: true, mfa_enabled: false, password_hash: user.password_hash },
       data: { mfa_secret: encryptToken(secret) },
     });
-    res.json({
+    if (!result.count) return res.status(409).json({ error: 'Account changed. Try starting MFA setup again.' });
+    res.set('Cache-Control', 'no-store').json({
       secret,
       otpauth_uri: buildOtpAuthUri({ secret, email: user.email, issuer: 'EKIP' }),
     });
@@ -243,7 +254,11 @@ async function enableMfa(req, res) {
     if (!verifyTotp(decryptToken(user.mfa_secret), code)) {
       return res.status(400).json({ error: 'Invalid 6-digit code. Check your authenticator app clock and try again.' });
     }
-    await prisma.user.update({ where: { id: user.id }, data: { mfa_enabled: true } });
+    const result = await prisma.user.updateMany({
+      where: { id: user.id, active: true, mfa_enabled: false, mfa_secret: user.mfa_secret },
+      data: { mfa_enabled: true },
+    });
+    if (!result.count) return res.status(409).json({ error: 'MFA setup changed. Start setup again.' });
     await audit.log(req, 'auth.mfa_enabled', { type: 'user', id: user.id });
     res.json({ mfa_enabled: true, message: 'Two-factor authentication enabled.' });
   } catch (err) {

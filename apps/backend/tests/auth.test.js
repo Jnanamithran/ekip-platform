@@ -16,7 +16,7 @@ const mockPrisma = {
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   dataSource: { findFirst: jest.fn(), findMany: jest.fn() },
   document: { findMany: jest.fn(), findFirst: jest.fn() },
-  user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+  user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
   organization: { findFirst: jest.fn() },
   auditLog: { create: jest.fn(), findMany: jest.fn() },
   $transaction: jest.fn(),
@@ -94,6 +94,27 @@ beforeEach(() => {
   mockPrisma.refreshToken.create.mockClear();
   mockPrisma.user.findUnique.mockReset();
   mockPrisma.user.update.mockReset();
+  mockPrisma.user.updateMany.mockReset();
+});
+
+test('MFA setup requires the current password before it stores an enrollment secret', async () => {
+  const password = 'Local fixture password';
+  const password_hash = await bcrypt.hash(password, 4);
+  mockPrisma.user.findUnique.mockResolvedValue({ ...makeUser(), password_hash, mfa_enabled: false });
+  mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
+  const setup = (body) => request(app).post('/auth/mfa/setup')
+    .set('Authorization', `Bearer ${sign(payload)}`).send(body);
+
+  await setup({}).expect(400);
+  await setup({ current_password: 'Wrong password' }).expect(400);
+  expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
+  const res = await setup({ current_password: password }).expect('Cache-Control', 'no-store').expect(200);
+  expect(res.body).toMatchObject({ secret: expect.any(String), otpauth_uri: expect.stringMatching(/^otpauth:/) });
+  expect(mockPrisma.user.updateMany).toHaveBeenCalledTimes(1);
+  expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+    where: { id: 'user-1', active: true, mfa_enabled: false, password_hash },
+    data: { mfa_secret: expect.any(String) },
+  });
 });
 
 describe('Chat recaps', () => {
