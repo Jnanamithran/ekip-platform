@@ -55,7 +55,10 @@ async function setSupersedes(req, res) {
       const lock = `document-supersession/${req.user.workspace_id}`;
       await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))::text`;
       const documents = await db.document.findMany({
-        where: { id: { in: targetId ? [id, targetId] : [id] }, ...documentAccessWhere(req.user) },
+        where: {
+          id: { in: targetId ? [id, targetId] : [id] },
+          ...documentAccessWhere(req.user, { includeApprovedRequests: false }),
+        },
         select: {
           id: true, status: true, access_version: true,
           versions: {

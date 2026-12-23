@@ -1,6 +1,10 @@
 const { sourceAclWhere } = require('./drivePermissions');
 
-function documentAccessWhere(user, { manageAccess = false, ignoreSourceAcl = false } = {}) {
+function documentAccessWhere(user, {
+  manageAccess = false,
+  ignoreSourceAcl = false,
+  includeApprovedRequests = true,
+} = {}) {
   const canManageAccess =
     manageAccess &&
     (user.is_owner || user.permissions.includes('documents:manage_access'));
@@ -34,7 +38,7 @@ function documentAccessWhere(user, { manageAccess = false, ignoreSourceAcl = fal
           inherits_folder_permissions: false,
           allowed_roles: { some: { role_id: user.role_id } },
         },
-        ...(user.user_id ? [{ access_requests: { some: {
+        ...(includeApprovedRequests && user.user_id ? [{ access_requests: { some: {
           requester_id: user.user_id, org_id: user.org_id, workspace_id: user.workspace_id, state: 'Approved',
         } } }] : []),
       ],
