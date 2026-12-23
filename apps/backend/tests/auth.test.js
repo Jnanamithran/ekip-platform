@@ -436,8 +436,8 @@ describe('POST /ai/sql/ask', () => {
       sql: 'SELECT count(*) FROM orders',
       summary: 'Returned 1 row.',
       ...emptyResult,
-      columns: ['count'],
-      rows: [{ count: 3 }],
+      columns: ['count', 'contact_email', 'phone'],
+      rows: [{ count: 3, contact_email: 'person@example.test', phone: 4155550132 }],
       row_count: 1,
     };
     const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
@@ -445,8 +445,10 @@ describe('POST /ai/sql/ask', () => {
     mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'history-1', created_at });
 
     try {
-      await request(app).post('/ai/sql/ask')
+      const fresh = await request(app).post('/ai/sql/ask')
         .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200);
+      const maskedRows = [{ count: 3, contact_email: '[redacted email]', phone: '[redacted phone]' }];
+      expect(fresh.body.rows).toEqual(maskedRows);
       const { data } = mockPrisma.aiAnswerHistory.create.mock.calls[0][0];
       expect(data).toEqual({
         request_id: expect.any(String), conversation_id: 'conversation-1',
@@ -481,7 +483,7 @@ describe('POST /ai/sql/ask', () => {
           answer: result.summary,
           sources: [],
           columns: result.columns,
-          rows: result.rows,
+          rows: maskedRows,
           row_count: result.row_count,
           truncated: result.truncated,
           chart_hint: result.chart_hint,
