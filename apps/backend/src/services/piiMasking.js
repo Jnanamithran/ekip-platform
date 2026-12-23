@@ -28,8 +28,8 @@ function maskPersonalText(text) {
 
 const textFields = new Set([
   'answer', 'answer_summary', 'chunk_text', 'content', 'context', 'correction', 'detail', 'error', 'excerpt',
-  'expected_answer', 'filename', 'left_quote', 'message', 'name', 'prompt', 'query', 'question', 'quote',
-  'right_quote', 'section_title', 'sheet_name', 'summary', 'text', 'title', 'topic',
+  'expected_answer', 'filename', 'left_quote', 'message', 'name', 'owner', 'prompt', 'query', 'question', 'quote',
+  'right_quote', 'section_title', 'sheet_name', 'sql', 'summary', 'text', 'title', 'topic',
   'unsupported_sentences', 'value', 'warning',
 ]);
 

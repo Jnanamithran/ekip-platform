@@ -1,6 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
 const { encryptToken } = require('../utils/integrationSecurity');
 const { documentAccessWhere } = require('../services/documentAuthorization');
+const { canViewPersonalData, maskPersonalPayload } = require('../services/piiMasking');
 const audit = require('../utils/audit');
 const { logInternalError } = require('../utils/logging');
 
@@ -64,7 +65,7 @@ function buildQueryHistoryWhere(req) {
   else if (feedback === 'none') where.rating = null;
 
   const q = cleanString(req.query.q, 200);
-  if (q) {
+  if (q && canViewPersonalData(req.user)) {
     where.OR = [
       { question: { contains: q, mode: 'insensitive' } },
       { answer: { contains: q, mode: 'insensitive' } },
@@ -87,11 +88,34 @@ function buildQueryHistoryWhere(req) {
   return where;
 }
 
+async function findQueryHistoryRows(req, { where, take, orderBy, select }) {
+  const raw = canViewPersonalData(req.user);
+  const query = raw ? '' : cleanString(req.query.q, 200).toLowerCase();
+  const entries = [];
+  let cursor;
+  while (entries.length < take) {
+    const rows = await prisma.aiAnswerHistory.findMany({
+      where, take, orderBy, select, ...(cursor && { cursor: { id: cursor }, skip: 1 }),
+    });
+    for (const row of rows) {
+      const entry = raw ? row : maskPersonalPayload(row);
+      if (!query || [entry.question, entry.answer].some((value) => value.toLowerCase().includes(query))) entries.push(entry);
+    }
+    if (rows.length < take) break;
+    cursor = rows[rows.length - 1].id;
+  }
+  return entries.slice(0, take);
+}
+
+function viewerEmail(req, email) {
+  return canViewPersonalData(req.user) ? email : maskPersonalPayload(email);
+}
+
 async function listQueryHistory(req, res) {
   try {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
     const where = buildQueryHistoryWhere(req);
-    const rows = await prisma.aiAnswerHistory.findMany({
+    const rows = await findQueryHistoryRows(req, {
       where,
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       take: limit,
@@ -120,7 +144,7 @@ async function listQueryHistory(req, res) {
     return res.set('Cache-Control', 'private, no-store').json({
       entries: rows.map((row) => ({
         ...row,
-        user_email: userMap.get(row.user_id)?.email || 'Unknown',
+        user_email: viewerEmail(req, userMap.get(row.user_id)?.email || 'Unknown'),
         role_name: userMap.get(row.user_id)?.role?.name || null,
         mode: row.sql ? 'SQL' : 'Search',
       })),
@@ -133,9 +157,9 @@ async function listQueryHistory(req, res) {
 async function exportQueryHistory(req, res) {
   try {
     const where = buildQueryHistoryWhere(req);
-    const rows = await prisma.aiAnswerHistory.findMany({
+    const rows = await findQueryHistoryRows(req, {
       where,
-      orderBy: [{ created_at: 'desc' }],
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       take: 1000,
       select: {
         id: true,
@@ -157,7 +181,7 @@ async function exportQueryHistory(req, res) {
         select: { id: true, email: true },
       })
       : [];
-    const userMap = new Map(users.map((u) => [u.id, u.email]));
+    const userMap = new Map(users.map((u) => [u.id, viewerEmail(req, u.email)]));
     await audit.log(req, 'query_history.export', { type: 'query_history' }, { count: rows.length });
     if (String(req.query.format || 'csv').toLowerCase() === 'json') {
       return res
