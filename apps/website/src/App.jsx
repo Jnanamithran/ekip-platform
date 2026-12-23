@@ -8,7 +8,7 @@ import Everything from './Everything'
 import ThemeToggle from './ThemeToggle'
 import {siReact,siVite,siTailwindcss,siNodedotjs,siExpress,siPrisma,siPostgresql,siFastapi,siPython,siQdrant,siOllama,siDocker} from 'simple-icons'
 import DemoVideo from './DemoVideo'
-import PlainEnglish from './PlainEnglish'
+import PlainEnglish, {FaqAndGlossary} from './PlainEnglish'
 import CitationSandbox from './CitationSandbox'
 import Cards from './Cards'
 import {Scatter,Art,Orbit} from './Figures'
@@ -48,6 +48,7 @@ export default function App(){return <>
     <Section eyebrow="Architecture" title="How the parts connect"><Arch/></Section>
     <Section eyebrow="More" title="Beyond question answering"><div className="grid gap-4 md:grid-cols-3">{BENTO.map(([h,p,c],i)=><motion.article key={h} whileHover={{y:-4}} className={'rounded-2xl border border-site-line p-6 group '+c}><Art i={i}/><h3 className="font-semibold">{h}</h3><span className="sr-only">{p}</span></motion.article>)}</div></Section>
     <Section id="all" eyebrow="Everything" title="All of EKIP"><Everything/></Section>
+    <FaqAndGlossary/>
     <div className="dots border-t border-site-line px-5 py-24 text-center"><h2 className="mb-8 text-4xl font-semibold tracking-tight">Run EKIP yourself</h2><a href="./docs/#install" className={primaryLink}>Read the installation guide</a></div>
   </main>
   <footer className="border-t border-site-line bg-site-subtle">

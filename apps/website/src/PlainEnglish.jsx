@@ -5,17 +5,17 @@ const INTRO = [
   {
     icon: HelpCircle,
     title: 'What is EKIP?',
-    body: 'Think of EKIP as a private search-and-answer assistant for a company’s own files. Instead of digging through dozens of PDFs, Word documents, spreadsheets, or databases, you ask a question in everyday English and get a direct answer with a link to the exact page.',
+    body: 'A private search-and-answer assistant for a company’s own files. Ask in everyday English and get a direct answer with a link to the exact page.',
   },
   {
     icon: Target,
     title: 'Why are we building it?',
-    body: 'Public AI chatbots send your private data to outside servers, can invent answers, and don’t know who is allowed to see what. EKIP runs on your own server, only searches files you are allowed to open, and says “I don’t know” when the answer isn’t there.',
+    body: 'Public AI chatbots send private data to outside servers and can make things up. EKIP runs on your server, checks permissions first, and says “I don’t know” when unsure.',
   },
   {
     icon: ShieldCheck,
     title: 'Who is it for?',
-    body: 'Any organization that keeps important knowledge in internal documents — HR policies, engineering handbooks, finance reports, or databases — and wants fast, verifiable answers without risking data leaks.',
+    body: 'Any team or organization with internal documents — policies, handbooks, reports, or databases — that wants fast, verifiable answers without risking leaks.',
   },
 ]
 
@@ -36,20 +36,7 @@ const GLOSSARY = [
 
 export default function PlainEnglish() {
   return (
-    <section id="plain-english" className="mx-auto max-w-6xl px-5 py-24">
-      <p className="font-mono text-xs uppercase text-site-ink">Start here</p>
-      <motion.h2
-        initial={{ opacity: 0, y: 16 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true }}
-        className="mt-3 mb-4 max-w-2xl text-4xl font-semibold tracking-tight"
-      >
-        New to EKIP? Here’s what it is, in plain English.
-      </motion.h2>
-      <p className="mb-10 max-w-2xl text-base leading-relaxed text-site-copy">
-        You don’t need a technical background to understand this page. Below is the short version of what this project does, why it exists, and what each technical word means.
-      </p>
-
+    <section id="plain-english" className="mx-auto max-w-6xl px-5 py-16">
       <div className="grid gap-5 md:grid-cols-3">
         {INTRO.map(({ icon: Icon, title, body }) => (
           <div key={title} className="rounded-2xl border border-site-line bg-site-surface p-6">
@@ -59,8 +46,24 @@ export default function PlainEnglish() {
           </div>
         ))}
       </div>
+    </section>
+  )
+}
 
-      <div className="mt-14 rounded-2xl border border-site-line bg-site-surface p-6 sm:p-8">
+export function FaqAndGlossary() {
+  return (
+    <section id="faq" className="mx-auto max-w-6xl px-5 py-24">
+      <p className="font-mono text-xs uppercase text-site-ink">FAQ &amp; Glossary</p>
+      <motion.h2
+        initial={{ opacity: 0, y: 16 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true }}
+        className="mt-3 mb-8 max-w-2xl text-4xl font-semibold tracking-tight"
+      >
+        How it works in plain English
+      </motion.h2>
+
+      <div className="rounded-2xl border border-site-line bg-site-surface p-6 sm:p-8">
         <p className="font-mono text-xs uppercase text-site-muted">A real-life example</p>
         <h3 className="mt-2 text-xl font-semibold tracking-tight text-site-ink">
           “How many remote-work days do I get?”
@@ -80,21 +83,24 @@ export default function PlainEnglish() {
         </ol>
       </div>
 
-      <div className="mt-14">
-        <div className="mb-6 flex items-center gap-2">
+      <div className="mt-12">
+        <div className="mb-4 flex items-center gap-2">
           <BookOpen size={18} className="text-site-ink" aria-hidden="true" />
           <h3 className="text-xl font-semibold tracking-tight text-site-ink">
-            Plain-English guide to the technical terms
+            What do the technical terms mean?
           </h3>
         </div>
-        <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           {GLOSSARY.map(([term, meaning]) => (
-            <div key={term} className="rounded-xl border border-site-line bg-site-surface/60 p-4">
-              <dt className="text-sm font-semibold text-site-ink">{term}</dt>
-              <dd className="mt-1.5 text-sm leading-relaxed text-site-copy">{meaning}</dd>
-            </div>
+            <details key={term} className="group rounded-xl border border-site-line bg-site-surface/60 p-4">
+              <summary className="cursor-pointer list-none text-sm font-semibold text-site-ink flex items-center justify-between">
+                <span>{term}</span>
+                <span className="text-site-muted transition-transform group-open:rotate-45">+</span>
+              </summary>
+              <p className="mt-2 text-sm leading-relaxed text-site-copy">{meaning}</p>
+            </details>
           ))}
-        </dl>
+        </div>
       </div>
     </section>
   )
