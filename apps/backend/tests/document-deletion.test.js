@@ -1,9 +1,10 @@
 jest.mock('../src/utils/audit');
 jest.mock('axios');
 const mockDb = {
-  document: { findFirst: jest.fn(), findUnique: jest.fn() },
+  document: { findFirst: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() },
+  connectorFile: { updateMany: jest.fn() },
   documentIndexOperation: {
-    createMany: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn(),
+    createMany: jest.fn(), upsert: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn(),
     updateMany: jest.fn(), deleteMany: jest.fn(),
   },
   $transaction: jest.fn((callback) => callback(mockDb)),
@@ -32,11 +33,18 @@ beforeEach(() => {
   });
   operations.findUnique.mockImplementation(async () => job);
   operations.findFirst.mockImplementation(async () => job);
+  operations.upsert.mockImplementation(async ({ create, update }) => {
+    if (job) Object.assign(job, update);
+    else job = { ...create, ...update };
+    return job;
+  });
   operations.updateMany.mockImplementation(async ({ data }) => {
     Object.assign(job, data);
     return { count: 1 };
   });
   operations.deleteMany.mockImplementation(async () => { job = null; });
+  mockDb.document.deleteMany.mockResolvedValue({ count: 1 });
+  mockDb.connectorFile.updateMany.mockResolvedValue({ count: 1 });
 });
 
 beforeAll(async () => {
@@ -114,6 +122,32 @@ it('denies deletion of a saved document when only stale vector metadata would al
   expect(res.status).toHaveBeenCalledWith(404);
   expect(axios.post).not.toHaveBeenCalled();
   expect(mockDb.documentIndexOperation.createMany).not.toHaveBeenCalled();
+});
+
+it('marks manually deleted connector files as suppressed', async () => {
+  mockDb.document.findFirst.mockResolvedValueOnce({
+    id: 'document-1',
+    filename: 'policy.txt',
+    status: 'Indexed',
+    access_version: 1,
+    storage_key: null,
+    ingestion_job: null,
+    index_cleanups: [],
+  });
+  axios.get.mockResolvedValue({ data: { status: 'ok' } });
+  axios.post.mockResolvedValue({ data: { status: 'ok', result: { points: [] } } });
+  const req = {
+    params: { id: 'document-1' },
+    user: { org_id: 'org-1', workspace_id: 'workspace-1', is_owner: true },
+  };
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+
+  await deleteDocument(req, res);
+
+  expect(mockDb.connectorFile.updateMany).toHaveBeenCalledWith({
+    where: { document_id: 'document-1' },
+    data: { suppressed: true },
+  });
 });
 
 it('deletes only the rendered pages of the authorized document', async () => {

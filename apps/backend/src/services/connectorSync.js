@@ -85,6 +85,7 @@ async function syncSource(source, renew) {
   for (const file of snapshot) {
     await renew();
     const record = byExternalId.get(file.id);
+    if (record?.suppressed) continue;
     const document = byDocument.get(record?.document_id);
     const acl = adapter.permissionSnapshot ? await adapter.permissionSnapshot(file.id) : null;
     if (acl) {
@@ -203,4 +204,4 @@ function startConnectorWorker() {
   setTimeout(poll, 15000).unref();
 }
 
-module.exports = { startConnectorWorker };
+module.exports = { startConnectorWorker, syncSource };

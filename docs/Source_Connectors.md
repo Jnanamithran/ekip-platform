@@ -114,3 +114,7 @@ Removed source files are retired through EKIP`s document deletion and
 index cleanup flow. Disabling a source pauses sync and retains its last
 published documents. The last successful scan records when the connector
 queued changes. Check Documents for actual indexing status.
+
+Manually deleting a connector document in EKIP suppresses that source file
+from later scans. To intentionally re-import it, remove it from the connected
+source and let a complete scan retire its connector record, then add it back.
