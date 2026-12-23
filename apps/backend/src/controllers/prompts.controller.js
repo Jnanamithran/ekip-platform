@@ -1,4 +1,5 @@
 const { PrismaClient } = require('@prisma/client');
+const { hasEffectivePermission } = require('../middleware/auth.middleware');
 const { logInternalError } = require('../utils/logging');
 
 const prisma = new PrismaClient();
@@ -8,11 +9,7 @@ function workspaceScope(req) {
 }
 
 function canManageTeamPrompts(user) {
-  return Boolean(
-    user.is_owner ||
-      user.permissions?.includes('prompts:manage_team') ||
-      user.permissions?.includes('workspace:manage')
-  );
+  return hasEffectivePermission(user, 'prompts:manage_team') || hasEffectivePermission(user, 'workspace:manage');
 }
 
 function validPrompt(name, content) {
