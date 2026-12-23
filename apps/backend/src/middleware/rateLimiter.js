@@ -73,6 +73,7 @@ const bulkExtractionLimiter = rateLimit({
   legacyHeaders: false,
   keyGenerator: byUser,
   skip: (req) => {
+    if (req.route?.path === '/extract-table') return false;
     const query = typeof req.body?.query === 'string' ? req.body.query.toLowerCase() : '';
     const intent = /\b(copy|reproduce|dump|export|extract|transcribe|quote)\b/.test(query);
     const volume = /\b(entire|whole|full text|all pages|all rows|every page|all documents|everything)\b/.test(query);
