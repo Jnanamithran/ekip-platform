@@ -12,6 +12,14 @@ const { logInternalError } = require('../utils/logging');
 const prisma = new PrismaClient();
 const leaseMs = 120000;
 
+function failedFileSummary(failedFiles) {
+  const details = failedFiles.map(({ path: filePath, stage }) =>
+    `${String(filePath).replaceAll('\r', ' ').replaceAll('\n', ' ').slice(0, 160)} (${stage})`
+  );
+  return `${failedFiles.length} file(s) failed during synchronization: ${details.join(', ')}. ` +
+    'Other files continued; failed files will be retried on the next sync.';
+}
+
 async function refreshSourceAcl(user, documentId, source, acl) {
   const sourceId = source.id;
   await prisma.$transaction(async (db) => {
@@ -82,6 +90,7 @@ async function syncSource(source, renew) {
   const byDocument = new Map(documents.map((document) => [document.id, document]));
 
   let incompletePermissions = 0;
+  const failedFiles = [];
   for (const file of snapshot) {
     await renew();
     const record = byExternalId.get(file.id);
@@ -101,14 +110,35 @@ async function syncSource(source, renew) {
     if (document?.status === 'Processing') continue;
     const parent = path.posix.dirname(file.path);
     const folderPath = ['Connector ' + source.id, ...(parent === '.' ? [] : [parent])].join('/');
-    const buffer = await adapter.read(file);
+    let buffer;
+    try {
+      buffer = await adapter.read(file);
+    } catch (error) {
+      logInternalError('[connector] file read failed', error);
+      failedFiles.push({ path: file.path || file.id, stage: 'read' });
+      continue;
+    }
     await renew();
-    const result = await ingestDocument({
-      user, buffer, filename: path.posix.basename(file.path), folderPath,
-      allowedRoleIds: source.role_ids, departmentId: source.department_id,
-      ...(acl && { sourceAcl: { ...acl, sourceId: source.id, leaseId: source.lease_id } }),
-    });
-    if (result.status >= 400) throw new Error('Could not queue document indexing for the connector');
+    let result;
+    try {
+      result = await ingestDocument({
+        user, buffer, filename: path.posix.basename(file.path), folderPath,
+        allowedRoleIds: source.role_ids, departmentId: source.department_id,
+        ...(acl && { sourceAcl: { ...acl, sourceId: source.id, leaseId: source.lease_id } }),
+      });
+    } catch (error) {
+      logInternalError('[connector] file queue failed', error);
+      failedFiles.push({ path: file.path || file.id, stage: 'queue' });
+      continue;
+    }
+    if (result.status >= 400) {
+      logInternalError('[connector] file queue failed', new Error('Could not queue document indexing'), result?.status);
+      failedFiles.push({ path: file.path || file.id, stage: 'queue' });
+      continue;
+    }
+    if (typeof result.body?.document_id !== 'string') {
+      throw new Error('The connector ingestion response did not include a document ID');
+    }
     if (record && record.document_id !== result.body.document_id &&
         !await removeConnectorDocument(user, source.id, record.document_id)) {
       throw new Error('A prior source copy could not be retired');
@@ -132,7 +162,7 @@ async function syncSource(source, renew) {
       where: { source_id: source.id, external_id: file.external_id, document_id: file.document_id },
     });
   }
-  return incompletePermissions;
+  return { incompletePermissions, failedFiles };
 }
 
 async function nextConnectorSync() {
@@ -158,9 +188,14 @@ async function nextConnectorSync() {
 
   let result;
   try {
-    const incomplete = await syncSource({ ...source, lease_id }, renew);
-    result = incomplete
-      ? { last_error: "Drive permissions could not be verified for " + incomplete + " files. Their copies are hidden." }
+    const { incompletePermissions, failedFiles } = await syncSource({ ...source, lease_id }, renew);
+    const errors = [];
+    if (incompletePermissions) {
+      errors.push(`Drive permissions could not be verified for ${incompletePermissions} files. Their copies are hidden.`);
+    }
+    if (failedFiles.length) errors.push(failedFileSummary(failedFiles));
+    result = errors.length
+      ? { last_error: errors.join(' ') }
       : { last_success: new Date(), last_error: null };
   } catch (error) {
     logInternalError('[connector] synchronization failed', error);
@@ -203,4 +238,4 @@ function startConnectorWorker() {
   setTimeout(poll, 15000).unref();
 }
 
-module.exports = { startConnectorWorker };
+module.exports = { startConnectorWorker, nextConnectorSync };

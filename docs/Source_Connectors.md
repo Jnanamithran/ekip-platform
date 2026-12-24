@@ -114,3 +114,6 @@ Removed source files are retired through EKIP`s document deletion and
 index cleanup flow. Disabling a source pauses sync and retains its last
 published documents. The last successful scan records when the connector
 queued changes. Check Documents for actual indexing status.
+An individual file read or indexing-queue failure does not stop other files
+or removal detection; the connector status records each failed path and stage
+for retry on the next scan.
