@@ -83,6 +83,22 @@ describe('Department management & validation', () => {
     jest.clearAllMocks();
   });
 
+  it.each(['get', 'patch', 'delete'])('keeps the requested ID and scope together on %s', async (method) => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: false, role: {
+      ...ROLE_OWNER, is_owner: false, scope: 'department', department_id: 'dept-1', permissions: ['departments:manage'],
+    } }));
+    mockPrisma.department.findFirst.mockResolvedValue(null);
+    const token = jwt.sign({ user_id: 'user-1' }, process.env.JWT_SECRET);
+    const response = request(app)[method]('/admin/departments/dept-2').set('Authorization', `Bearer ${token}`);
+    if (method === 'patch') response.send({ name: 'Updated' });
+    await response.expect(404);
+    expect(mockPrisma.department.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'dept-2', workspace: { id: 'ws-1', org_id: 'org-1' }, AND: [{ id: { in: ['dept-1'] } }] },
+    }));
+    expect(mockPrisma.department.update).not.toHaveBeenCalled();
+    expect(mockPrisma.department.delete).not.toHaveBeenCalled();
+  });
+
   it('creates a department with optional description', async () => {
     mockPrisma.user.findUnique.mockResolvedValue(makeUser());
     mockPrisma.workspace.findFirst.mockResolvedValue({ id: 'ws-1' });

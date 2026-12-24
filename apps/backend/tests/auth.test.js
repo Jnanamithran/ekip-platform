@@ -154,6 +154,43 @@ test.each([
   }
 });
 
+test('department-scoped workspace management does not grant team prompt management', async () => {
+  mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: {
+    ...ROLE_MANAGER, scope: 'department', department_id: 'dept-1', permissions: ['documents:search', 'workspace:manage'],
+  } }));
+  await request(app).post('/ai/prompts').set('Authorization', `Bearer ${sign(payload)}`)
+    .send({ name: 'Example', content: 'Summarize the selected documents.', is_team: true }).expect(403);
+});
+
+test('table extraction counts toward the bulk quota without a query string', async () => {
+  mockPrisma.user.findUnique.mockResolvedValue({ ...makeUser(), id: 'extraction-user' });
+  const extract = () => request(app).post('/ai/extract-table')
+    .set('Authorization', `Bearer ${sign({ user_id: 'extraction-user' })}`).send({});
+  const limit = Number(process.env.RATE_LIMIT_EXTRACTION_MAX) || 4;
+  for (let attempt = 0; attempt < limit; attempt += 1) await extract().expect(400);
+  const res = await extract().expect(429);
+  expect(res.body.code).toBe('EXTRACTION_LIMIT');
+});
+
+test('branching keeps earlier web and small-talk turns', async () => {
+  mockPrisma.user.findUnique.mockResolvedValue(makeUser());
+  const base = { sql: null, sources: [], has_answer: true, model: 'system', created_at: new Date() };
+  mockPrisma.aiConversation.findFirst.mockResolvedValue({
+    id: 'conversation-1', title: 'Example', answers: [
+      { ...base, id: 'selected' },
+      { ...base, id: 'web', answer: 'Web reply', web_sources: [{ url: 'https://example.test' }] },
+      { ...base, id: 'chat', answer: 'Hi! How can I help?' },
+    ],
+  });
+  mockPrisma.$transaction.mockImplementationOnce((callback) => callback(mockPrisma));
+  await request(app).post('/ai/conversations/conversation-1/branches')
+    .set('Authorization', `Bearer ${sign(payload)}`).send({ turn_id: 'selected' }).expect(201);
+  expect(mockPrisma.aiAnswerHistory.createMany).toHaveBeenCalledWith({ data: [
+    expect.objectContaining({ answer: 'Hi! How can I help?' }),
+    expect.objectContaining({ answer: 'Web reply', web_sources: [{ url: 'https://example.test' }] }),
+  ] });
+});
+
 describe('Chat recaps', () => {
   const query = 'give me wht we have discussed in this chat';
   const screenshotQuery = 'Get me a bried description of wht we have discussed in this chat all along';

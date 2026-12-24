@@ -27,6 +27,14 @@ function departmentAuditValues(department) {
   return { name: department.name, description: department.description };
 }
 
+function managedDepartmentWhere(user, id) {
+  const ids = manageableDepartmentIds(user);
+  return {
+    id,
+    workspace: { id: user.workspace_id, org_id: user.org_id },
+    ...(ids && { AND: [{ id: { in: ids } }] }),
+  };
+}
 // Finds a member only inside the caller's workspace.
 function findUserInWorkspace(db, id, user) {
   const departmentIds = manageableDepartmentIds(user);
@@ -829,13 +837,7 @@ async function getDepartment(req, res) {
   try {
     const { id: departmentId } = req.params;
     const department = await prisma.department.findFirst({
-      where: {
-        id: departmentId,
-        workspace: { id: req.user.workspace_id, org_id: req.user.org_id },
-        ...(manageableDepartmentIds(req.user) && {
-          id: { in: manageableDepartmentIds(req.user) },
-        }),
-      },
+      where: managedDepartmentWhere(req.user, departmentId),
       select: {
         id: true,
         name: true,
@@ -935,14 +937,9 @@ async function updateDepartment(req, res) {
       return res.status(400).json({ error: 'Provide a name or description to update' });
     }
 
+    const where = managedDepartmentWhere(req.user, departmentId);
     const department = await prisma.department.findFirst({
-      where: {
-        id: departmentId,
-        workspace: { id: req.user.workspace_id, org_id: req.user.org_id },
-        ...(manageableDepartmentIds(req.user) && {
-          id: { in: manageableDepartmentIds(req.user) },
-        }),
-      },
+      where,
       select: { id: true, name: true, description: true, is_default: true },
     });
 
@@ -976,7 +973,7 @@ async function updateDepartment(req, res) {
     }
 
     const updatedDept = await prisma.department.update({
-      where: { id: departmentId },
+      where,
       data: updateData,
       select: {
         id: true,
@@ -992,6 +989,7 @@ async function updateDepartment(req, res) {
       departmentAuditValues(department), departmentAuditValues(updatedDept));
     res.json({ department: updatedDept });
   } catch (err) {
+    if (err.code === 'P2025') return res.status(404).json({ error: 'Department not found' });
     logInternalError('[admin] update department failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
@@ -1002,14 +1000,9 @@ async function deleteDepartment(req, res) {
   try {
     const { id: departmentId } = req.params;
 
+    const where = managedDepartmentWhere(req.user, departmentId);
     const department = await prisma.department.findFirst({
-      where: {
-        id: departmentId,
-        workspace: { id: req.user.workspace_id, org_id: req.user.org_id },
-        ...(manageableDepartmentIds(req.user) && {
-          id: { in: manageableDepartmentIds(req.user) },
-        }),
-      },
+      where,
       select: { id: true, name: true, is_default: true },
     });
 
@@ -1042,13 +1035,14 @@ async function deleteDepartment(req, res) {
     }
 
     const deleted = await prisma.department.delete({
-      where: { id: departmentId },
+      where: { ...where, is_default: false },
     });
     await audit.logChange(req, 'department.delete', { type: 'department', id: departmentId },
       departmentAuditValues(deleted), null);
 
     res.json({ message: 'Department deleted successfully', id: departmentId });
   } catch (err) {
+    if (err.code === 'P2025') return res.status(404).json({ error: 'Department not found' });
     logInternalError('[admin] delete department failed', err);
     res.status(500).json({ error: 'Something went wrong' });
   }
