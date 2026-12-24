@@ -2104,6 +2104,7 @@ async function updateDocumentAccess(req, res) {
           access_version: { increment: 1 },
           inherits_folder_permissions: false,
           department_id: targetDepartmentId,
+          ...(targetDepartmentId !== document.department_id && { folder_id: null }),
         },
       });
       if (!updated.count) return false;
