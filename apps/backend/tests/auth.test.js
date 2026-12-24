@@ -140,7 +140,7 @@ test.each([
   } }));
   mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{
     id: 'entry', user_id: 'subject', question: 'Contact?', answer: 'Contact ' + pii,
-    created_at: new Date(), sql: null,
+    sources: [], context_document_versions: {}, created_at: new Date(), sql: null,
   }]);
   mockPrisma.user.findMany.mockResolvedValue([{ id: 'subject', email: pii }]);
   mockPrisma.auditLog.create.mockResolvedValue({});

@@ -159,7 +159,7 @@ async function listQueryHistory(req, res) {
       if (rows.length < take) break;
       cursor = rows[rows.length - 1].id;
     }
-    return entries.slice(0, limit);
+    return res.json({ entries: entries.slice(0, limit) });
   } catch (err) {
     return handlePrismaError(res, err, '[admin] listQueryHistory failed');
   }
