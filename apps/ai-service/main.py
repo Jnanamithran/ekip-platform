@@ -208,10 +208,9 @@ def _matching_document_topic(query: str, filename: str) -> bool:
     return bool(required and len(overlap) >= required and len(overlap) / len(topic) >= 0.5)
 
 
-def topic_ids(query, scope):
-    matching = [doc for doc, name in scope.filenames.items()
-                if doc in scope.revisions and _matching_document_topic(query, name)]
-    return matching or list(scope.revisions)
+def matching_topic_ids(query, scope):
+    return {doc for doc, name in scope.filenames.items()
+            if doc in scope.revisions and _matching_document_topic(query, name)}
 
 
 async def require_backend_service_key(x_ekip_service_key: str | None = Header(default=None)):
@@ -709,20 +708,28 @@ async def run_text_pipeline(
         rank_query = text if research_steps is not None else query
         return await asyncio.to_thread(rerank, query=rank_query, chunks=candidates, top_n=30)
 
+    def score_with_filename(chunk, matching_ids):
+        if chunk.score >= RERANKER_MIN_SCORE and chunk.document_id in matching_ids:
+            return chunk.score + 0.5
+        return chunk.score
+
+    matching_ids = matching_topic_ids(query, rbac.index_scope)
     ranked = await ranked_search(query, plan, vectors)
     coverage = {}
     if research_steps is not None:
         intent = resolve_version_filter(query)
-        shortlist = [ranked] if ranked else []
+        shortlist = [sorted(ranked, key=lambda c: -score_with_filename(c, matching_ids))] if ranked else []
         for step in research_steps[:2]:
             emit("progress", "research_search")
-            selection = await asyncio.to_thread(make_plan, rbac, intent, topic_ids(step, rbac.index_scope))
+            selection = await asyncio.to_thread(make_plan, rbac, intent, list(rbac.index_scope.revisions))
             passages = await ranked_search(step, selection, await query_vectors(step))
             if passages:
-                shortlist.append(passages)
+                step_matches = matching_topic_ids(step, rbac.index_scope)
+                shortlist.append(sorted(passages, key=lambda c: -score_with_filename(c, step_matches)))
         # Give each search a chance to contribute before filling the remaining context.
         ordered = [choices[0] for choices in shortlist]
-        ordered.extend(sorted((c for choices in shortlist for c in choices[1:]), key=lambda c: -c.score))
+        ordered.extend(sorted((c for choices in shortlist for c in choices[1:]),
+                              key=lambda c: -score_with_filename(c, matching_ids)))
         unique = {}
         for chunk in ordered:
             unique.setdefault(chunk.chunk_id, chunk)
@@ -747,8 +754,8 @@ async def run_text_pipeline(
 
     note = ""
     if research_steps is None and (not ranked or ranked[0].score < RERANKER_MIN_SCORE) and plan.ids and any(plan.filters) and not verify_claim and not historical:
-        # Keep the same topic, workspace, revision exclusions and grants.
-        relaxed = Plan(topic_ids(query, rbac.index_scope), [None], "any", False)
+        # Relax the version filter while keeping the authorized document scope.
+        relaxed = Plan(list(rbac.index_scope.revisions), [None], "any", False)
         ranked = await ranked_search(query, relaxed, vectors)
         if ranked and ranked[0].score >= RERANKER_MIN_SCORE:
             found = ranked[0].version
@@ -764,7 +771,10 @@ async def run_text_pipeline(
         now = datetime.now(timezone.utc)
         active = {doc_id for doc_id, deadline in rbac.index_scope.verified_until.items() if deadline > now}
         threshold = max(RERANKER_REWRITE_SCORE, top_rerank_score - 2)
-        relevant.sort(key=lambda c: (not (c.document_id in active and c.score >= threshold), -c.score))
+        relevant.sort(key=lambda c: (not (c.document_id in active and c.score >= threshold),
+                                     -score_with_filename(c, matching_ids)))
+    elif matching_ids and research_steps is None:
+        relevant.sort(key=lambda c: -score_with_filename(c, matching_ids))
     selected = best_five(relevant, plan.deep)
     packing = {"context_tokens": 1700, "include_neighbors": False} if research_steps is not None else {}
     context_versions, reranked = await asyncio.gather(
@@ -1150,7 +1160,7 @@ async def answer_for_assistant(req, emit, metrics):
         role_id=info.role_id, is_owner=info.is_owner,
         allowed_role_ids=info.allowed_role_ids or [info.role_id], index_scope=scope,
     )
-    plan = await asyncio.to_thread(make_plan, rbac, intent, topic_ids(req.query, scope))
+    plan = await asyncio.to_thread(make_plan, rbac, intent, list(scope.revisions))
     metrics["resolved_version"] = plan.resolved
     result = await run_text_pipeline(
         req.query, rbac, req.token, plan=plan, vectors=vectors, emit=emit,
@@ -1292,7 +1302,7 @@ async def answer_request(req, emit, metrics):
         role_id=req.rbac.role_id, is_owner=req.rbac.is_owner,
         allowed_role_ids=req.rbac.allowed_role_ids or [req.rbac.role_id], index_scope=scope,
     )
-    ids = topic_ids(query, scope)
+    ids = list(scope.revisions)
     plan = await asyncio.to_thread(make_plan, rbac, intent, ids)
     metrics["resolved_version"] = plan.resolved
     result = await run_text_pipeline(
@@ -1385,7 +1395,7 @@ async def research_request(req, emit, metrics):
         role_id=req.rbac.role_id, is_owner=req.rbac.is_owner,
         allowed_role_ids=req.rbac.allowed_role_ids or [req.rbac.role_id], index_scope=scope,
     )
-    plan = await asyncio.to_thread(make_plan, rbac, intent, topic_ids(req.query, scope))
+    plan = await asyncio.to_thread(make_plan, rbac, intent, list(scope.revisions))
     metrics["resolved_version"] = plan.resolved
     result = await run_text_pipeline(req.query, rbac, req.token, plan=plan, vectors=vectors,
                                      emit=emit, metrics=metrics, research_steps=steps,
