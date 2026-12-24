@@ -487,6 +487,7 @@ function sendDocumentUpload(formData, token, onProgress) {
                 reject(Object.assign(new Error(data?.error ?? 'Request failed (' + xhr.status + ')'), {
                     status: xhr.status,
                     code: data?.code,
+                    documentId: data?.document_id,
                     retryAfter: xhr.getResponseHeader('Retry-After'),
                 }));
             }
@@ -498,7 +499,9 @@ function sendDocumentUpload(formData, token, onProgress) {
     });
 }
 
-export async function uploadDocument(file, onProgress = () => { }, allowedRoleIds, departmentId, folderPath, requireReview = false) {
+export async function uploadDocument(
+    file, onProgress = () => { }, allowedRoleIds, departmentId, folderPath, requireReview = false, replaceDocumentId,
+) {
     let formData;
     if (file instanceof FormData) {
         formData = file;
@@ -515,6 +518,7 @@ export async function uploadDocument(file, onProgress = () => { }, allowedRoleId
     if (folderPath && !formData.has('folder_path')) {
         formData.append('folder_path', folderPath);
     }
+    if (replaceDocumentId) formData.set('replace_document_id', replaceDocumentId);
 
     if (requireReview) formData.set('require_review', 'true');
     try {

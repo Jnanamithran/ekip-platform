@@ -42,6 +42,10 @@ indexed upload returns HTTP `200` and reuses the document. An identical
 pending upload reuses the queued job. A different upload queues a replacement
 and keeps the active source available for preview and retrieval. A failed
 replacement can be retried from the Upload page or by uploading the file again.
+If the same uploader, location, and filename already exist with different role
+grants, the Upload page asks for confirmation before replacing the document;
+replacement reconciles its grants as well as its content. Multiple matching
+documents are not replaced implicitly.
 
 Search uses the active version from PostgreSQL before ranking text or images.
 After switching versions, the worker deletes the retired vectors, page images

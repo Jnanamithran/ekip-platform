@@ -356,6 +356,7 @@ export default function Upload() {
     ]);
 
     let draftsSaved = 0;
+    let accessUpdated = 0;
     try {
       for (const item of newItems) {
         const update = (changes) => setUploadQueue((current) =>
@@ -363,11 +364,29 @@ export default function Upload() {
         while (!cancelledUploadKeys.current.has(item.key)) {
           try {
             update({ status: "Uploading", progress: 0 });
-            const result = await uploadDocument(
-              item.file, (progress) => update({ progress }), roleIds, selectedDeptId, item.folderPath, requireReview
-            );
-            if (result?.disposition === "draft_saved" || result?.disposition === "unchanged") {
+            let result;
+            try {
+              result = await uploadDocument(
+                item.file, (progress) => update({ progress }), roleIds, selectedDeptId, item.folderPath, requireReview
+              );
+            } catch (error) {
+              if (error.code !== "DOCUMENT_REPLACEMENT_CONFIRMATION_REQUIRED" || !error.documentId) throw error;
+              const confirmationMessage = requireReview
+                ? `"${item.filename}" matches an existing document. Submit a replacement draft? The existing document stays unchanged until approval.`
+                : `"${item.filename}" matches an existing document. Replace it and update its role access?`;
+              if (!window.confirm(confirmationMessage)) {
+                update({ phase: "failed", error: "Replacement cancelled; the existing document was not changed." });
+                break;
+              }
+              result = await uploadDocument(
+                item.file, (progress) => update({ progress }), roleIds, selectedDeptId, item.folderPath,
+                requireReview, error.documentId
+              );
+            }
+            if (result?.disposition === "draft_saved" || result?.disposition === "unchanged" ||
+                result?.disposition === "access_updated") {
               if (result.disposition === "draft_saved") draftsSaved += 1;
+              if (result.permissions_changed) accessUpdated += 1;
               setUploadQueue((current) => current.filter((row) => row.key !== item.key));
             } else if (result?.document_id) {
               update({
@@ -392,9 +411,10 @@ export default function Upload() {
           }
         }
       }
-      if (draftsSaved) {
-        setNotice(draftsSaved === 1 ? "1 draft submitted for review." : `${draftsSaved} drafts submitted for review.`);
-      }
+      const notices = [];
+      if (draftsSaved) notices.push(draftsSaved === 1 ? "1 draft submitted for review." : `${draftsSaved} drafts submitted for review.`);
+      if (accessUpdated) notices.push(accessUpdated === 1 ? "1 document's role access was updated." : `${accessUpdated} documents' role access was updated.`);
+      if (notices.length) setNotice(notices.join(" "));
       await Promise.all([refreshDocuments(), refreshFolders()]);
     } finally {
       for (const { key } of newItems) cancelledUploadKeys.current.delete(key);

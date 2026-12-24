@@ -224,9 +224,13 @@ integration('document authorization against PostgreSQL', () => {
 
   test('deduplicates scoped uploads and switches the original only after a complete replacement', async () => {
     const { owner, department, reader, readerRole } = fixture;
-    const upload = (text, role = owner.role_id) => request(app).post('/ai/ingest')
-      .set('Authorization', bearer(owner)).field('department_id', department.id)
-      .field('allowed_role_ids', JSON.stringify([role])).attach('file', Buffer.from(text), 'replacement.txt');
+    const upload = (text, role = owner.role_id, replaceDocumentId) => {
+      const uploadRequest = request(app).post('/ai/ingest')
+        .set('Authorization', bearer(owner)).field('department_id', department.id)
+        .field('allowed_role_ids', JSON.stringify([role]));
+      if (replaceDocumentId) uploadRequest.field('replace_document_id', replaceDocumentId);
+      return uploadRequest.attach('file', Buffer.from(text), 'replacement.txt');
+    };
     const indexScope = (user = owner) => request(app).get('/ai/index-scope')
       .set('Authorization', bearer(user)).set('x-ekip-service-key', serviceKey).expect(200);
 
@@ -333,9 +337,24 @@ integration('document authorization against PostgreSQL', () => {
     await expect(fs.access(path.join(uploadDir, original.storage_key))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await db.documentIndexCleanup.count({ where: jobWhere })).toBe(0);
 
-    const otherScope = await upload('replacement', readerRole.id).expect(202);
-    fixture.docs.otherUpload = { id: otherScope.body.document_id };
-    expect(otherScope.body.document_id).not.toBe(id);
+    await upload('replacement', readerRole.id).expect(409).expect(({ body }) => {
+      expect(body).toMatchObject({
+        code: 'DOCUMENT_REPLACEMENT_CONFIRMATION_REQUIRED',
+        document_id: id,
+      });
+    });
+    expect(await db.documentRoleAccess.findMany({ where: { document_id: id }, select: { role_id: true } }))
+      .toEqual([{ role_id: owner.role_id }]);
+    await upload('replacement', readerRole.id, id).expect(200).expect(({ body }) => {
+      expect(body).toMatchObject({
+        disposition: 'access_updated',
+        document_id: id,
+        permissions_changed: true,
+      });
+    });
+    expect(await db.documentRoleAccess.findMany({ where: { document_id: id }, select: { role_id: true } }))
+      .toEqual([{ role_id: readerRole.id }]);
+    expect((await indexScope(reader)).body.revisions[id]).toBe(active.access_version + 1);
   });
 
   test('links exact editions and hides supersession when its target is unauthorized', async () => {

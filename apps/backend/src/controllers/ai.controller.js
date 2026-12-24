@@ -1270,7 +1270,7 @@ async function activeSourceHash(document) {
   }
 }
 
-async function enqueueReindex(db, document, accessWhere, stage, replacement = {}) {
+async function enqueueReindex(db, document, accessWhere, stage, replacement = {}, roleIdsToReplace) {
   const claimed = await db.document.updateMany({
     where: {
       id: document.id,
@@ -1279,7 +1279,15 @@ async function enqueueReindex(db, document, accessWhere, stage, replacement = {}
       index_version: document.index_version,
       access_version: document.access_version,
     },
-    data: { status: 'Processing', stage, progress: 5 },
+    data: {
+      status: 'Processing',
+      stage,
+      progress: 5,
+      ...(roleIdsToReplace && {
+        access_version: { increment: 1 },
+        inherits_folder_permissions: false,
+      }),
+    },
   });
   if (!claimed.count) return false;
 
@@ -1298,6 +1306,7 @@ async function enqueueReindex(db, document, accessWhere, stage, replacement = {}
     create: { document_id: document.id, ...job },
     update: job,
   });
+  if (roleIdsToReplace) await replaceDocumentRoles(db, document.id, roleIdsToReplace);
   return true;
 }
 
@@ -1312,6 +1321,7 @@ async function ingestDocument({
   departmentId,
   folderPath,
   existingDocumentId,
+  replaceDocumentId,
   createOnly = false,
   canvasPage,
   requireReview = false,
@@ -1323,6 +1333,11 @@ async function ingestDocument({
     return { status: department.status, body: { error: department.error } };
   }
   const targetDepartmentId = department.departmentId;
+  if (replaceDocumentId !== undefined &&
+      (typeof replaceDocumentId !== 'string' ||
+       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(replaceDocumentId))) {
+    return { status: 400, body: { error: 'replace_document_id must be a document ID' } };
+  }
   const access = await validateAllowedRoleIds(
     prisma,
     allowedRoleIds,
@@ -1386,13 +1401,14 @@ async function ingestDocument({
       const scope = {
         department_id: targetDepartmentId, folder_id: folder.folderId, uploaded_by: user.user_id, filename,
       };
-      // Coordinate concurrent uploads to the same location and grants across backend replicas.
-      const lockKey = JSON.stringify([scope, effectiveRoleIds]);
+      // Coordinate competing replacement decisions for the same location across backend replicas.
+      const lockKey = JSON.stringify(scope);
       await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`;
       const accessWhere = {
         ...documentAccessWhere(user, { ignoreSourceAcl: true }),
         source_acl_source_id: sourceAcl?.sourceId || null,
       };
+      const replacementTargetId = replaceDocumentId || approval?.base_document_id;
       let reviewedDraft;
       if (approval) {
         const [row] = await db.$queryRaw `SELECT * FROM "DocumentDraft" WHERE id = ${approval.id}
@@ -1413,7 +1429,9 @@ async function ingestDocument({
               approved_document_id: result.document.id,
             },
           });
-          if (result.disposition === 'unchanged') result.discardedDraftSource = storageKey;
+          if (['unchanged', 'access_updated'].includes(result.disposition)) {
+            result.discardedDraftSource = storageKey;
+          }
         }
         return result;
       }
@@ -1421,15 +1439,46 @@ async function ingestDocument({
         where: {
           ...accessWhere,
           ...scope,
-          ...(existingDocumentId && { id: existingDocumentId }),
-          allowed_roles: { every: { role_id: { in: effectiveRoleIds } } },
-          AND: effectiveRoleIds.map((role_id) => ({ allowed_roles: { some: { role_id } } })),
+          ...(replacementTargetId && { id: replacementTargetId }),
+          ...(!replacementTargetId && {
+            allowed_roles: { every: { role_id: { in: effectiveRoleIds } } },
+            AND: effectiveRoleIds.map((role_id) => ({ allowed_roles: { some: { role_id } } })),
+          }),
         },
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-        include: { ingestion_job: true },
+        include: { ingestion_job: true, allowed_roles: { select: { role_id: true } } },
       });
       if (createOnly && existing) return { error: 'A document with this page identifier already exists', status: 409 };
+      if (replacementTargetId && !existing) {
+        return { error: 'The selected replacement document is unavailable in this location', status: 409 };
+      }
       if (existingDocumentId && !existing) return { error: 'Page access changed. Refresh before publishing.', status: 409 };
+      if (!replacementTargetId && !existingDocumentId && !createOnly) {
+        const candidates = await db.document.findMany({
+          where: { ...accessWhere, ...scope },
+          select: { id: true },
+          orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+          take: 2,
+        });
+        if (candidates.length > 1) {
+          return {
+            error: 'Multiple matching documents exist. Resolve the duplicate documents before replacing one.',
+            status: 409,
+            code: 'DOCUMENT_REPLACEMENT_AMBIGUOUS',
+          };
+        }
+        if (!existing && candidates.length === 1) {
+          return {
+            error: 'A matching document already exists with different role grants. Confirm replacement to update its permissions.',
+            status: 409,
+            code: 'DOCUMENT_REPLACEMENT_CONFIRMATION_REQUIRED',
+            document_id: candidates[0].id,
+          };
+        }
+      }
+      const existingRoleIds = (existing?.allowed_roles || []).map(({ role_id }) => role_id).sort();
+      const rolesChanged = Boolean(replacementTargetId) &&
+        JSON.stringify(existingRoleIds) !== JSON.stringify(effectiveRoleIds);
       if (requireReview) {
         await saveSource();
         const draft = await db.documentDraft.create({
@@ -1452,9 +1501,35 @@ async function ingestDocument({
         const published = existing.status === 'Indexed' || job?.previous_status === 'Indexed';
         const activeHash = await activeSourceHash(existing);
         if (published && activeHash === hash) {
+          if (rolesChanged) {
+            const changed = await db.document.updateMany({
+              where: {
+                id: existing.id, ...accessWhere, access_version: existing.access_version,
+                status: { not: 'Processing' },
+              },
+              data: {
+                access_version: { increment: 1 },
+                inherits_folder_permissions: false,
+              },
+            });
+            if (!changed.count) return { conflict: true };
+            await replaceDocumentRoles(db, existing.id, effectiveRoleIds);
+            await queueDocumentIndexOperation(db, documentIndexScopeKey(user, existing.id), 'Access');
+            return markApproved(await linkCanvas({
+              document: {
+                ...existing,
+                access_version: existing.access_version + 1,
+                inherits_folder_permissions: false,
+              },
+              disposition: 'access_updated',
+              permissionsChanged: true,
+              updatedRoleIds: effectiveRoleIds,
+            }));
+          }
           return markApproved(await linkCanvas({ document: existing, disposition: 'unchanged' }));
         }
         if (existing.status === 'Processing') {
+          if (rolesChanged) return { conflict: true };
           if (job && hash === (job.replacement_sha256 || activeHash)) {
             return linkCanvas({ document: existing, disposition: 'already_queued' });
           }
@@ -1464,12 +1539,16 @@ async function ingestDocument({
         const queued = await enqueueReindex(db, existing, accessWhere, stage, {
           replacement_storage_key: storageKey,
           replacement_sha256: hash,
-        });
+        }, rolesChanged ? effectiveRoleIds : undefined);
         if (!queued) return { conflict: true };
         await saveSource();
         return markApproved(await linkCanvas({
-          document: { ...existing, status: 'Processing', stage, progress: 5 },
+          document: {
+            ...existing, status: 'Processing', stage, progress: 5,
+            ...(rolesChanged && { access_version: existing.access_version + 1 }),
+          },
           disposition: published ? 'replacement_queued' : 'queued',
+          ...(rolesChanged && { permissionsChanged: true, updatedRoleIds: effectiveRoleIds }),
           discardedSource: job?.replacement_storage_key,
         }));
       }
@@ -1502,7 +1581,16 @@ async function ingestDocument({
       await audit.log(auditRequest, 'document.draft', { type: 'document_draft', id: result.draft.id });
       return { status: 201, body: { draft_id: result.draft.id, filename, disposition: 'draft_saved', status: 'Draft' } };
     }
-    if (result.error) return { status: result.status, body: { error: result.error } };
+    if (result.error) {
+      return {
+        status: result.status,
+        body: {
+          error: result.error,
+          ...(result.code && { code: result.code }),
+          ...(result.document_id && { document_id: result.document_id }),
+        },
+      };
+    }
     if (result.conflict) {
       return { status: 409, body: { error: 'A version is already queued for this document. Retry after indexing finishes.' } };
     }
@@ -1512,11 +1600,20 @@ async function ingestDocument({
       });
     }
     const { document, disposition } = result;
+    let accessSyncPending = false;
+    if (result.permissionsChanged) {
+      await audit.log(auditRequest, 'document.access.update', { type: 'document', id: document.id }, {
+        allowed_role_ids: result.updatedRoleIds,
+      });
+    }
+    if (disposition === 'access_updated') {
+      accessSyncPending = !await syncDocumentIndex(documentIndexScopeKey(user, document.id));
+    }
     if (disposition === 'queued' || disposition === 'replacement_queued') {
       await audit.log(auditRequest, 'document.upload', { type: 'document', id: document.id });
     }
     return {
-      status: disposition === 'unchanged' ? 200 : 202,
+      status: disposition === 'unchanged' || (disposition === 'access_updated' && !accessSyncPending) ? 200 : 202,
       body: {
         document_id: document.id,
         filename,
@@ -1525,6 +1622,8 @@ async function ingestDocument({
         stage: document.stage,
         progress: document.progress,
         preview_available: Boolean(DOCUMENT_MIME_TYPES[fileType]),
+        ...(result.permissionsChanged && { permissions_changed: true }),
+        ...(accessSyncPending && { index_sync_pending: true }),
         ...(result.page && { page: result.page }),
       },
     };
@@ -1572,6 +1671,7 @@ async function ingest(req, res) {
   const departmentId = typeof req.body.department_id === 'string' && req.body.department_id.trim()
     ? req.body.department_id.trim()
     : undefined;
+  const replaceDocumentId = req.body.replace_document_id;
 
   const { status, body } = await ingestDocument({
     user: req.user,
@@ -1581,6 +1681,7 @@ async function ingest(req, res) {
     allowedRoleIds,
     departmentId,
     folderPath: req.body.folder_path,
+    ...(replaceDocumentId !== undefined && { replaceDocumentId }),
     ...(req.body.require_review === 'true' && { requireReview: true }),
   });
   res.status(status).json(body);
