@@ -4,6 +4,8 @@ const { logInternalError } = require('../utils/logging');
 const { getAuthorizedDocumentIds, getAuthorizedDocumentAccess } = require('../services/documentAuthorization');
 const { canViewPersonalData } = require('../services/piiMasking');
 
+const { isSqlHistory } = require('../services/sqlSourceAuthorization');
+
 const prisma = new PrismaClient();
 
 function scope(req) {
@@ -95,7 +97,7 @@ async function branch(req, res) {
     const turnIndex = answers.findIndex(({ id }) => id === turnId);
     if (turnIndex < 0) return res.status(404).json({ error: 'Turn not found in this conversation' });
 
-    const prefix = answers.slice(0, turnIndex).filter((answer) => answer.sql == null);
+    const prefix = answers.slice(0, turnIndex).filter((answer) => !isSqlHistory(answer));
     const sourceIds = [...new Set(prefix.flatMap(({ sources }) =>
       Array.isArray(sources) ? sources.map((source) => source?.document_id).filter((id) => typeof id === 'string') : []
     ))];

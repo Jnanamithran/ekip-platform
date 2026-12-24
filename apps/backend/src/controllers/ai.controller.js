@@ -7,7 +7,7 @@ const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const { logInternalError } = require('../utils/logging');
 const { canViewPersonalData, maskPersonalText, maskPersonalPayload } = require('../services/piiMasking');
-const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
+const { resolveSqlSource, sqlHistoryAuthorization, filterSqlHistory } = require('../services/sqlSourceAuthorization');
 const { askSettings, AskSettingsError } = require('../services/askSettings');
 const { RECAP_MODEL, buildConversationRecap, isConversationRecap } = require('../services/conversationRecap');
 const { workspaceChatIntent, workspaceChatReply } = require('../services/workspaceConversation');
@@ -271,10 +271,11 @@ async function askSql(req, res) {
           where: { conversation_id: conversation.id, user_id: req.user.user_id },
           orderBy: { created_at: 'desc' },
           take: 3,
-          select: { question: true, answer: true, sql: true },
+          select: { question: true, answer: true, sql: true, sql_result: true, model: true },
         });
         if (Array.isArray(recentTurns) && recentTurns.length) {
-          conversationHistory = sanitizeConversationHistory(recentTurns.slice().reverse());
+          const visible = await filterSqlHistory(prisma, req.user, recentTurns);
+          conversationHistory = sanitizeConversationHistory(visible.reverse());
         }
       } catch {
         // History enrichment is best-effort for SQL follow-ups.
@@ -338,7 +339,7 @@ async function askSql(req, res) {
     return res.json(result);
   }
   if (hasSql && Number.isInteger(row_count) && row_count >= 0) {
-    await audit.log(req, 'sql.query', { type: 'data_source', id: sourceId }, { sql, row_count });
+    await audit.log(req, 'sql.query', { type: 'data_source', id: sourceId }, { row_count });
   }
 
   try {
@@ -350,12 +351,15 @@ async function askSql(req, res) {
         question: question.trim(),
         answer: typeof result.summary === 'string' ? result.summary : '',
         sql: hasSql ? sql : null,
-        sql_result: hasSql ? {
-          columns: result.columns,
-          rows: result.rows,
-          row_count: result.row_count,
-          truncated: result.truncated,
-          chart_hint: result.chart_hint,
+        sql_result: source ? {
+          authorization: sqlHistoryAuthorization(req.user, sourceId, source),
+          ...(hasSql && {
+            columns: result.columns,
+            rows: result.rows,
+            row_count: result.row_count,
+            truncated: result.truncated,
+            chart_hint: result.chart_hint,
+          }),
         } : null,
         org_id,
         workspace_id,
@@ -1118,14 +1122,37 @@ async function listAnswerHistory(req, res) {
     }
     if (org_id && workspace_id && (is_owner || permissions.includes('data:query'))) {
       answerScopes.push({ sql: { not: null }, org_id, workspace_id },
-        { sql: null, model: 'sql-chat', org_id, workspace_id });
+        { sql: null, model: { in: ['sql-chat', ''] }, org_id, workspace_id });
     }
-    const entries = await prisma.aiAnswerHistory.findMany({
+    const storedEntries = await prisma.aiAnswerHistory.findMany({
       where: { user_id, ...(conversationId && { conversation_id: conversationId }), OR: answerScopes },
       orderBy: { created_at: 'desc' },
       take: 100,
     });
-    const { visibleEntries, documentsById } = await filterAnswerHistory(prisma, req.user, entries);
+    const entries = await filterSqlHistory(prisma, req.user, storedEntries);
+    const sourcefulEntries = entries.filter(
+      (entry) => entry.sources?.length > 0 || Object.keys(entry.context_document_versions || {}).length > 0
+    );
+    const visibleSources = await getAuthorizedDocumentAccess(
+      prisma,
+      req.user,
+      sourcefulEntries.flatMap((entry) =>
+        [...(entry.sources || []).map((source) => source?.document_id), ...Object.keys(entry.context_document_versions || {})]
+      ),
+      { includeEdition: true }
+    );
+    const authorizedEditions = new Map(visibleSources.map((document) => [document.id, document.version_number]));
+    const accessRevisions = new Map(visibleSources.map((document) => [document.id, document.access_version]));
+    const visibleEntries = entries.filter((entry) => {
+      if (!Array.isArray(entry.sources)) return false;
+      const sources = entry.sources;
+      if (!Object.entries(entry.context_document_versions || {}).every(([id, version]) => accessRevisions.get(id) === version)) return false;
+      return sources.every(
+        (source) =>
+          typeof source?.document_id === 'string' &&
+          authorizedEditions.has(source.document_id)
+      );
+    });
     res.json({
       entries: visibleEntries.reverse().map((entry) => {
         const sources = Array.isArray(entry.sources) ? entry.sources : [];

@@ -606,6 +606,7 @@ describe('POST /ai/sql/ask', () => {
         query_role_id: 'role-manager',
         latency_ms: expect.any(Number),
         sql_result: {
+          authorization: { source_id: 'orders', fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) },
           columns: result.columns,
           rows: result.rows,
           row_count: result.row_count,
@@ -621,7 +622,7 @@ describe('POST /ai/sql/ask', () => {
       expect(mockPrisma.aiAnswerHistory.findMany).toHaveBeenCalledWith(expect.objectContaining({
         where: { user_id: 'user-1', OR: [
           { sql: { not: null }, org_id: 'org-1', workspace_id: 'ws-1' },
-          { sql: null, model: 'sql-chat', org_id: 'org-1', workspace_id: 'ws-1' },
+          { sql: null, model: { in: ['sql-chat', ''] }, org_id: 'org-1', workspace_id: 'ws-1' },
         ] },
       }));
       expect(history.body.entries[0]).toMatchObject({
@@ -643,11 +644,24 @@ describe('POST /ai/sql/ask', () => {
       ]);
       const legacyHistory = await request(app).get('/ai/history')
         .set('Authorization', `Bearer ${sign(payload)}`).expect(200);
-      expect(legacyHistory.body.entries[0].result).toMatchObject({
-        sql: result.sql,
-        answer: result.summary,
-      });
-      expect(legacyHistory.body.entries[0].result).not.toHaveProperty('rows');
+      expect(legacyHistory.body.entries).toEqual([]);
+
+      const currentSource = await mockPrisma.dataSource.findFirst();
+      const changedPolicies = [
+        { ...currentSource, table_grants: [] },
+        { ...currentSource, table_grants: [{ ...table_grants[0], columns: [{ column_name: 'status' }] }] },
+        { ...currentSource, row_policies: [{
+          schema_name: 'public', table_name: 'orders', column_name: 'department_id',
+          scope_type: 'department', scope_id: 'dept-1', external_value: 'another-department',
+        }] },
+      ];
+      for (const changedSource of changedPolicies) {
+        mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{ ...data, id: 'history-1', created_at }]);
+        mockPrisma.dataSource.findFirst.mockResolvedValue(changedSource);
+        const revoked = await request(app).get('/ai/history')
+          .set('Authorization', 'Bearer ' + sign(payload)).expect(200);
+        expect(revoked.body.entries).toEqual([]);
+      }
     } finally {
       post.mockRestore();
     }
@@ -714,7 +728,7 @@ describe('POST /ai/sql/ask', () => {
           action: 'sql.query',
           resource_type: 'data_source',
           resource_id: 'orders',
-          metadata: { sql: result.sql, row_count: result.row_count },
+          metadata: { row_count: result.row_count },
         }),
       });
     } finally {
