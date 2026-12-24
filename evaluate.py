@@ -395,8 +395,7 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
             ), patch.object(pipeline, "generate_answer", generate):
                 question = case["question"]
                 started = perf_counter()
-                plan = retrieval_ask.make_plan(rbac, retrieval_ask.resolve_version_filter(question),
-                                               pipeline.topic_ids(question, index_scope))
+                plan = retrieval_ask.make_plan(rbac, retrieval_ask.resolve_version_filter(question), None)
                 vectors = None if local_retrieve else await retrieval_ask.query_vectors(question)
                 if not head_to_head:
                     started = perf_counter()
