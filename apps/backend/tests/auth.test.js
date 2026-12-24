@@ -33,6 +33,7 @@ jest.mock('@prisma/client', () => ({
 }));
 
 const app = require('../src/app');
+const { authenticate } = require('../src/middleware/auth.middleware');
 const { isConversationRecap } = require('../src/services/conversationRecap');
 const { workspaceChatIntent } = require('../src/services/workspaceConversation');
 
@@ -1034,6 +1035,25 @@ describe('GET /admin/audit', () => {
 });
 
 describe('Auth middleware', () => {
+  test('attaches the validated session version for authenticated stateful flows', async () => {
+    const sessionVersion = 4;
+    mockPrisma.user.findUnique.mockResolvedValue({
+      ...makeUser(),
+      session_version: sessionVersion,
+    });
+    const req = {
+      headers: { authorization: `Bearer ${sign({ user_id: 'user-1', session_version: sessionVersion })}` },
+    };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const next = jest.fn();
+
+    await authenticate(req, res, next);
+
+    expect(req.sessionVersion).toBe(sessionVersion);
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
   test('valid token -> 200 on /auth/me', async () => {
     mockPrisma.user.findUnique.mockResolvedValue(makeUser());
     const res = await request(app)

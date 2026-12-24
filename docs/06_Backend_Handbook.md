@@ -59,8 +59,8 @@ and an organization **Owner** flag (`is_owner`):
   `OWNER_PERMISSIONS` (all 20 `PERMISSIONS` plus `audit:view`, 21 total).
 
 Protected route groups apply `authenticate`, `requirePermission`, and
-`requireAnyPermission` middleware. The Google OAuth callback is the sole public
-exception on `/integrations`, checking identity via signed OAuth state.
+`requireAnyPermission` middleware. The Google OAuth callback is a public relay
+only; the browser completes the one-time exchange through an authenticated route.
 
 Manage Roles groups the Playground and both Simulator modes under **Testing
 tools**. Each grant requires document search for the tool to open. The backend
@@ -166,7 +166,8 @@ and these backend routes:
 | Method and path | Purpose |
 | --- | --- |
 | `GET /integrations/google/connect` | Start OAuth connection |
-| `GET /integrations/google/callback` | OAuth redirect callback |
+| `GET /integrations/google/callback` | Relay provider code and state to the initiating browser |
+| `POST /integrations/google/complete` | Validate and consume the short-lived authenticated OAuth flow, then store encrypted tokens |
 | `GET /integrations/google/status` | Check connection status |
 | `GET /integrations/google/folders` | List Drive folders |
 | `GET /integrations/google/files` | List supported Drive files |
@@ -225,8 +226,6 @@ change. Do not edit a deployed migration in place.
 | `UPLOAD_STORAGE_DIR` | No | Private retained upload directory |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Drive only | Google OAuth client |
 | `TOKEN_ENCRYPTION_KEY` | Drive only | Encrypts tokens at rest |
-| `OAUTH_STATE_SECRET` | Drive only | Signs OAuth state |
-
 See [`.env.example`](../apps/backend/.env.example) for other rate-limit and
 OAuth settings. Never put real values in documentation, screenshots, or
 commits.

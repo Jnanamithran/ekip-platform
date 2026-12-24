@@ -1,5 +1,4 @@
 const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
 
 // The key must be exactly 32 bytes (64 hex characters)
 function getKey() {
@@ -27,19 +26,4 @@ function decryptToken(payload) {
   return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
 }
 
-// OAuth "state": a short-lived signed token that carries the user id
-// through Google's redirect, so the callback knows who is connecting.
-function signOAuthState(userId) {
-  return jwt.sign({ user_id: userId }, process.env.OAUTH_STATE_SECRET, {
-    algorithm: 'HS256',
-    expiresIn: '10m',
-  });
-}
-
-// Throws if the state is fake, edited or expired
-function verifyOAuthState(state) {
-  const claims = jwt.verify(state, process.env.OAUTH_STATE_SECRET, { algorithms: ['HS256'] });
-  return claims.user_id;
-}
-
-module.exports = { encryptToken, decryptToken, signOAuthState, verifyOAuthState };
+module.exports = { encryptToken, decryptToken };
