@@ -1,7 +1,9 @@
+import asyncio
 import json
 import sqlite3
 from contextlib import closing
 from functools import partial
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
@@ -679,13 +681,90 @@ def test_unexpected_visual_collection_error_is_not_swallowed(monkeypatch):
         })
 
 
-@pytest.mark.parametrize("grounded", [True, False])
-def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stub_ask_index, grounded):
+@pytest.mark.parametrize("outcome", ["success", "failure", "cancel"])
+def test_ask_emits_authorized_tokens_before_generation_finishes(monkeypatch, stub_ask_index, outcome):
+    async def exercise_stream():
+        stub_ask_index('doc-1')
+        continue_generation, stopped, cancelled = Event(), Event(), Event()
+        monkeypatch.setattr(main, 'VISUAL_ENABLED', False)
+        monkeypatch.setattr(main, 'authorize_document_context', AsyncMock(return_value={'doc-1': 1}))
+        candidate = RetrievedChunk(
+            chunk_id='chunk-1', document_id='doc-1', filename='guide.pdf', page_num=1,
+            text='Follow the approved process.', score=1,
+        )
+        monkeypatch.setattr(main, 'search', AsyncMock(return_value=[candidate]))
+        monkeypatch.setattr(main, 'pack_context', lambda _rbac, chunks, _query: chunks)
+        monkeypatch.setattr(main, 'rerank', lambda query, chunks, top_n: chunks)
+
+        def generate(query, chunks, on_token=None, **kwargs):
+            try:
+                if on_token:
+                    on_token('Follow the approved ')
+                    assert continue_generation.wait(timeout=5)
+                    if outcome == 'failure':
+                        raise RuntimeError('Generation failed after a token')
+                    on_token('process. [S1]')
+                return SimpleNamespace(
+                    answer='Follow the approved process. [S1]', context_chunks=chunks, model='test-model',
+                )
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            finally:
+                stopped.set()
+
+        monkeypatch.setattr(main, 'generate_answer', generate)
+        response = await main._run_ask(main.AskRequest(
+            query='What process should I use?', token='caller', request_id='stream-test', stream=True,
+            rbac=main.RBACInfo(org_id='org', workspace_id='workspace', department_id='dept', role_id='reader'),
+        ), main.answer_request)
+        stream = response.body_iterator
+
+        async def read_event():
+            frame = await asyncio.wait_for(anext(stream), timeout=5)
+            event, data = frame.splitlines()[:2]
+            return event[7:], json.loads(data[6:])
+
+        try:
+            event = await read_event()
+            while event[0] == 'progress':
+                event = await read_event()
+            assert event == ('context', {'doc-1': 1})
+            assert await read_event() == ('token', 'Follow the approved ')
+            assert not stopped.is_set()
+            if outcome == 'cancel':
+                await stream.aclose()
+            else:
+                continue_generation.set()
+                if outcome == 'success':
+                    assert await read_event() == ('token', 'process. [S1]')
+                    event, payload = await read_event()
+                    assert event == 'citations'
+                    assert payload['answer'] == 'Follow the approved process. [S1]'
+                    assert payload['sources'][0]['document_id'] == 'doc-1'
+                else:
+                    assert await read_event() == ('error', 'Document search failed.')
+        finally:
+            continue_generation.set()
+            await stream.aclose()
+            assert await asyncio.to_thread(stopped.wait, 5)
+        assert cancelled.is_set() is (outcome == 'cancel')
+
+    asyncio.run(exercise_stream())
+
+
+@pytest.mark.parametrize(("grounded", "redacted", "authorized"), [
+    (True, False, True), (False, False, True), (True, True, True), (True, False, False),
+])
+def test_ask_streams_pipeline_stages_and_returns_cited_evidence(
+    monkeypatch, stub_ask_index, grounded, redacted, authorized,
+):
     service_key = 'test-service-key-12345678901234567890'
     monkeypatch.setattr(main, 'AI_SERVICE_API_KEY', service_key)
     monkeypatch.setattr(main, 'VISUAL_ENABLED', False)
     stub_ask_index('doc-1')
-    monkeypatch.setattr(main, 'authorize_document_context', AsyncMock(return_value={'doc-1': 1}))
+    authorization = {'doc-1': 1} if authorized else {}
+    monkeypatch.setattr(main, 'authorize_document_context', AsyncMock(return_value=authorization))
     candidate = RetrievedChunk(
         chunk_id='chunk-1', document_id='doc-1', filename='guide.xlsx', page_num=5,
         sheet_name='Inventory', text='Follow the approved process.', score=1,
@@ -694,7 +773,10 @@ def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stu
     async def search(*args):
         return [candidate]
 
-    def generate(query, chunks, **kwargs):
+    def generate(query, chunks, on_token=None, **kwargs):
+        assert authorized
+        if redacted:
+            assert on_token is None
         answer = 'Follow the approved process. [S1]' if grounded else 'Lisbon.'
         return SimpleNamespace(answer=answer, context_chunks=chunks, model='test-model')
 
@@ -706,6 +788,7 @@ def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stu
         '/ask',
         json={
             'stream': True,
+            'redact_personal_data': redacted,
             'query': 'What process should I use?',
             'rbac': {
                 'org_id': 'org-1',
@@ -723,16 +806,19 @@ def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stu
     assert response.status_code == 200
     events = [(event[7:], json.loads(data[6:]))
               for event, data in (frame.splitlines() for frame in response.text.strip().split('\n\n'))]
-    assert [data for name, data in events if name == 'progress'] == ['searching', 'reranking', 'generating']
+    expected_stages = ['searching', 'reranking'] + (['generating'] if authorized else [])
+    assert [data for name, data in events if name == 'progress'] == expected_stages
     assert events[-1][0] == 'citations'
-    assert events[-1][1]['has_answer'] is grounded
-    if grounded:
+    assert events[-1][1]['has_answer'] is (grounded and authorized)
+    if grounded and authorized and not redacted:
         assert [data for name, data in events if name == 'context'] == [{'doc-1': 1}]
         assert [data for name, data in events if name == 'token'] == ['Follow the approved process. [S1]']
+    else:
+        assert all(name not in {'context', 'token'} for name, _ in events)
+    if grounded and authorized:
         assert events[-1][1]['sources'][0]['sheet_name'] == 'Inventory'
         assert events[-1][1]['sources'][0]['source_num'] == 1
     else:
-        assert all(name != 'token' for name, _ in events)
         assert events[-1][1]['answer'] == 'NOT_FOUND'
         assert events[-1][1]['sources'] == []
 

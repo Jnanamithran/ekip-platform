@@ -4,6 +4,7 @@ process.env.TOKEN_ENCRYPTION_KEY = 'cd'.repeat(32);
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
+const { Readable } = require('node:stream');
 const { encryptToken } = require('../src/utils/integrationSecurity');
 
 const mockPrisma = {
@@ -409,6 +410,36 @@ describe('Workspace-only Ask', () => {
       expect(history.body.entries[0].result.unsupported_sentences).toEqual([sentence]);
     } finally {
       post.mockRestore();
+    }
+  });
+
+  test('stops streaming when document access changes between token releases', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ isOwner: true }));
+    mockPrisma.$transaction.mockImplementation((callback) => callback(mockPrisma));
+    mockPrisma.document.findMany
+      .mockResolvedValueOnce([{ id: 'policy', access_version: 1, version_number: 1 }])
+      .mockResolvedValueOnce([]);
+    const upstream = Readable.from([
+      'event: context\ndata: {"policy":1}\n\n',
+      'event: token\ndata: "authorized section"\n\n',
+      'event: token\ndata: "revoked section"\n\n',
+      'event: citations\ndata: {"answer":"authorized section revoked section","has_answer":true,"sources":[],"context_document_versions":{"policy":1}}\n\n',
+    ]);
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: upstream });
+    try {
+      const response = await ask({
+        query: 'What does the policy say?',
+        request_id: 'access-change-stream-test',
+      }).set('Accept', 'text/event-stream').expect(200);
+
+      expect(response.text).toContain('event: token\ndata: "authorized section"');
+      expect(response.text).not.toContain('revoked section');
+      expect(response.text).toContain('event: error\ndata: "Document access changed. Please try again."');
+      expect(mockPrisma.document.findMany).toHaveBeenCalledTimes(2);
+      expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+      mockPrisma.$transaction.mockReset();
     }
   });
 

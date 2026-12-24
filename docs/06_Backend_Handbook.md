@@ -133,7 +133,7 @@ for internal AI-service job callbacks):
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /ai/ask` | Query knowledge base (supports SSE streaming when `stream=true`, follow-up context, `verify_claim`, and pre-release context recheck) |
+| `POST /ai/ask` | Query knowledge base (supports incremental SSE answer tokens when `stream=true`, follow-up context, `verify_claim`, and current-access rechecks before each token and the final response) |
 | `POST /ai/route/classify` | Classify question intent (`documents`, `sql`, or `both`) within user permissions |
 | `POST /ai/compare` | Compare two authorized document editions side by side |
 | `GET`, `POST /ai/prompts`, `PATCH`, `DELETE /ai/prompts/:id` | List, create, update, or delete personal and workspace-shared saved prompts |
