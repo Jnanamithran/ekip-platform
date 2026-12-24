@@ -24,13 +24,22 @@ test('pins approvals for revised documents to the edition and grant revision tha
 
 jest.mock('fs/promises', () => ({ readFile: jest.fn() }));
 jest.mock('../src/utils/audit');
+jest.mock('../src/services/documentAuthorization', () => ({
+  documentAccessWhere: jest.fn(() => ({})),
+  validateDocumentDepartment: jest.fn().mockResolvedValue({ departmentId: 'department' }),
+  validateAllowedRoleIds: jest.fn().mockResolvedValue({ roleIds: ['role'] }),
+}));
+jest.mock('../src/services/documentFolders', () => ({
+  resolveDocumentFolder: jest.fn().mockResolvedValue({ folderId: null, roleIds: ['role'] }),
+  lockDocumentFolders: jest.fn().mockResolvedValue(undefined),
+}));
 
 const mockPrisma = {
   documentDraft: { findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn() },
   user: { findUnique: jest.fn() },
   department: { findFirst: jest.fn() },
   organizationRole: { findMany: jest.fn() },
-  document: { findFirst: jest.fn(), create: jest.fn() },
+  document: { findFirst: jest.fn(), findMany: jest.fn(), create: jest.fn(), updateMany: jest.fn() },
   $queryRaw: jest.fn(),
   $transaction: jest.fn(),
 };
@@ -57,7 +66,7 @@ describe('draft approval authorization', () => {
   }
 
   beforeEach(() => {
-    jest.resetAllMocks();
+    jest.clearAllMocks();
     mockPrisma.documentDraft.findFirst.mockResolvedValue(draft);
   });
 
@@ -94,6 +103,7 @@ describe('draft approval authorization', () => {
     mockPrisma.department.findFirst.mockResolvedValue({ id: 'department' });
     mockPrisma.organizationRole.findMany.mockResolvedValue([{ id: 'role' }]);
     mockPrisma.document.findFirst.mockResolvedValue(null);
+    mockPrisma.document.findMany.mockResolvedValue([]);
     mockPrisma.document.create.mockResolvedValue({ id: 'published-document', status: 'Processing' });
     mockPrisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([draft]);
     mockPrisma.$transaction.mockImplementation((transaction) => transaction(mockPrisma));

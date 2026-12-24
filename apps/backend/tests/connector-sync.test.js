@@ -122,6 +122,10 @@ test('skips connector files previously deleted manually without reading or impor
   const file = { id: 'external-1', version: 'new-version', path: 'policy.txt' };
   const adapter = { discover: jest.fn().mockResolvedValue([file]), read: jest.fn() };
   adapters.folder.mockResolvedValue(adapter);
+  mockDb.connectorFile.findMany.mockResolvedValue([{
+    external_id: file.id, document_id: 'doc-suppressed', relative_path: file.path,
+    source_version: 'old-version', suppressed: true,
+  }]);
 
   await syncSource({
     id: 'source-1',
