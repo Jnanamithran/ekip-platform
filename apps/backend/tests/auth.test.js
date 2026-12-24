@@ -17,7 +17,7 @@ const mockPrisma = {
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   dataSource: { findFirst: jest.fn(), findMany: jest.fn() },
   document: { findMany: jest.fn(), findFirst: jest.fn() },
-  user: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+  user: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn() },
   organization: { findFirst: jest.fn() },
   auditLog: { create: jest.fn(), findMany: jest.fn() },
   $transaction: jest.fn(),
@@ -112,6 +112,47 @@ test.each([['department', 403], ['organization', 201]])(
     expect(mockPrisma.savedPrompt.create).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
   },
 );
+
+test('Knowledge Health masks personal data in conflict excerpts for the current viewer', async () => {
+  mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: {
+    ...ROLE_MANAGER, permissions: ['documents:search', 'knowledge_gaps:view'],
+  } }));
+  const sources = ['doc-1', 'doc-2'].map((id) => ({ document_id: id, version_number: 1, excerpt: 'Call 415-555-0132' }));
+  mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{ id: 'conflict-1', sources, created_at: new Date() }]);
+  mockPrisma.document.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce(sources.map(({ document_id: id }) => ({
+    id, filename: `${id}.pdf`, file_type: 'pdf', version_number: 1, uploader: { email: 'owner@example.test' },
+  })));
+
+  const res = await request(app).get('/knowledge/health').set('Authorization', `Bearer ${sign(payload)}`).expect(200);
+  expect(res.body.conflicts[0].sources[0]).toMatchObject({ excerpt: 'Call [redacted phone]', owner: '[redacted email]' });
+  expect(res.text).not.toContain('415-555-0132');
+});
+
+test.each([
+  ['/admin/query-history', false],
+  ['/admin/query-history/export?format=json', false],
+  ['/admin/query-history/export', false],
+  ['/admin/query-history', true],
+])('applies the viewer masking permission to %s (%s)', async (path, canView) => {
+  const pii = 'person@example.test';
+  mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: {
+    ...ROLE_MANAGER, permissions: ['analytics:view', ...(canView ? ['documents:view_pii'] : [])],
+  } }));
+  mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{
+    id: 'entry', user_id: 'subject', question: 'Contact?', answer: 'Contact ' + pii,
+    created_at: new Date(), sql: null,
+  }]);
+  mockPrisma.user.findMany.mockResolvedValue([{ id: 'subject', email: pii }]);
+  mockPrisma.auditLog.create.mockResolvedValue({});
+  const response = await request(app).get(path).set('Authorization', 'Bearer ' + sign(payload)).expect(200);
+  expect(response.text.includes(pii)).toBe(canView);
+  expect(response.text.includes('[redacted email]')).toBe(!canView);
+  if (!canView && path === '/admin/query-history') {
+    const searched = await request(app).get(path).query({ q: pii })
+      .set('Authorization', 'Bearer ' + sign(payload)).expect(200);
+    expect(searched.body.entries).toEqual([]);
+  }
+});
 
 describe('Chat recaps', () => {
   const query = 'give me wht we have discussed in this chat';
