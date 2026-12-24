@@ -33,7 +33,7 @@ backups so that restored data source and Drive credentials can be decrypted.
 
 | App | Settings to verify |
 | --- | --- |
-| Backend | `DATABASE_URL`, `JWT_SECRET`, `AI_SERVICE_API_KEY`, `TOKEN_ENCRYPTION_KEY`, `OAUTH_STATE_SECRET`, `FRONTEND_ORIGINS` |
+| Backend | `DATABASE_URL`, `JWT_SECRET`, `AI_SERVICE_API_KEY`, `TOKEN_ENCRYPTION_KEY`, `FRONTEND_ORIGINS` |
 | Frontend | `VITE_API_URL=http://localhost:5000` |
 | Text AI | `AI_SERVICE_API_KEY`, `BACKEND_URL`, `QDRANT_URL`, `OLLAMA_URL`, `LLM_MODEL`, `LLM_FALLBACK_MODEL`, `LLM_KEEP_ALIVE`, `LLM_THINKING` |
 | Optional visual AI | `AI_SERVICE_API_KEY`, `BACKEND_URL`, `QDRANT_URL`, `VISUAL_STORAGE` |

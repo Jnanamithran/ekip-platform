@@ -24,7 +24,7 @@ outside Docker.
 ## Docker Compose startup
 
 Configure `JWT_SECRET`, `AI_SERVICE_API_KEY`, `POSTGRES_PASSWORD`,
-`TOKEN_ENCRYPTION_KEY`, and `OAUTH_STATE_SECRET` in the root `.env` file.
+and `TOKEN_ENCRYPTION_KEY` in the root `.env` file.
 The backend and both AI services must share the same private AI service key.
 Protected AI endpoints require that key. [Quickstart](../README.md#quickstart)
 

@@ -37,6 +37,7 @@ async function authenticate(req, res, next) {
       });
     }
     req.user = principal;
+    req.sessionVersion = claims.session_version ?? 0;
     next();
   } catch (err) {
     if (err.name === 'JsonWebTokenError' || err.name === 'TokenExpiredError') {

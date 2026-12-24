@@ -160,7 +160,6 @@ jobs:
       AI_SERVICE_API_KEY: compose-ci-service-key-000000000000
       JWT_SECRET: compose-ci-jwt-secret-0000000000000000
       TOKEN_ENCRYPTION_KEY: "a1b2c3d4e5f60123a1b2c3d4e5f60123a1b2c3d4e5f60123a1b2c3d4e5f60123"
-      OAUTH_STATE_SECRET: compose-ci-oauth-state-secret-00000000
     steps:
       - uses: actions/checkout@v4
       - name: Build and start the application against a fresh database

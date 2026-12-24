@@ -13,6 +13,7 @@ import {
   getDepartments,
   getDriveConnection,
   getDriveConnectUrl,
+  completeDriveConnection,
   getDriveFiles,
   getDriveFolders,
   getOrganizationRoles,
@@ -206,7 +207,7 @@ export default function Integrations() {
     if (oauthStatus || oauthError) {
       setSearchParams({}, { replace: true });
     }
-    getDriveConnection()
+    Promise.resolve().then(completeDriveConnection).then(getDriveConnection)
       .then(async (res) => {
         if (!active) return;
         const isConnected = Boolean(res.connected);
