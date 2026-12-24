@@ -134,7 +134,7 @@ for internal AI-service job callbacks):
 | `POST /ai/authorize-context` | Pre-generation PostgreSQL grant & access-version check |
 | `GET /ai/sql/sources`, `POST /ai/sql/ask` | List queryable PostgreSQL sources and run NL-to-SQL queries |
 | `POST /ai/ask/progress`, `GET /ai/ask/progress/:requestId` | Report/read answer progress |
-| `GET /ai/history`, `DELETE /ai/history` | List (optional `conversation_id`) or clear the current user's document/SQL answer history |
+| `GET /ai/history`, `DELETE /ai/history` | List (optional `conversation_id`) or clear the current user's document/SQL answer history; saved SQL results are included only while current source, table, column, and row-policy authorization still matches |
 | `POST /ai/history/:historyId/rating`, `POST /ai/history/:historyId/feedback` | Rate a document answer (`up`/`down`) or submit consented evaluation feedback |
 | `GET`, `POST /ai/conversations`, `PATCH`, `DELETE /ai/conversations/:id` | Create, list, rename, or delete saved conversation threads |
 | `POST /ai/conversations/:id/branches` | Branch a conversation from a prior turn after rechecking document access |

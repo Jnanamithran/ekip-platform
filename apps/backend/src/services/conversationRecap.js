@@ -1,4 +1,5 @@
 const { maskPersonalText } = require('./piiMasking');
+const { isSqlHistory } = require('./sqlSourceAuthorization');
 const { workspaceChatIntent } = require('./workspaceConversation');
 
 const RECAP_MODEL = 'conversation-recap';
@@ -74,11 +75,12 @@ async function buildConversationRecap(db, user, conversationId, authorizeDocumen
       take: PAGE_SIZE,
       ...(cursor && { cursor: { id: cursor }, skip: 1 }),
       select: {
-        id: true, question: true, answer: true, has_answer: true, model: true, sql: true,
+        id: true, question: true, answer: true, has_answer: true, model: true, sql: true, sql_result: true,
         sources: true, context_document_versions: true, web_sources: true,
       },
     });
-    const turns = entries.filter(({ question }) => question && !workspaceChatIntent(question) && !isConversationRecap(question))
+    const turns = entries.filter((entry) => !isSqlHistory(entry) && entry.question &&
+      !workspaceChatIntent(entry.question) && !isConversationRecap(entry.question))
       .map((entry) => ({ entry, revisions: entry.has_answer && entry.model && entry.model !== 'system' && !entry.sql && !entry.web_sources?.length
         ? contextFor(entry) : null }));
     const ids = [...new Set(turns.flatMap(({ revisions }) => revisions?.map(([id]) => id) || []))];
