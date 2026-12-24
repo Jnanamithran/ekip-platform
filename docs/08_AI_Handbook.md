@@ -42,6 +42,8 @@ indexed upload returns HTTP `200` and reuses the document. An identical
 pending upload reuses the queued job. A different upload queues a replacement
 and keeps the active source available for preview and retrieval. A failed
 replacement can be retried from the Upload page or by uploading the file again.
+Uploads submitted for review stay out of search until approval. An authorized
+reviewer other than the uploader must approve the draft.
 
 Search uses the active version from PostgreSQL before ranking text or images.
 After switching versions, the worker deletes the retired vectors, page images
