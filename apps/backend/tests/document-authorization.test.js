@@ -19,6 +19,24 @@ const user = {
 };
 
 describe('document authorization with scoped roles', () => {
+  it('does not treat approved read requests as write authorization', () => {
+    const requester = { ...user, user_id: 'user-1' };
+    const readAccess = documentAccessWhere(requester);
+    const writeAccess = documentAccessWhere(requester, { includeApprovedRequests: false });
+
+    expect(readAccess.OR).toContainEqual({
+      access_requests: {
+        some: {
+          requester_id: 'user-1',
+          org_id: 'org-1',
+          workspace_id: 'workspace-1',
+          state: 'Approved',
+        },
+      },
+    });
+    expect(writeAccess.OR).not.toContainEqual(expect.objectContaining({ access_requests: expect.anything() }));
+  });
+
   it('requires both an authorized department and an explicit role grant', () => {
     expect(documentAccessWhere(user)).toEqual({
       source_acl_source_id: null,

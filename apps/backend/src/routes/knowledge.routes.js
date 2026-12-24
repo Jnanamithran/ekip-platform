@@ -166,7 +166,7 @@ router.put('/documents/:id/verification', async (req, res, next) => {
     const review = { verified_at: new Date(), verified_by: req.user.user_id, review_by,
       verified_version: document.version_number };
     const changed = await prisma.document.updateMany({
-      where: { ...documentAccessWhere(req.user), id: document.id,
+      where: { ...documentAccessWhere(req.user, { includeApprovedRequests: false }), id: document.id,
         version_number: document.version_number, status: 'Indexed', uploaded_by: document.uploaded_by },
       data: review,
     });

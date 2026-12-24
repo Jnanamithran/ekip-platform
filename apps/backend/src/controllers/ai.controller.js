@@ -1966,7 +1966,7 @@ async function deleteDocumentFolder(req, res) {
       }
 
       const folderDocuments = { folder_id: { in: folderIds } };
-      const documentAccess = documentAccessWhere(user);
+      const documentAccess = documentAccessWhere(user, { includeApprovedRequests: false });
       const documents = await db.document.findMany({
         where: { ...folderDocuments, ...documentAccess },
         select: { id: true, status: true, access_version: true, storage_key: true, ...documentStorageRelations },
@@ -2146,10 +2146,11 @@ async function updateDocumentAccess(req, res) {
 
 async function reindexDocument(req, res) {
   const { id } = req.params;
+  const documentAccess = documentAccessWhere(req.user, { includeApprovedRequests: false });
 
   try {
     const document = await prisma.document.findFirst({
-      where: { id, ...documentAccessWhere(req.user) },
+      where: { id, ...documentAccess },
       include: {
         allowed_roles: { select: { role_id: true } },
         ingestion_job: { select: { replacement_storage_key: true } },
@@ -2187,7 +2188,7 @@ async function reindexDocument(req, res) {
     }
 
     const queued = await prisma.$transaction((db) => enqueueReindex(
-      db, document, documentAccessWhere(req.user), 'Queued for re-indexing'
+      db, document, documentAccess, 'Queued for re-indexing'
     ));
     if (!queued) {
       return res.status(409).json({ error: 'Document changed while preparing to re-index. Retry the request.' });
@@ -2877,7 +2878,7 @@ async function removeConnectorDocument(user, sourceId, id) {
 async function deleteDocument(req, res) {
   const { id } = req.params;
   const scope = documentIndexScopeKey(req.user, id);
-  const access = documentAccessWhere(req.user);
+  const access = documentAccessWhere(req.user, { includeApprovedRequests: false });
   try {
     const document = await prisma.document.findFirst({
       where: { id, ...access },
@@ -2963,7 +2964,7 @@ async function updateDocumentProgress(req, res) {
     const result = await prisma.document.updateMany({
       where: {
         id,
-        ...documentAccessWhere(req.user),
+        ...documentAccessWhere(req.user, { includeApprovedRequests: false }),
         status: 'Processing',
         ingestion_job: { is: null },
       },

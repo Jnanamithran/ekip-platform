@@ -116,6 +116,30 @@ test('deletes the previously active points only after publishing the replacement
   });
 });
 
+test('does not use approved read requests to authorize document re-indexing', async () => {
+  const requester = {
+    ...req.user,
+    workspace_id: 'workspace-1',
+    is_owner: false,
+    user_id: 'user-1',
+    department_id: 'department-1',
+    role_id: 'reader-with-reindex',
+    role_scope: 'department',
+    role_department_id: 'department-1',
+    permissions: ['documents:reindex'],
+  };
+  document.findFirst.mockResolvedValueOnce(null);
+
+  await reindexDocument({ ...req, user: requester }, res);
+
+  const where = document.findFirst.mock.calls[0][0].where;
+  expect(where.OR).not.toEqual(expect.arrayContaining([
+    expect.objectContaining({ access_requests: expect.anything() }),
+  ]));
+  expect(res.status).toHaveBeenCalledWith(404);
+  expect(axios.post).not.toHaveBeenCalled();
+});
+
 test('a failed ingest deletes only points from the failed attempt and restores index metadata', async () => {
   const ingest = mockIngest(() => { throw new Error('Ingest failed'); });
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
