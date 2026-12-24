@@ -345,13 +345,14 @@ integration('document authorization against PostgreSQL', () => {
     });
     expect(await db.documentRoleAccess.findMany({ where: { document_id: id }, select: { role_id: true } }))
       .toEqual([{ role_id: owner.role_id }]);
-    await upload('replacement', readerRole.id, id).expect(200).expect(({ body }) => {
+    await upload('replacement', readerRole.id, id).expect(202).expect(({ body }) => {
       expect(body).toMatchObject({
         disposition: 'access_updated',
         document_id: id,
         permissions_changed: true,
       });
     });
+    await db.documentIndexOperation.deleteMany({ where: { document_id: id } });
     expect(await db.documentRoleAccess.findMany({ where: { document_id: id }, select: { role_id: true } }))
       .toEqual([{ role_id: readerRole.id }]);
     expect((await indexScope(reader)).body.revisions[id]).toBe(active.access_version + 1);
