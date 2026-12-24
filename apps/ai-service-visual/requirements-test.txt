@@ -3,5 +3,5 @@ httpx
 Pillow==13.0.0
 pymupdf==1.28.2
 pytest
-python-multipart==0.0.20
+python-multipart==0.0.31
 qdrant-client==1.19.1
