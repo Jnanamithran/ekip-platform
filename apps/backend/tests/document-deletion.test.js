@@ -116,6 +116,33 @@ it('denies deletion of a saved document when only stale vector metadata would al
   expect(mockDb.documentIndexOperation.createMany).not.toHaveBeenCalled();
 });
 
+it('does not use approved read requests to authorize document deletion', async () => {
+  const requester = {
+    org_id: 'org-1',
+    workspace_id: 'workspace-1',
+    department_id: 'department-1',
+    role_id: 'reader-with-delete',
+    role_scope: 'department',
+    role_department_id: 'department-1',
+    user_id: 'user-1',
+    is_owner: false,
+    permissions: ['documents:delete'],
+  };
+  mockDb.document.findFirst.mockResolvedValueOnce(null);
+  mockDb.document.findUnique.mockResolvedValueOnce({ id: 'document-1' });
+  const req = { params: { id: 'document-1' }, user: requester };
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+
+  await deleteDocument(req, res);
+
+  const where = mockDb.document.findFirst.mock.calls[0][0].where;
+  expect(where.OR).not.toEqual(expect.arrayContaining([
+    expect.objectContaining({ access_requests: expect.anything() }),
+  ]));
+  expect(res.status).toHaveBeenCalledWith(404);
+  expect(mockDb.documentIndexOperation.createMany).not.toHaveBeenCalled();
+});
+
 it('deletes only the rendered pages of the authorized document', async () => {
   const visualDir = path.join(storageDir, 'visual');
   await fs.mkdir(visualDir);

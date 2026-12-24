@@ -64,4 +64,9 @@ function principalFromUser(user) {
   };
 }
 
-module.exports = { principalSelect, principalFromUser };
+function manageableDepartmentIds(user) {
+  if (user.is_owner || user.role_scope !== 'department') return null;
+  return [...new Set([user.role_department_id, ...(user.authorized_department_ids || [])].filter(Boolean))];
+}
+
+module.exports = { principalSelect, principalFromUser, manageableDepartmentIds };

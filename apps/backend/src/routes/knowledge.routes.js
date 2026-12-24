@@ -2,6 +2,7 @@ const express = require('express');
 const { PrismaClient } = require('@prisma/client');
 const { authenticate, requirePermission, requireAnyPermission } = require('../middleware/auth.middleware');
 const { documentAccessWhere, getAuthorizedDocumentAccess } = require('../services/documentAuthorization');
+const { protectDocumentResponses } = require('../services/piiMasking');
 const audit = require('../utils/audit');
 
 const prisma = new PrismaClient();
@@ -73,7 +74,7 @@ async function recentConflicts(user, access, since) {
   return conflicts.slice(0, 20);
 }
 
-router.get('/health', requireAnyPermission('knowledge_gaps:view', 'workspace:manage'), async (req, res, next) => {
+router.get('/health', requireAnyPermission('knowledge_gaps:view', 'workspace:manage'), protectDocumentResponses, async (req, res, next) => {
   try {
     const after = typeof req.query.after === 'string' ? req.query.after : undefined;
     const access = documentAccessWhere(req.user);
@@ -165,7 +166,7 @@ router.put('/documents/:id/verification', async (req, res, next) => {
     const review = { verified_at: new Date(), verified_by: req.user.user_id, review_by,
       verified_version: document.version_number };
     const changed = await prisma.document.updateMany({
-      where: { ...documentAccessWhere(req.user), id: document.id,
+      where: { ...documentAccessWhere(req.user, { includeApprovedRequests: false }), id: document.id,
         version_number: document.version_number, status: 'Indexed', uploaded_by: document.uploaded_by },
       data: review,
     });

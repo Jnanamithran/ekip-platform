@@ -1,14 +1,13 @@
 const { logInternalError } = require('../utils/logging');
 const path = require('path');
-const { randomUUID } = require('node:crypto');
+const { randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
+const { hashToken } = require('../utils/refreshToken');
 const { google } = require('googleapis');
 const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const {
   encryptToken,
   decryptToken,
-  signOAuthState,
-  verifyOAuthState,
 } = require('../utils/integrationSecurity');
 const { ingestDocument } = require('./ai.controller');
 const {
@@ -114,62 +113,79 @@ async function replyReconnect(res, userId) {
   });
 }
 
-// GET /integrations/google/connect  -> { url }. The frontend opens that URL.
-function connect(req, res) {
-  const url = newOAuthClient().generateAuthUrl({
-    access_type: 'offline',
-    prompt: 'consent', // makes Google return a refresh token every time
-    scope: [DRIVE_SCOPE],
-    state: signOAuthState(req.user.user_id), // signed, expires in 10 minutes
-  });
-  res.json({ url });
-}
+const driveFlow = (userId) => ({ connection: 'drive-google', purpose: `oauth-connect:${userId}` });
+const browserProof = /^[A-Za-z0-9_-]{43}$/;
+const proofDigest = /^[a-f0-9]{64}$/;
+const oauthCode = (value) => typeof value === 'string' && value.length > 0 && value.length <= 2048;
 
-// GET /integrations/google/callback  (Google sends the browser here, with no login token)
-async function callback(req, res) {
-  const { code, state, error } = req.query;
-  const back = (query) => res.redirect(`${frontendBase()}/integrations?${query}`);
-
-  if (error) return back('error=access_denied');
-
-  let userId;
-  try {
-    userId = verifyOAuthState(String(state || ''));
-  } catch {
-    return res.status(400).send('Invalid or expired connection request. Please try connecting again.');
+async function connect(req, res, next) {
+  const { challenge } = req.query;
+  if (typeof challenge !== 'string' || !proofDigest.test(challenge)) {
+    return res.status(400).json({ error: 'Start Drive setup from your EKIP browser tab.' });
   }
-  if (!code) return res.status(400).send('Missing authorization code.');
-
+  const state = randomBytes(32).toString('base64url');
   try {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        active: true,
-        email: true,
-        role: { select: { permissions: true } },
-        department: {
-          select: {
-            workspace: {
-              select: {
-                id: true,
-                org_id: true,
-                organization: { select: { owner_user_id: true } },
-              },
-            },
-          },
-        },
+    const flow = driveFlow(req.user.user_id);
+    await prisma.ssoExchange.deleteMany({
+      where: {
+        connection: 'drive-google',
+        purpose: { startsWith: 'oauth-connect:' },
+        expires_at: { lte: new Date() },
       },
     });
-    const isOwner = user?.department.workspace.organization.owner_user_id === userId;
-    if (
-      !user ||
-      !user.active ||
-      (!isOwner && !user.role.permissions.includes('drive:connect'))
-    ) {
-      return res.status(403).send('Account not allowed to connect.');
-    }
+    await prisma.ssoExchange.deleteMany({ where: flow });
+    await prisma.ssoExchange.create({ data: {
+      ...flow, digest: hashToken(state), expires_at: new Date(Date.now() + 10 * 60 * 1000),
+      payload: {
+        challenge, user_id: req.user.user_id, org_id: req.user.org_id,
+        workspace_id: req.user.workspace_id, session_version: req.sessionVersion,
+      },
+    } });
+    const url = newOAuthClient().generateAuthUrl({
+      access_type: 'offline', prompt: 'consent', scope: [DRIVE_SCOPE], state,
+    });
+    return res.set('Cache-Control', 'no-store').json({ url, state });
+  } catch (error) {
+    return next(error);
+  }
+}
 
-    const { tokens } = await newOAuthClient().getToken(String(code));
+function callback(req, res) {
+  const { code, state, error } = req.query;
+  const back = new URL('/integrations', frontendBase());
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  if (error) {
+    back.searchParams.set('error', 'access_denied');
+  } else if (oauthCode(code) && typeof state === 'string' && browserProof.test(state)) {
+    back.hash = new URLSearchParams({ drive_code: code, drive_state: state }).toString();
+  } else {
+    back.searchParams.set('error', 'invalid_connection');
+  }
+  return res.redirect(back.href);
+}
+
+async function completeDriveConnection(req, res) {
+  const { state, proof, code } = req.body || {};
+  const invalid = () => res.status(400).json({ error: 'Start Drive setup again from this browser tab.' });
+  if (![state, proof].every((value) => typeof value === 'string' && browserProof.test(value)) || !oauthCode(code)) {
+    return invalid();
+  }
+  try {
+    const { user_id, org_id, workspace_id } = req.user;
+    const where = { ...driveFlow(user_id), digest: hashToken(state), expires_at: { gt: new Date() } };
+    const flow = await prisma.ssoExchange.findFirst({ where });
+    const saved = flow?.payload;
+    if (!saved || saved.user_id !== user_id || saved.org_id !== org_id || saved.workspace_id !== workspace_id ||
+        saved.session_version !== req.sessionVersion || typeof saved.challenge !== 'string' ||
+        !proofDigest.test(saved.challenge) ||
+        !timingSafeEqual(Buffer.from(saved.challenge, 'hex'), Buffer.from(hashToken(proof), 'hex'))) {
+      return invalid();
+    }
+    const consumed = await prisma.ssoExchange.deleteMany({ where });
+    if (!consumed.count) return invalid();
+
+    const { tokens } = await newOAuthClient().getToken(code);
+    if (!tokens.access_token) throw new Error('Missing Drive access token');
     const data = {
       connection_revision: randomUUID(),
       drive_permission_id: null, drive_org_id: null, drive_workspace_id: null,
@@ -178,22 +194,15 @@ async function callback(req, res) {
       ...(tokens.refresh_token && { refresh_token: encryptToken(tokens.refresh_token) }),
     };
     await prisma.integrationToken.upsert({
-      where: tokenKey(userId),
+      where: tokenKey(user_id),
       update: data,
-      create: { user_id: userId, provider: PROVIDER, ...data },
+      create: { user_id, provider: PROVIDER, ...data },
     });
-    const { workspace } = user.department;
-    req.user = {
-      user_id: userId,
-      email: user.email,
-      workspace_id: workspace.id,
-      org_id: workspace.org_id,
-    };
     await audit.log(req, 'drive.connect', { type: 'integration', id: PROVIDER });
-    return back('connected=google');
-  } catch (err) {
-    logInternalError('[integrations] callback failed', err);
-    return back('error=connect_failed');
+    return res.set('Cache-Control', 'no-store').json({ connected: true });
+  } catch (error) {
+    logInternalError('[integrations] Drive completion failed', error);
+    return res.status(502).json({ error: 'Could not connect Google Drive. Start setup again.' });
   }
 }
 
@@ -506,6 +515,7 @@ async function disconnect(req, res) {
 module.exports = {
   connect,
   callback,
+  completeDriveConnection,
   status,
   listFolders,
   listFiles,

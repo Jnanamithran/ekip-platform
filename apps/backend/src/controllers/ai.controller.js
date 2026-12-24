@@ -14,6 +14,7 @@ const { workspaceChatIntent, workspaceChatReply } = require('../services/workspa
 const { resolveForAsk } = require('./teamAssistants.controller');
 const { resolveDocumentFolder, lockDocumentFolders } = require('../services/documentFolders');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
+const { filterAnswerHistory } = require('../services/answerHistoryAccess');
 const { transitions, matchesDraftBase } = require('../services/documentApproval');
 const { currentLease, runDocumentJob } = require('../services/documentIngestQueue');
 const {
@@ -197,6 +198,15 @@ function sanitizeConversationHistory(turns) {
     .filter(Boolean);
 }
 
+function hasMappedRowAccess(source) {
+  return source.row_policies.some((policy) =>
+    policy.rules.length > 0 && policy.rules.every(({ values }) => values.length > 0) &&
+    (source.grants === null || source.grants.some(({ schema_name, table_name }) =>
+      schema_name === policy.schema_name && table_name === policy.table_name
+    ))
+  );
+}
+
 async function askSql(req, res) {
   const started = performance.now();
   const {
@@ -230,6 +240,12 @@ async function askSql(req, res) {
       return res.status(409).json({
         code: source.code,
         error: 'This data source is disabled or needs an authorization policy.',
+      });
+    }
+    if (source.authorization_mode === 'MAPPED_ROW_POLICY' && !hasMappedRowAccess(source)) {
+      return res.status(409).json({
+        code: 'SQL_ROW_POLICY_REQUIRED',
+        error: 'Your account has no table with matching row-policy values for every rule. Ask a data source administrator to review the mappings.',
       });
     }
   }
@@ -291,7 +307,9 @@ async function askSql(req, res) {
       if (status === 502 && detail === 'Generated SQL failed validation') {
         return res.status(422).json({
           code: 'SQL_VALIDATION_FAILED',
-          error: 'The generated query did not pass security validation. Try rephrasing your question around your authorized tables.',
+          error: req.user.is_owner && source.authorization_mode === 'MAPPED_ROW_POLICY'
+            ? 'The generated query did not pass validation. Mapped row policies also apply to Owners. Choose a table with a matching value for every configured row rule.'
+            : 'The generated query did not pass security validation. Try rephrasing your question around your authorized tables.',
         });
       }
       if (status === 502 && detail === 'SQL query failed after one retry') {
@@ -668,6 +686,8 @@ async function ask(req, res) {
         const docs = await prisma.document.findMany({
           where: { ...documentAccessWhere(req.user), status: 'Indexed' },
           select: {
+            id: true,
+            access_version: true,
             filename: true,
             version_number: true,
             department: { select: { name: true } },
@@ -675,6 +695,7 @@ async function ask(req, res) {
           orderBy: [{ department: { name: 'asc' } }, { filename: 'asc' }],
           take: 100,
         });
+        contextVersions = Object.fromEntries(docs.map(({ id, access_version }) => [id, access_version]));
         if (!docs.length) {
           answerText = 'You do not currently have access to any indexed documents.';
         } else {
@@ -698,7 +719,9 @@ async function ask(req, res) {
           sources: [],
           has_answer: true,
           model: recap ? RECAP_MODEL : 'system',
-          ...(recap && { context_document_versions: contextVersions }),
+          ...(contextVersions && { context_document_versions: contextVersions }),
+          query_role_id: req.user.role_id,
+          query_department_id: req.user.department_id,
           latency_ms: latency,
         },
         select: { id: true },
@@ -1102,29 +1125,7 @@ async function listAnswerHistory(req, res) {
       orderBy: { created_at: 'desc' },
       take: 100,
     });
-    const sourcefulEntries = entries.filter(
-      (entry) => entry.sources?.length > 0 || Object.keys(entry.context_document_versions || {}).length > 0
-    );
-    const visibleSources = await getAuthorizedDocumentAccess(
-      prisma,
-      req.user,
-      sourcefulEntries.flatMap((entry) =>
-        [...(entry.sources || []).map((source) => source?.document_id), ...Object.keys(entry.context_document_versions || {})]
-      ),
-      { includeEdition: true }
-    );
-    const authorizedEditions = new Map(visibleSources.map((document) => [document.id, document.version_number]));
-    const accessRevisions = new Map(visibleSources.map((document) => [document.id, document.access_version]));
-    const visibleEntries = entries.filter((entry) => {
-      if (!Array.isArray(entry.sources)) return false;
-      const sources = entry.sources;
-      if (!Object.entries(entry.context_document_versions || {}).every(([id, version]) => accessRevisions.get(id) === version)) return false;
-      return sources.every(
-        (source) =>
-          typeof source?.document_id === 'string' &&
-          authorizedEditions.has(source.document_id)
-      );
-    });
+    const { visibleEntries, documentsById } = await filterAnswerHistory(prisma, req.user, entries);
     res.json({
       entries: visibleEntries.reverse().map((entry) => {
         const sources = Array.isArray(entry.sources) ? entry.sources : [];
@@ -1144,7 +1145,7 @@ async function listAnswerHistory(req, res) {
           ...(entry.verified_at && entry.review_by && {
             verification: {
               status: entry.review_by > new Date() && sources.every(({ document_id, version_number }) =>
-                !version_number || version_number === authorizedEditions.get(document_id)
+                !version_number || version_number === documentsById.get(document_id)?.version_number
               ) ? 'verified' : 'expired',
               verified_at: entry.verified_at, review_by: entry.review_by,
             },
@@ -1621,12 +1622,12 @@ async function listDrafts(req, res) {
     });
     return res.set('Cache-Control', 'no-store').json({
       next_cursor: drafts.length > 50 ? drafts[49].id : null,
-      drafts: drafts.slice(0, 50).map(({ uploaded_by, department_id, ...draft }) => ({
-        ...draft,
-        owned: uploaded_by === req.user.user_id,
-        can_decide: draft.state === 'Review' && !!reviewScope &&
-          (!reviewScope.department_id || reviewScope.department_id.in.includes(department_id)),
-      })),
+      drafts: drafts.slice(0, 50).map(({ uploaded_by, department_id, ...draft }) => {
+        const owned = uploaded_by === req.user.user_id;
+        const canDecide = draft.state === 'Review' && !!reviewScope &&
+          (!reviewScope.department_id || reviewScope.department_id.in.includes(department_id));
+        return { ...draft, owned, can_decide: canDecide, can_approve: canDecide && !owned };
+      }),
     });
   } catch (error) {
     logInternalError('[document-review] list failed', error);
@@ -1663,6 +1664,12 @@ async function transitionDraft(req, res) {
     if (action === 'approve') {
       const draft = await prisma.documentDraft.findFirst({ where });
       if (!draft?.storage_key) return res.status(404).json({ error: 'Review copy unavailable' });
+      if (draft.uploaded_by === req.user.user_id) {
+        await audit.log(req, 'document.approve', { type: 'document_draft', id: draft.id }, {
+          status: 'failed', reason: 'self_approval',
+        });
+        return res.status(403).json({ error: 'Another reviewer must approve this draft' });
+      }
       const author = await prisma.user.findUnique({ where: { id: draft.uploaded_by }, select: principalSelect });
       if (!author?.active) return res.status(409).json({ error: 'The draft author can no longer publish this document' });
       const user = principalFromUser(author);
@@ -1959,7 +1966,7 @@ async function deleteDocumentFolder(req, res) {
       }
 
       const folderDocuments = { folder_id: { in: folderIds } };
-      const documentAccess = documentAccessWhere(user);
+      const documentAccess = documentAccessWhere(user, { includeApprovedRequests: false });
       const documents = await db.document.findMany({
         where: { ...folderDocuments, ...documentAccess },
         select: { id: true, status: true, access_version: true, storage_key: true, ...documentStorageRelations },
@@ -2114,6 +2121,7 @@ async function updateDocumentAccess(req, res) {
           access_version: { increment: 1 },
           inherits_folder_permissions: false,
           department_id: targetDepartmentId,
+          ...(targetDepartmentId !== document.department_id && { folder_id: null }),
         },
       });
       if (!updated.count) return false;
@@ -2138,10 +2146,11 @@ async function updateDocumentAccess(req, res) {
 
 async function reindexDocument(req, res) {
   const { id } = req.params;
+  const documentAccess = documentAccessWhere(req.user, { includeApprovedRequests: false });
 
   try {
     const document = await prisma.document.findFirst({
-      where: { id, ...documentAccessWhere(req.user) },
+      where: { id, ...documentAccess },
       include: {
         allowed_roles: { select: { role_id: true } },
         ingestion_job: { select: { replacement_storage_key: true } },
@@ -2179,7 +2188,7 @@ async function reindexDocument(req, res) {
     }
 
     const queued = await prisma.$transaction((db) => enqueueReindex(
-      db, document, documentAccessWhere(req.user), 'Queued for re-indexing'
+      db, document, documentAccess, 'Queued for re-indexing'
     ));
     if (!queued) {
       return res.status(409).json({ error: 'Document changed while preparing to re-index. Retry the request.' });
@@ -2869,7 +2878,7 @@ async function removeConnectorDocument(user, sourceId, id) {
 async function deleteDocument(req, res) {
   const { id } = req.params;
   const scope = documentIndexScopeKey(req.user, id);
-  const access = documentAccessWhere(req.user);
+  const access = documentAccessWhere(req.user, { includeApprovedRequests: false });
   try {
     const document = await prisma.document.findFirst({
       where: { id, ...access },
@@ -2955,7 +2964,7 @@ async function updateDocumentProgress(req, res) {
     const result = await prisma.document.updateMany({
       where: {
         id,
-        ...documentAccessWhere(req.user),
+        ...documentAccessWhere(req.user, { includeApprovedRequests: false }),
         status: 'Processing',
         ingestion_job: { is: null },
       },

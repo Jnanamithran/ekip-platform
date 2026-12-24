@@ -7,6 +7,7 @@ if (!API_URL) {
 }
 
 const REFRESH_KEY = 'ekip_refresh_token';
+const DRIVE_PROOF_KEY = 'ekip-drive-proof';
 
 let accessToken = null;
 
@@ -26,6 +27,7 @@ function setTokens({ access_token, refresh_token }) {
 function clearTokens() {
     accessToken = null;
     localStorage.removeItem(REFRESH_KEY);
+    globalThis.sessionStorage?.removeItem(DRIVE_PROOF_KEY);
 }
 
 async function parseJsonSafe(res) {
@@ -732,7 +734,31 @@ export async function getDriveConnection() {
 
 /** Response: { url } — open this URL so the user can grant Drive access. */
 export async function getDriveConnectUrl() {
-    return apiFetch('/integrations/google/connect');
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const proof = btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(proof));
+    const challenge = [...new Uint8Array(digest)].map((part) => part.toString(16).padStart(2, '0')).join('');
+    const data = await apiFetch('/integrations/google/connect?challenge=' + challenge);
+    sessionStorage.setItem(DRIVE_PROOF_KEY, JSON.stringify({ proof, state: data.state }));
+    return data;
+}
+
+let driveCompletion;
+export function completeDriveConnection() {
+    if (driveCompletion) return driveCompletion;
+    const callback = new URLSearchParams(window.location.hash.slice(1));
+    if (!callback.has('drive_state')) return Promise.resolve();
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    const state = callback.get('drive_state');
+    const code = callback.get('drive_code');
+    const saved = sessionStorage.getItem(DRIVE_PROOF_KEY);
+    sessionStorage.removeItem(DRIVE_PROOF_KEY);
+    const request = saved ? JSON.parse(saved) : null;
+    if (request?.state !== state) return Promise.reject(new Error('Start Drive setup again from this browser tab.'));
+    driveCompletion = apiFetch('/integrations/google/complete', {
+        method: 'POST', body: JSON.stringify({ code, state, proof: request.proof }),
+    }).finally(() => { driveCompletion = null; });
+    return driveCompletion;
 }
 
 /**

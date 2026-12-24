@@ -1,7 +1,9 @@
 const { Readable } = require('stream');
+const mockGenerateAuthUrl = jest.fn(({ state }) => `https://accounts.google.test/auth?state=${state}`);
 const mockPrisma = {
   user: { findUnique: jest.fn() },
   integrationToken: { findUnique: jest.fn(), upsert: jest.fn(), deleteMany: jest.fn() },
+  ssoExchange: { create: jest.fn(), findFirst: jest.fn(), deleteMany: jest.fn() },
   auditLog: { create: jest.fn() },
   connectorSource: { findMany: jest.fn().mockResolvedValue([]) },
   $transaction: jest.fn((operation) => operation(mockPrisma)),
@@ -11,12 +13,13 @@ const mockGetFile = jest.fn();
 jest.mock('@prisma/client', () => ({ PrismaClient: jest.fn(() => mockPrisma) }));
 jest.mock('googleapis', () => ({
   google: {
-    auth: { OAuth2: jest.fn(() => ({ getToken: mockGetToken, setCredentials: jest.fn(), on: jest.fn() })) },
+    auth: { OAuth2: jest.fn(() => ({
+      generateAuthUrl: mockGenerateAuthUrl, getToken: mockGetToken, setCredentials: jest.fn(), on: jest.fn(),
+    })) },
     drive: jest.fn(() => ({ files: { get: mockGetFile } })),
   },
 }));
 jest.mock('../src/utils/integrationSecurity', () => ({
-  verifyOAuthState: jest.fn(() => 'user-1'),
   encryptToken: jest.fn((token) => `encrypted-${token}`),
   decryptToken: jest.fn((token) => token.replace('encrypted-', '')),
 }));
@@ -27,7 +30,24 @@ jest.mock('../src/services/documentAuthorization', () => ({
 }));
 
 const { ingestDocument } = require('../src/controllers/ai.controller');
-const { callback, disconnect, downloadDriveFile, importFiles } = require('../src/controllers/integrations.controller');
+const {
+  callback, completeDriveConnection, connect, disconnect, downloadDriveFile, importFiles,
+} = require('../src/controllers/integrations.controller');
+const { hashToken } = require('../src/utils/refreshToken');
+
+function mockResponse() {
+  const res = {
+    status: jest.fn(),
+    set: jest.fn(),
+    json: jest.fn(),
+    redirect: jest.fn(),
+  };
+  res.status.mockReturnValue(res);
+  res.set.mockReturnValue(res);
+  res.json.mockReturnValue(res);
+  res.redirect.mockReturnValue(res);
+  return res;
+}
 
 describe('Google Drive file downloads', () => {
   test('enforces the size limit while streaming file content', async () => {
@@ -63,12 +83,33 @@ describe('Google Drive file downloads', () => {
   });
 });
 
-describe('Google Drive audit events', () => {
+describe('Google Drive OAuth state binding', () => {
   const actor = { user_id: 'user-1', email: 'user@example.test', org_id: 'org-1', workspace_id: 'workspace-1' };
   const tokens = { access_token: 'google-access-secret', refresh_token: 'google-refresh-secret' };
   const headers = { authorization: 'Bearer app-access-secret' };
+  const proof = Buffer.alloc(32, 9).toString('base64url');
+  const sessionVersion = 4;
 
   beforeEach(() => jest.clearAllMocks());
+
+  async function startFlow() {
+    mockPrisma.ssoExchange.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.ssoExchange.create.mockResolvedValue({});
+    const res = mockResponse();
+    await connect({ query: { challenge: hashToken(proof) }, user: actor, sessionVersion }, res, jest.fn());
+    const state = res.json.mock.calls[0][0].state;
+    const flow = mockPrisma.ssoExchange.create.mock.calls[0][0].data;
+    return { res, state, flow };
+  }
+
+  function completionRequest(state, browserProof = proof, user = actor, version = sessionVersion) {
+    return {
+      body: { code: 'oauth-code', state, proof: browserProof },
+      user,
+      sessionVersion: version,
+      headers,
+    };
+  }
 
   function expectAuditEvent(action, resourceType, resourceId) {
     expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
@@ -84,22 +125,166 @@ describe('Google Drive audit events', () => {
     });
   }
 
-  test('connect records the actor resolved from signed state after credentials are saved', async () => {
-    mockPrisma.user.findUnique.mockResolvedValue({
-      active: true,
-      email: actor.email,
-      role: { permissions: ['drive:connect'] },
-      department: { workspace: { id: actor.workspace_id, org_id: actor.org_id, organization: {} } },
+  test('stores expiring one-time state bound to the browser proof and authenticated identity', async () => {
+    const { res, state, flow } = await startFlow();
+
+    expect(flow).toMatchObject({
+      connection: 'drive-google',
+      purpose: 'oauth-connect:user-1',
+      digest: hashToken(state),
+      payload: {
+        challenge: hashToken(proof),
+        user_id: actor.user_id,
+        org_id: actor.org_id,
+        workspace_id: actor.workspace_id,
+        session_version: sessionVersion,
+      },
     });
+    expect(flow.payload.challenge).not.toBe(proof);
+    expect(flow.expires_at.getTime()).toBeGreaterThan(Date.now() + 9 * 60 * 1000);
+    expect(flow.expires_at.getTime()).toBeLessThan(Date.now() + 11 * 60 * 1000);
+    expect(mockPrisma.ssoExchange.deleteMany).toHaveBeenNthCalledWith(1, {
+      where: {
+        connection: 'drive-google',
+        purpose: { startsWith: 'oauth-connect:' },
+        expires_at: { lte: expect.any(Date) },
+      },
+    });
+    expect(mockPrisma.ssoExchange.deleteMany).toHaveBeenNthCalledWith(2, {
+      where: { connection: 'drive-google', purpose: 'oauth-connect:user-1' },
+    });
+    expect(mockGenerateAuthUrl.mock.calls[0][0].state).toBe(state);
+    expect(res.json).toHaveBeenCalledWith({
+      url: expect.stringContaining(encodeURIComponent(state)),
+      state,
+    });
+  });
+
+  test('relays the provider code in the URL fragment without exchanging it', () => {
+    const state = Buffer.alloc(32, 8).toString('base64url');
+    const res = mockResponse();
+    callback({ query: { code: 'oauth-code', state }, headers }, res);
+
+    const redirected = new URL(res.redirect.mock.calls[0][0]);
+    expect(redirected.search).toBe('');
+    expect(new URLSearchParams(redirected.hash.slice(1))).toEqual(new URLSearchParams({
+      drive_code: 'oauth-code',
+      drive_state: state,
+    }));
+    expect(res.set).toHaveBeenCalledWith({
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+    });
+    expect(mockGetToken).not.toHaveBeenCalled();
+  });
+
+  test('exchanges and saves credentials only after authenticated state validation', async () => {
+    const { state, flow } = await startFlow();
     mockGetToken.mockResolvedValue({ tokens });
-    const res = { redirect: jest.fn() };
+    mockPrisma.ssoExchange.findFirst.mockResolvedValue({ payload: flow.payload });
+    mockPrisma.ssoExchange.deleteMany.mockClear().mockResolvedValue({ count: 1 });
+    const res = mockResponse();
 
-    await callback({ query: { code: 'oauth-code', state: 'signed-oauth-state' }, headers }, res);
+    await completeDriveConnection(completionRequest(state), res);
 
-    expect(res.redirect).toHaveBeenCalledWith(expect.stringContaining('connected=google'));
+    expect(mockPrisma.ssoExchange.findFirst).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        connection: 'drive-google',
+        purpose: 'oauth-connect:user-1',
+        digest: hashToken(state),
+        expires_at: { gt: expect.any(Date) },
+      }),
+    });
+    expect(mockPrisma.ssoExchange.deleteMany).toHaveBeenCalledTimes(1);
+    expect(mockGetToken).toHaveBeenCalledWith('oauth-code');
+    expect(mockPrisma.integrationToken.upsert).toHaveBeenCalledWith({
+      where: { user_id_provider: { user_id: actor.user_id, provider: 'google' } },
+      update: expect.objectContaining({
+        access_token: 'encrypted-google-access-secret',
+        refresh_token: 'encrypted-google-refresh-secret',
+      }),
+      create: expect.objectContaining({
+        user_id: actor.user_id,
+        provider: 'google',
+        access_token: 'encrypted-google-access-secret',
+        refresh_token: 'encrypted-google-refresh-secret',
+      }),
+    });
+    expect(res.json).toHaveBeenCalledWith({ connected: true });
     expectAuditEvent('drive.connect', 'integration', 'google');
     expect(mockPrisma.integrationToken.upsert.mock.invocationCallOrder[0])
       .toBeLessThan(mockPrisma.auditLog.create.mock.invocationCallOrder[0]);
+  });
+
+  test.each([
+    ['EKIP user', { user_id: 'another-user' }, sessionVersion],
+    ['organization', { org_id: 'another-org' }, sessionVersion],
+    ['workspace', { workspace_id: 'another-workspace' }, sessionVersion],
+    ['authenticated session version', actor, sessionVersion + 1],
+  ])('rejects state bound to a different %s', async (_binding, user, version) => {
+    const { state, flow } = await startFlow();
+    mockPrisma.ssoExchange.findFirst.mockResolvedValue({ payload: flow.payload });
+    mockPrisma.ssoExchange.deleteMany.mockClear();
+    const res = mockResponse();
+
+    await completeDriveConnection(completionRequest(state, proof, { ...actor, ...user }, version), res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockPrisma.ssoExchange.deleteMany).not.toHaveBeenCalled();
+    expect(mockGetToken).not.toHaveBeenCalled();
+    expect(mockPrisma.integrationToken.upsert).not.toHaveBeenCalled();
+  });
+
+  test('rejects a wrong browser proof and an expired state before exchanging the code', async () => {
+    const { state, flow } = await startFlow();
+    mockPrisma.ssoExchange.findFirst.mockResolvedValue({ payload: flow.payload });
+    const wrongProof = Buffer.alloc(32, 10).toString('base64url');
+    const wrongProofResponse = mockResponse();
+    await completeDriveConnection(completionRequest(state, wrongProof), wrongProofResponse);
+    expect(wrongProofResponse.status).toHaveBeenCalledWith(400);
+
+    mockPrisma.ssoExchange.findFirst.mockResolvedValue(null);
+    const expiredResponse = mockResponse();
+    await completeDriveConnection(completionRequest(state), expiredResponse);
+    expect(expiredResponse.status).toHaveBeenCalledWith(400);
+    expect(mockPrisma.ssoExchange.findFirst).toHaveBeenLastCalledWith({
+      where: expect.objectContaining({ expires_at: { gt: expect.any(Date) } }),
+    });
+    expect(mockGetToken).not.toHaveBeenCalled();
+  });
+
+  test('consumes OAuth state atomically so concurrent replays exchange the code once', async () => {
+    const { state, flow } = await startFlow();
+    mockPrisma.ssoExchange.findFirst.mockResolvedValue({ payload: flow.payload });
+    mockPrisma.ssoExchange.deleteMany.mockClear()
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    mockGetToken.mockResolvedValue({ tokens });
+    const first = mockResponse();
+    const second = mockResponse();
+
+    await Promise.all([
+      completeDriveConnection(completionRequest(state), first),
+      completeDriveConnection(completionRequest(state), second),
+    ]);
+
+    expect([first, second].filter((res) => res.json.mock.calls[0]?.[0]?.connected)).toHaveLength(1);
+    expect([first, second].filter((res) => res.status.mock.calls[0]?.[0] === 400)).toHaveLength(1);
+    expect(mockGetToken).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.integrationToken.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  test('preserves the stored refresh token when Google omits one on reconnect', async () => {
+    const { state, flow } = await startFlow();
+    mockPrisma.ssoExchange.findFirst.mockResolvedValue({ payload: flow.payload });
+    mockPrisma.ssoExchange.deleteMany.mockClear().mockResolvedValue({ count: 1 });
+    mockGetToken.mockResolvedValue({ tokens: { access_token: 'new-access-secret' } });
+
+    await completeDriveConnection(completionRequest(state), mockResponse());
+
+    const { update, create } = mockPrisma.integrationToken.upsert.mock.calls[0][0];
+    expect(update).not.toHaveProperty('refresh_token');
+    expect(create).not.toHaveProperty('refresh_token');
   });
 
   test('disconnect logs only when a connection was removed', async () => {

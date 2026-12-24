@@ -92,7 +92,9 @@ export default function DocumentReviews({ onClose, onApproved }) {
               )}
               {draft.can_decide && (
                 <>
-                  <Button size="sm" disabled={pending} onClick={() => transition(draft, "approve")}>Approve and index</Button>
+                  {draft.can_approve && (
+                    <Button size="sm" disabled={pending} onClick={() => transition(draft, "approve")}>Approve and index</Button>
+                  )}
                   <Button size="sm" variant="secondary" disabled={pending} onClick={() => transition(draft, "return")}>Return to draft</Button>
                 </>
               )}

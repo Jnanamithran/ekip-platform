@@ -70,6 +70,19 @@ test('deprovisioning advances the session revision and removes refresh tokens', 
   });
 });
 
+test('SCIM PUT updates the username while preserving an omitted active status', async () => {
+  mockDb.federatedIdentity.findFirst.mockResolvedValue({
+    user_id: 'reader-1', subject: 'idp-user', user: { email: 'old@example.test', active: false },
+  });
+  mockDb.user.update.mockResolvedValue({ id: 'reader-1', email: 'new@example.test', active: false });
+  const res = await request(app).put(base + '/reader-1').set('Authorization', 'Bearer ' + key)
+    .send({ userName: 'new@example.test' }).expect(200);
+  expect(res.body).toMatchObject({ userName: 'new@example.test', active: false });
+  expect(mockDb.user.update).toHaveBeenCalledWith({
+    where: { id: 'reader-1' }, data: { email: 'new@example.test', session_version: { increment: 1 } },
+  });
+});
+
 test('rejects requests without the bearer credential for the configured tenant', async () => {
   const result = await request(app).get(base).set('Authorization', 'Bearer another-organization-wrong-32-character-key');
   expect(result.status).toBe(401);

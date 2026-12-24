@@ -7,7 +7,7 @@ const {
 const { importLimiter } = require('../middleware/rateLimiter');
 const { offline } = require('../services/connectorAdapters');
 const {
-  connect, callback, status, listFolders, listFiles, importFiles, disconnect, verifyDriveIdentity,
+  connect, callback, completeDriveConnection, status, listFolders, listFiles, importFiles, disconnect, verifyDriveIdentity,
 } = require('../controllers/integrations.controller');
 
 const router = express.Router();
@@ -24,13 +24,13 @@ router.use((_req, res, next) => {
   return next();
 });
 
-// Google sends the browser here with no login token, so this is the ONE
-// route that is not behind authenticate. Its identity comes from the signed state.
+// Relay the provider response to the browser. Only an authenticated completion can save credentials.
 router.get('/google/callback', callback);
 
 router.use(authenticate);
 
 router.get('/google/connect', requirePermission('drive:connect'), connect);
+router.post('/google/complete', requirePermission('drive:connect'), completeDriveConnection);
 router.get('/google/status', requireAnyPermission('drive:connect', 'drive:import'), status);
 router.post('/google/verify-identity', requireAnyPermission('drive:connect', 'drive:import'), verifyDriveIdentity);
 router.get('/google/folders', requirePermission('drive:import'), listFolders);

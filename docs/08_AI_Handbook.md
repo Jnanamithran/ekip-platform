@@ -42,6 +42,8 @@ indexed upload returns HTTP `200` and reuses the document. An identical
 pending upload reuses the queued job. A different upload queues a replacement
 and keeps the active source available for preview and retrieval. A failed
 replacement can be retried from the Upload page or by uploading the file again.
+Uploads submitted for review stay out of search until approval. An authorized
+reviewer other than the uploader must approve the draft.
 
 Search uses the active version from PostgreSQL before ranking text or images.
 After switching versions, the worker deletes the retired vectors, page images
@@ -180,6 +182,8 @@ before reading Qdrant. Direct and inherited grant changes save the new scope
 and a durable index operation together. A worker applies the latest grants
 to text, visual and MaxSim points. The ACL revision prevents a delayed update
 from restoring an earlier grant.
+Filename matches can boost relevant passages, but do not narrow retrieval;
+fallback searches keep the same authorized document scope.
 
 Deletion removes the PostgreSQL record and queues cleanup in the same
 transaction. Cleanup covers all three Qdrant collections, rendered pages,

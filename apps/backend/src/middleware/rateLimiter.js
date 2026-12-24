@@ -44,6 +44,14 @@ const loginAccountLimiter = makeLimiter({
   message: 'Too many failed logins for this account. Try again in 15 minutes.',
 });
 
+const mfaSetupLimiter = makeLimiter({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  keyGenerator: byUser,
+  skipSuccessfulRequests: true,
+  message: 'Too many failed MFA setup attempts. Try again in 15 minutes.',
+});
+
 // Creating organizations is public, so it is the easiest thing to spam
 const signupLimiter = makeLimiter({
   windowMs: 60 * 60 * 1000,
@@ -73,6 +81,7 @@ const bulkExtractionLimiter = rateLimit({
   legacyHeaders: false,
   keyGenerator: byUser,
   skip: (req) => {
+    if (req.route?.path === '/extract-table') return false;
     const query = typeof req.body?.query === 'string' ? req.body.query.toLowerCase() : '';
     const intent = /\b(copy|reproduce|dump|export|extract|transcribe|quote)\b/.test(query);
     const volume = /\b(entire|whole|full text|all pages|all rows|every page|all documents|everything)\b/.test(query);
@@ -100,6 +109,7 @@ const importLimiter = makeLimiter({
 module.exports = {
   loginIpLimiter,
   loginAccountLimiter,
+  mfaSetupLimiter,
   signupLimiter,
   refreshLimiter,
   queryLimiter,

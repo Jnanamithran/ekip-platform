@@ -71,7 +71,10 @@ test('PUT /answers/:id/verification verifies a cited answer and returns its revi
     review_by: `${futureDate}T23:59:59.999Z`,
     can_verify: true,
   });
-  expect(mockPrisma.aiAnswerHistory.updateMany).toHaveBeenCalledTimes(1);
+  expect(mockPrisma.aiAnswerHistory.updateMany).toHaveBeenCalledWith({
+    where: { id: 'answer-1', user_id: 'user-1', org_id: 'org-1', workspace_id: 'workspace-1', sql: null, has_answer: true },
+    data: { verified_at: expect.any(Date), verified_by: 'user-1', review_by: new Date(`${futureDate}T23:59:59.999Z`) },
+  });
   expect(mockAuditLog).toHaveBeenCalledWith(
     expect.any(Object),
     'verify',

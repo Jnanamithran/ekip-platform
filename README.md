@@ -97,7 +97,7 @@ git clone https://github.com/Jnanamithran/ekip-platform.git
 cd ekip-platform
 ```
 
-From the repository root, generate five private values for the root `.env` file. You can also use `.env.example` as a template.
+From the repository root, generate four private values for the root `.env` file. You can also use `.env.example` as a template.
 
 <details open>
 <summary>PowerShell</summary>
@@ -114,15 +114,12 @@ if (-not (Test-Path .env)) {
     $postgresPassword = -join ($bytes | ForEach-Object { $_.ToString('x2') })
     $rng.GetBytes($bytes)
     $tokenEncryptionKey = -join ($bytes | ForEach-Object { $_.ToString('x2') })
-    $rng.GetBytes($bytes)
-    $oauthStateSecret = -join ($bytes | ForEach-Object { $_.ToString('x2') })
     $rng.Dispose()
     Set-Content -Path .env -Encoding ASCII -Value @(
         "JWT_SECRET=$jwtSecret"
         "AI_SERVICE_API_KEY=$aiServiceKey"
         "POSTGRES_PASSWORD=$postgresPassword"
         "TOKEN_ENCRYPTION_KEY=$tokenEncryptionKey"
-        "OAUTH_STATE_SECRET=$oauthStateSecret"
     )
 }
 ```
@@ -138,9 +135,8 @@ if [ ! -e .env ]; then
     ai_service_key=$(openssl rand -hex 32) &&
     postgres_password=$(openssl rand -hex 32) &&
     token_encryption_key=$(openssl rand -hex 32) &&
-    oauth_state_secret=$(openssl rand -hex 32) &&
-    (umask 077; printf 'JWT_SECRET=%s\nAI_SERVICE_API_KEY=%s\nPOSTGRES_PASSWORD=%s\nTOKEN_ENCRYPTION_KEY=%s\nOAUTH_STATE_SECRET=%s\n' \
-        "$jwt_secret" "$ai_service_key" "$postgres_password" "$token_encryption_key" "$oauth_state_secret" > .env)
+    (umask 077; printf 'JWT_SECRET=%s\nAI_SERVICE_API_KEY=%s\nPOSTGRES_PASSWORD=%s\nTOKEN_ENCRYPTION_KEY=%s\n' \
+        "$jwt_secret" "$ai_service_key" "$postgres_password" "$token_encryption_key" > .env)
 fi
 ```
 

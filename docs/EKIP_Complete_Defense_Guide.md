@@ -398,7 +398,7 @@ For a native run, set the overrides in the visual service environment. In base C
 ### Four separate layers of access
 
 1. **Identity and session.** Authentication verifies the access token, then loads an active user and the current session revision. The backend resolves live object access from current database policy.
-2. **Tenant, role, and object policy.** A workspace belongs to an organization, departments belong to a workspace, and roles can be organization-wide or department-scoped. A user's current role, department scope, additional authorized departments, effective folder or document grants, and approved access requests determine eligible documents. A protected Owner has elevated workspace authority, with tenant boundaries and managed source ACL checks still applicable.
+2. **Tenant, role, and object policy.** A workspace belongs to an organization, departments belong to a workspace, and roles can be organization-wide or department-scoped. A user's current role, department scope, additional authorized departments, effective folder or document grants, and approved access requests determine eligible documents. Approved access requests grant read access only; deletion, re-indexing, and other mutations still require their own authorization. A protected Owner has elevated workspace authority, with tenant boundaries and managed source ACL checks still applicable.
 3. **Retrieval authorization.** Live Ask obtains an allowed document-ID set and index exclusions from PostgreSQL. Qdrant applies that scope to the branches before ranking. The AI service checks revisions again after retrieval and before admitting packed evidence. The Permission Simulator and Playground use an intersection with the caller's visibility.
 4. **Release authorization.** Recheck before evidence exposes text or a preview. The backend verifies context documents and access revisions at release. History, branching, shared chats, previews, copy, and trace access have their own current-scope checks. If access changes while a request runs, remaining release can fail with `409`. Text already delivered cannot be recalled.
 
@@ -453,7 +453,7 @@ The remote provider adapters define file and data limits, which include 50 MiB f
 ### Clean local setup
 
 1. Install Git and Docker with Compose v2. On Windows, use the Linux/WSL 2 engine. The first connected setup needs storage and internet access for packages, images, tokenizer and model files.
-2. Clone the project. Copy the root `.env.example` to `.env` or run the secret generator in the quickstart. Generate private `JWT_SECRET`, `AI_SERVICE_API_KEY`, `POSTGRES_PASSWORD`, `TOKEN_ENCRYPTION_KEY`, and `OAUTH_STATE_SECRET`. For a local workstation, set `EKIP_PUBLIC_BIND_ADDRESS=127.0.0.1` before starting.
+2. Clone the project. Copy the root `.env.example` to `.env` or run the secret generator in the quickstart. Generate private `JWT_SECRET`, `AI_SERVICE_API_KEY`, `POSTGRES_PASSWORD`, and `TOKEN_ENCRYPTION_KEY`. For a local workstation, set `EKIP_PUBLIC_BIND_ADDRESS=127.0.0.1` before starting.
 3. From the repository root, run the text stack and pull the needed models. The SQL pull is only needed for the default PostgreSQL query model.
 
 ```sh
@@ -487,7 +487,7 @@ docker compose --profile ai up --build -d frontend ai-service ai-service-visual
 | Item | Where it matters |
 | --- | --- |
 | `POSTGRES_PASSWORD` and `DATABASE_URL` | Access to the app database. Retaining an existing volume requires matching its configured role password |
-| `JWT_SECRET`, `AI_SERVICE_API_KEY`, `TOKEN_ENCRYPTION_KEY`, `OAUTH_STATE_SECRET` | Session integrity, internal service authentication, decrypting saved credentials, and Drive OAuth state. Handle and back them up separately. Never place them in issue reports |
+| `JWT_SECRET`, `AI_SERVICE_API_KEY`, `TOKEN_ENCRYPTION_KEY` | Session integrity, internal service authentication, and decrypting saved credentials. Handle and back them up separately. Never place them in issue reports |
 | `VITE_API_URL` | Browser-facing backend URL baked into the app build. Container-to-container URLs use Compose service names instead |
 | `FRONTEND_ORIGINS`, `FRONTEND_URL`, `TRUST_PROXY` | Gateway, browser origins, callbacks, and forwarded-IP handling. Configure HTTPS for a shared instance |
 | `LLM_MODEL`, `LLM_FALLBACK_MODEL`, `LLM_KEEP_ALIVE`, `LLM_THINKING`, `SQL_MODEL` | Local model selection and request behavior. Default keep-alive is 30 minutes. Model assets need to exist on the appropriate server |

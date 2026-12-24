@@ -28,16 +28,38 @@ function maskPersonalText(text) {
 
 const textFields = new Set([
   'answer', 'answer_summary', 'chunk_text', 'content', 'context', 'correction', 'detail', 'error', 'excerpt',
-  'expected_answer', 'filename', 'left_quote', 'message', 'name', 'prompt', 'query', 'question', 'quote',
-  'right_quote', 'section_title', 'sheet_name', 'summary', 'text', 'title', 'topic',
+  'expected_answer', 'filename', 'left_quote', 'message', 'name', 'owner', 'prompt', 'query', 'question', 'quote',
+  'right_quote', 'section_title', 'sheet_name', 'sql', 'summary', 'text', 'title', 'topic',
   'unsupported_sentences', 'value', 'warning',
 ]);
+
+function maskSqlCell(value, column) {
+  if (Array.isArray(value)) return value.map((entry) => maskSqlCell(entry, column));
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, maskSqlCell(entry, key)]));
+  }
+  const name = column.replace(/([a-z])([A-Z])/g, '$1 $2');
+  if (/(?:^|[ _-])(?:phone|mobile|telephone)(?:$|[ _-])/i.test(name) &&
+      (typeof value === 'string' || typeof value === 'number')) {
+    const candidate = String(value).trim();
+    const digits = candidate.replace(/\D/g, '').length;
+    if (/^\+?[\d(). -]+$/.test(candidate) && digits >= 7 && digits <= 15) return '[redacted phone]';
+  }
+  return maskPersonalText(value);
+}
 
 function maskPersonalPayload(value, field) {
   if (typeof value === 'string') return textFields.has(field) || field == null ? maskPersonalText(value) : value;
   if (Array.isArray(value)) return value.map((entry) => maskPersonalPayload(entry, field));
   if (!value || typeof value !== 'object' || value instanceof Date) return value;
-  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, maskPersonalPayload(entry, key)]));
+  const isSqlResult = Array.isArray(value.columns) && Array.isArray(value.rows) && typeof value.truncated === 'boolean';
+  const masked = Object.fromEntries(Object.entries(value).map(([key, entry]) => [
+    key, isSqlResult && key === 'rows' ? maskSqlCell(entry, '') : maskPersonalPayload(entry, key),
+  ]));
+  if (isSqlResult && value.chart_hint && masked.rows.some((row) => !Number.isFinite(row?.[value.chart_hint.value_column]))) {
+    masked.chart_hint = null;
+  }
+  return masked;
 }
 
 function protectDocumentResponses(req, res, next) {
