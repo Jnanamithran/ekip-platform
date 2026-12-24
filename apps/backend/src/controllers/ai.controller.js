@@ -1621,12 +1621,12 @@ async function listDrafts(req, res) {
     });
     return res.set('Cache-Control', 'no-store').json({
       next_cursor: drafts.length > 50 ? drafts[49].id : null,
-      drafts: drafts.slice(0, 50).map(({ uploaded_by, department_id, ...draft }) => ({
-        ...draft,
-        owned: uploaded_by === req.user.user_id,
-        can_decide: draft.state === 'Review' && !!reviewScope &&
-          (!reviewScope.department_id || reviewScope.department_id.in.includes(department_id)),
-      })),
+      drafts: drafts.slice(0, 50).map(({ uploaded_by, department_id, ...draft }) => {
+        const owned = uploaded_by === req.user.user_id;
+        const canDecide = draft.state === 'Review' && !!reviewScope &&
+          (!reviewScope.department_id || reviewScope.department_id.in.includes(department_id));
+        return { ...draft, owned, can_decide: canDecide, can_approve: canDecide && !owned };
+      }),
     });
   } catch (error) {
     logInternalError('[document-review] list failed', error);
@@ -1663,6 +1663,12 @@ async function transitionDraft(req, res) {
     if (action === 'approve') {
       const draft = await prisma.documentDraft.findFirst({ where });
       if (!draft?.storage_key) return res.status(404).json({ error: 'Review copy unavailable' });
+      if (draft.uploaded_by === req.user.user_id) {
+        await audit.log(req, 'document.approve', { type: 'document_draft', id: draft.id }, {
+          status: 'failed', reason: 'self_approval',
+        });
+        return res.status(403).json({ error: 'Another reviewer must approve this draft' });
+      }
       const author = await prisma.user.findUnique({ where: { id: draft.uploaded_by }, select: principalSelect });
       if (!author?.active) return res.status(409).json({ error: 'The draft author can no longer publish this document' });
       const user = principalFromUser(author);
