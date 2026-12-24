@@ -170,7 +170,7 @@ function ProviderCard({ provider, count, disabledReason, onSelect }) {
   );
 }
 
-function ConfiguredConnector({ source, offline, busy, onToggle, onRotate }) {
+function ConfiguredConnector({ source, offline, busy, onToggle, onRotate, onDelete }) {
   const provider = providers[source.kind];
   const Icon = provider?.icon || FileText;
   const unavailable = offline && source.kind !== "folder";
@@ -216,6 +216,7 @@ function ConfiguredConnector({ source, offline, busy, onToggle, onRotate }) {
         {source.can_rotate && provider?.secrets && (
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onRotate}>Replace credentials</Button>
         )}
+        <Button type="button" size="sm" variant="danger" disabled={busy} onClick={onDelete}>Delete connector</Button>
       </div>
     </Card>
   );
@@ -302,6 +303,13 @@ export default function SourceConnectors() {
   const connectorPath = (source) => "/connectors/" + encodeURIComponent(source.id);
   const viewClass = (active) => "inline-flex min-h-9 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium " +
     (active ? "bg-subtle text-content" : "text-secondary hover:bg-subtle");
+  async function removeConnector(source) {
+    const message = `Delete "${source.name}"? Future syncs and its stored connector credentials will be removed. Existing document copies will be retained. Drive copies will be hidden because their source permissions can no longer be refreshed.`;
+    if (!window.confirm(message)) return;
+    if (await submit(connectorPath(source), "DELETE", {})) {
+      setNotice(`${source.name} connector deleted; synced documents were retained.`);
+    }
+  }
 
   return (
     <section className="page-stack max-w-6xl" aria-labelledby="connector-heading">
@@ -360,7 +368,8 @@ export default function SourceConnectors() {
           {shown.map((source) => (
             <ConfiguredConnector key={source.id} source={source} offline={report.offline} busy={busy}
               onToggle={() => submit(connectorPath(source), "PATCH", { enabled: !source.enabled })}
-              onRotate={() => { setActionError(""); setRotate(source); }} />
+              onRotate={() => { setActionError(""); setRotate(source); }}
+              onDelete={() => removeConnector(source)} />
           ))}
         </div>
       )}

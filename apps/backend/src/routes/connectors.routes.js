@@ -4,6 +4,7 @@ const { authenticate, requirePermission } = require('../middleware/auth.middlewa
 const { validateAllowedRoleIds, validateDocumentDepartment } = require('../services/documentAuthorization');
 const { folderSegments } = require('../services/documentFolders');
 const { offline } = require('../services/connectorAdapters');
+const { deleteConnector } = require('../services/connectorDeletion');
 const { remoteKind, remoteCredentials, remoteScope, sealCredentials } = require('../services/remoteConnectorConfig');
 const audit = require('../utils/audit');
 
@@ -125,6 +126,17 @@ router.patch('/:id', async (req, res, next) => {
     if (!changed.count) return res.status(404).json({ error: 'Connector not found' });
     await audit.log(req, 'update', { type: 'connector', id: req.params.id }, { enabled: req.body.enabled });
     return res.json({ enabled: req.body.enabled });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.delete('/:id', async (req, res, next) => {
+  try {
+    const result = await deleteConnector(prisma, req, req.params.id);
+    if (result.status === 404) return res.status(404).json({ error: 'Connector not found' });
+    if (result.status === 409) return res.status(409).json({ error: 'Connector sync is running. Try again after it finishes.' });
+    return res.sendStatus(204);
   } catch (error) {
     return next(error);
   }

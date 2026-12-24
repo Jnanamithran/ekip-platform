@@ -196,6 +196,15 @@ document access, and encryption for stored Google OAuth tokens. These controls
 do not replace a production security review, HTTPS, centralized rate limiting,
 or operational monitoring.
 
+### Source connectors
+
+| Method and path | Purpose |
+| --- | --- |
+| `DELETE /connectors/:id` | Workspace managers can remove an idle connector and its scheduled sync state. Synced documents are retained; Drive copies are hidden because source permissions can no longer be refreshed. Returns `409` while a sync lease is active. |
+
+Deleting a connector removes its connector-specific stored credentials, but
+does not disconnect the workspace's Google OAuth integration.
+
 ## Database and migrations
 
 Prisma schema: `src/prisma/schema.prisma`
