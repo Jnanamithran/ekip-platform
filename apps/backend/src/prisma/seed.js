@@ -20,7 +20,7 @@ async function main() {
   }
   const passwordErrors = validatePassword(password);
   if (passwordErrors.length) {
-    console.error(passwordErrors.join(' '));
+    console.error('SEED_ADMIN_PASSWORD does not meet the required password policy.');
     process.exitCode = 1;
     return;
   }
