@@ -23,6 +23,7 @@ const mockPrisma = {
   $transaction: jest.fn(),
   $queryRaw: jest.fn(),
   teamAssistant: { findFirst: jest.fn() },
+  savedPrompt: { create: jest.fn() },
   refreshToken: {
     create: jest.fn(),
     findUnique: jest.fn(),
@@ -97,7 +98,20 @@ beforeEach(() => {
   mockPrisma.refreshToken.create.mockClear();
   mockPrisma.user.findUnique.mockReset();
   mockPrisma.user.update.mockReset();
+  mockPrisma.savedPrompt.create.mockReset();
 });
+
+test.each([['department', 403], ['organization', 201]])(
+  'team prompt creation checks effective workspace management for a %s role', async (scope, status) => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: {
+      ...ROLE_MANAGER, scope, department_id: 'dept-1', permissions: ['documents:search', 'workspace:manage'],
+    } }));
+    mockPrisma.savedPrompt.create.mockResolvedValue({ id: 'prompt-1', is_team: true });
+    await request(app).post('/ai/prompts').set('Authorization', 'Bearer ' + sign(payload))
+      .send({ name: 'Example', content: 'Summarize documents.', is_team: true }).expect(status);
+    expect(mockPrisma.savedPrompt.create).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
+  },
+);
 
 describe('Chat recaps', () => {
   const query = 'give me wht we have discussed in this chat';
