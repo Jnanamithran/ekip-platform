@@ -14,6 +14,7 @@ jest.mock('@prisma/client', () => ({
         update: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findFirst: jest.fn().mockResolvedValue({ id: 'document', department_id: 'department' }),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       documentRoleAccess: { deleteMany: jest.fn(), createMany: jest.fn() },
       documentIndexOperation: { upsert: jest.fn(), findUnique: jest.fn() },
