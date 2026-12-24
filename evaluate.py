@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Run the text RAG benchmark against an isolated, synthetic Qdrant collection."""
 
 import argparse
@@ -395,7 +395,8 @@ async def run_cases(pipeline, fixture, variant, k, allowed_ids, forbidden_ids, j
             ), patch.object(pipeline, "generate_answer", generate):
                 question = case["question"]
                 started = perf_counter()
-                plan = retrieval_ask.make_plan(rbac, retrieval_ask.resolve_version_filter(question), None)
+                plan = retrieval_ask.make_plan(rbac, retrieval_ask.resolve_version_filter(question),
+                                               sorted(index_scope.editions))
                 vectors = None if local_retrieve else await retrieval_ask.query_vectors(question)
                 if not head_to_head:
                     started = perf_counter()
