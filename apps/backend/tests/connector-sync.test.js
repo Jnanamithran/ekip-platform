@@ -53,7 +53,7 @@ jest.mock('../src/utils/logging', () => ({ logInternalError: jest.fn() }));
 const { adapters } = require('../src/services/connectorAdapters');
 const { ingestDocument, removeConnectorDocument } = require('../src/controllers/ai.controller');
 const { validateAllowedRoleIds, validateDocumentDepartment } = require('../src/services/documentAuthorization');
-const { nextConnectorSync } = require('../src/services/connectorSync');
+const { nextConnectorSync, syncSource } = require('../src/services/connectorSync');
 
 const failedRead = { id: 'read-failure', version: 'v2', path: 'policies/read-failure.txt' };
 const failedQueue = { id: 'queue-failure', version: 'v2', path: 'policies/queue-failure.txt' };
@@ -116,4 +116,25 @@ test('continues after individual read and queue failures and still reconciles re
   expect(mockDb.connectorFile.deleteMany).toHaveBeenCalledWith({
     where: { source_id: 'source-1', external_id: 'removed-file', document_id: 'doc-removed' },
   });
+});
+
+test('skips connector files previously deleted manually without reading or importing them', async () => {
+  const file = { id: 'external-1', version: 'new-version', path: 'policy.txt' };
+  const adapter = { discover: jest.fn().mockResolvedValue([file]), read: jest.fn() };
+  adapters.folder.mockResolvedValue(adapter);
+
+  await syncSource({
+    id: 'source-1',
+    kind: 'folder',
+    owner_id: 'owner-1',
+    org_id: 'org-1',
+    workspace_id: 'workspace-1',
+    department_id: 'department-1',
+    role_ids: ['role-1'],
+    lease_id: 'lease-1',
+  }, async () => {});
+
+  expect(adapter.read).not.toHaveBeenCalled();
+  expect(ingestDocument).not.toHaveBeenCalled();
+  expect(mockDb.connectorFile.upsert).not.toHaveBeenCalled();
 });

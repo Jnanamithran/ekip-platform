@@ -1,14 +1,15 @@
+const { createHash } = require('node:crypto');
 const { decryptToken } = require('../utils/integrationSecurity');
 const { isSqlSourceHostAllowed } = require('../utils/sqlSourceConnection');
 
-async function resolveSqlSource(prisma, user, sourceId) {
+async function resolveSqlSource(prisma, user, sourceId, { credentials = true } = {}) {
   const { org_id, workspace_id, role_id, is_owner, role_scope_review_required } = user;
   if (!is_owner && (!role_id || role_scope_review_required)) return { status: 403 };
 
   const stored = await prisma.dataSource.findFirst({
     where: { id: sourceId, workspace_id, workspace: { org_id } },
     select: {
-      host: true, port: true, database: true, user: true, encrypted_password: true,
+      host: true, port: true, database: true, user: true, ...(credentials && { encrypted_password: true }),
       authorization_mode: true, is_active: true, policy_version: true,
       ...(!is_owner && {
         table_grants: {
@@ -78,7 +79,7 @@ async function resolveSqlSource(prisma, user, sourceId) {
 
   const { host, port, database, user: username, encrypted_password } = stored;
   return {
-    connection: { host, port, database, user: username, password: decryptToken(encrypted_password) },
+    ...(credentials && { connection: { host, port, database, user: username, password: decryptToken(encrypted_password) } }),
     grants,
     authorization_mode: stored.authorization_mode,
     policy_version: stored.policy_version,
@@ -86,4 +87,44 @@ async function resolveSqlSource(prisma, user, sourceId) {
   };
 }
 
-module.exports = { resolveSqlSource };
+function sortedRecords(records) {
+  return records.map((record) => JSON.stringify(record)).sort();
+}
+
+function sqlHistoryAuthorization(user, sourceId, source) {
+  const fingerprint = createHash('sha256').update(JSON.stringify([
+    user.org_id, user.workspace_id, user.role_id, user.is_owner, user.role_scope,
+    [...new Set(user.department_ids || [user.department_id])].sort(),
+    source.authorization_mode, source.policy_version,
+    source.grants === null ? null : sortedRecords(source.grants.map(({ schema_name, table_name, columns }) =>
+      [schema_name, table_name, columns && [...columns].sort()])),
+    sortedRecords(source.row_policies.map(({ schema_name, table_name, rules }) => [
+      schema_name, table_name,
+      sortedRecords(rules.map(({ column_name, scope_type, values }) => [column_name, scope_type, [...values].sort()])),
+    ])),
+  ])).digest('hex');
+  return { source_id: sourceId, fingerprint };
+}
+
+function isSqlHistory(entry) {
+  return entry.sql != null || entry.model === '' || Boolean(entry.sql_result?.authorization);
+}
+
+async function filterSqlHistory(prisma, user, entries) {
+  const canQuery = user.is_owner || user.permissions?.includes('data:query');
+  const sources = new Map();
+  const visibility = await Promise.all(entries.map(async (entry) => {
+    if (!isSqlHistory(entry)) return true;
+    const saved = entry.sql_result?.authorization;
+    if (!canQuery || typeof saved?.source_id !== 'string' || typeof saved.fingerprint !== 'string') return false;
+    if (!sources.has(saved.source_id)) {
+      sources.set(saved.source_id, resolveSqlSource(prisma, user, saved.source_id, { credentials: false }));
+    }
+    const current = await sources.get(saved.source_id);
+    if (current.status || current.authorization_mode === 'NATIVE_RESTRICTED_SOURCE') return false;
+    return sqlHistoryAuthorization(user, saved.source_id, current).fingerprint === saved.fingerprint;
+  }));
+  return entries.filter((_entry, index) => visibility[index]);
+}
+
+module.exports = { resolveSqlSource, sqlHistoryAuthorization, filterSqlHistory, isSqlHistory };

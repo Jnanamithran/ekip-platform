@@ -141,14 +141,14 @@ for internal AI-service job callbacks):
 | `POST /ai/authorize-context` | Pre-generation PostgreSQL grant & access-version check |
 | `GET /ai/sql/sources`, `POST /ai/sql/ask` | List queryable PostgreSQL sources and run NL-to-SQL queries |
 | `POST /ai/ask/progress`, `GET /ai/ask/progress/:requestId` | Report/read answer progress |
-| `GET /ai/history`, `DELETE /ai/history` | List (optional `conversation_id`) or clear the current user's document/SQL answer history |
+| `GET /ai/history`, `DELETE /ai/history` | List (optional `conversation_id`) or clear the current user's document/SQL answer history; saved SQL results are included only while current source, table, column, and row-policy authorization still matches |
 | `POST /ai/history/:historyId/rating`, `POST /ai/history/:historyId/feedback` | Rate a document answer (`up`/`down`) or submit consented evaluation feedback |
 | `GET`, `POST /ai/conversations`, `PATCH`, `DELETE /ai/conversations/:id` | Create, list, rename, or delete saved conversation threads |
 | `POST /ai/conversations/:id/branches` | Branch a conversation from a prior turn after rechecking document access |
 | `POST /ai/conversations/:id/shares`, `DELETE .../:viewerId`, `GET /ai/shared-conversations`, `GET /ai/shared-conversations/:id` | Share conversations with workspace members and read shared turns with live permission checks |
 | `GET /ai/playground/options`, `GET /ai/playground/traces`, `GET /ai/playground/traces/:id`, `POST /ai/playground`, `POST /ai/playground/authorize-context` | Role-scoped Playground, persisted retrieval traces, and context recheck, gated by `documents:search` and `playground:run` |
 | `GET /ai/permission-simulator/options`, `POST /ai/permission-simulator` | Document eligibility and passage check, gated by `documents:search` and the caller's `permissions:simulate_users` or `permissions:simulate_roles` grant |
-| `POST /ai/ingest` | Upload a document (`202` queued job, or `200` on SHA-256 unchanged match) |
+| `POST /ai/ingest` | Upload a document (`202` queued job, `200` unchanged or access-updated match, `409` to confirm replacement when grants differ) |
 | `POST /ai/documents/:id/reindex` | Queue a durable reindex job (`202`), preserving active version until publish |
 | `GET /ai/documents/:id/versions`, `PATCH /ai/documents/:id/supersedes` | List publication editions and set **Supersedes** target |
 | `PATCH /ai/documents/:id/access` | Update document role grants and enqueue ACL-revision sync |

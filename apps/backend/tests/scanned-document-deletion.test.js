@@ -28,6 +28,7 @@ const mockDb = {
     updateMany: jest.fn().mockResolvedValue({ count: 1 }), deleteMany: jest.fn(),
   },
   documentVersion: { create: jest.fn() },
+  connectorFile: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   $queryRaw: jest.fn(),
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   aiAnswerHistory: { create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
@@ -125,7 +126,7 @@ test('deleting an indexed scan leaves search working with the remaining evidence
   mockDb.documentIngestJob.updateMany.mockResolvedValue({ count: 1 });
   mockDb.document.findFirst.mockImplementation(async ({ where }) => documents.get(where.id));
   mockDb.document.findMany.mockImplementation(async ({ where }) =>
-    where.id.in.filter((id) => documents.has(id)).map((id) => ({
+    (where.id?.in || []).filter((id) => documents.has(id)).map((id) => ({
       id,
       access_version: documents.get(id).access_version || 1,
     }))

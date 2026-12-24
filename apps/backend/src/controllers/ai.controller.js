@@ -7,7 +7,7 @@ const { PrismaClient } = require('@prisma/client');
 const audit = require('../utils/audit');
 const { logInternalError } = require('../utils/logging');
 const { canViewPersonalData, maskPersonalText, maskPersonalPayload } = require('../services/piiMasking');
-const { resolveSqlSource } = require('../services/sqlSourceAuthorization');
+const { resolveSqlSource, sqlHistoryAuthorization, filterSqlHistory } = require('../services/sqlSourceAuthorization');
 const { askSettings, AskSettingsError } = require('../services/askSettings');
 const { RECAP_MODEL, buildConversationRecap, isConversationRecap } = require('../services/conversationRecap');
 const { workspaceChatIntent, workspaceChatReply } = require('../services/workspaceConversation');
@@ -271,10 +271,11 @@ async function askSql(req, res) {
           where: { conversation_id: conversation.id, user_id: req.user.user_id },
           orderBy: { created_at: 'desc' },
           take: 3,
-          select: { question: true, answer: true, sql: true },
+          select: { question: true, answer: true, sql: true, sql_result: true, model: true },
         });
         if (Array.isArray(recentTurns) && recentTurns.length) {
-          conversationHistory = sanitizeConversationHistory(recentTurns.slice().reverse());
+          const visible = await filterSqlHistory(prisma, req.user, recentTurns);
+          conversationHistory = sanitizeConversationHistory(visible.reverse());
         }
       } catch {
         // History enrichment is best-effort for SQL follow-ups.
@@ -338,7 +339,7 @@ async function askSql(req, res) {
     return res.json(result);
   }
   if (hasSql && Number.isInteger(row_count) && row_count >= 0) {
-    await audit.log(req, 'sql.query', { type: 'data_source', id: sourceId }, { sql, row_count });
+    await audit.log(req, 'sql.query', { type: 'data_source', id: sourceId }, { row_count });
   }
 
   try {
@@ -350,12 +351,15 @@ async function askSql(req, res) {
         question: question.trim(),
         answer: typeof result.summary === 'string' ? result.summary : '',
         sql: hasSql ? sql : null,
-        sql_result: hasSql ? {
-          columns: result.columns,
-          rows: result.rows,
-          row_count: result.row_count,
-          truncated: result.truncated,
-          chart_hint: result.chart_hint,
+        sql_result: source ? {
+          authorization: sqlHistoryAuthorization(req.user, sourceId, source),
+          ...(hasSql && {
+            columns: result.columns,
+            rows: result.rows,
+            row_count: result.row_count,
+            truncated: result.truncated,
+            chart_hint: result.chart_hint,
+          }),
         } : null,
         org_id,
         workspace_id,
@@ -1118,14 +1122,37 @@ async function listAnswerHistory(req, res) {
     }
     if (org_id && workspace_id && (is_owner || permissions.includes('data:query'))) {
       answerScopes.push({ sql: { not: null }, org_id, workspace_id },
-        { sql: null, model: 'sql-chat', org_id, workspace_id });
+        { sql: null, model: { in: ['sql-chat', ''] }, org_id, workspace_id });
     }
-    const entries = await prisma.aiAnswerHistory.findMany({
+    const storedEntries = await prisma.aiAnswerHistory.findMany({
       where: { user_id, ...(conversationId && { conversation_id: conversationId }), OR: answerScopes },
       orderBy: { created_at: 'desc' },
       take: 100,
     });
-    const { visibleEntries, documentsById } = await filterAnswerHistory(prisma, req.user, entries);
+    const entries = await filterSqlHistory(prisma, req.user, storedEntries);
+    const sourcefulEntries = entries.filter(
+      (entry) => entry.sources?.length > 0 || Object.keys(entry.context_document_versions || {}).length > 0
+    );
+    const visibleSources = await getAuthorizedDocumentAccess(
+      prisma,
+      req.user,
+      sourcefulEntries.flatMap((entry) =>
+        [...(entry.sources || []).map((source) => source?.document_id), ...Object.keys(entry.context_document_versions || {})]
+      ),
+      { includeEdition: true }
+    );
+    const authorizedEditions = new Map(visibleSources.map((document) => [document.id, document.version_number]));
+    const accessRevisions = new Map(visibleSources.map((document) => [document.id, document.access_version]));
+    const visibleEntries = entries.filter((entry) => {
+      if (!Array.isArray(entry.sources)) return false;
+      const sources = entry.sources;
+      if (!Object.entries(entry.context_document_versions || {}).every(([id, version]) => accessRevisions.get(id) === version)) return false;
+      return sources.every(
+        (source) =>
+          typeof source?.document_id === 'string' &&
+          authorizedEditions.has(source.document_id)
+      );
+    });
     res.json({
       entries: visibleEntries.reverse().map((entry) => {
         const sources = Array.isArray(entry.sources) ? entry.sources : [];
@@ -1271,7 +1298,7 @@ async function activeSourceHash(document) {
   }
 }
 
-async function enqueueReindex(db, document, accessWhere, stage, replacement = {}) {
+async function enqueueReindex(db, document, accessWhere, stage, replacement = {}, roleIdsToReplace) {
   const claimed = await db.document.updateMany({
     where: {
       id: document.id,
@@ -1280,7 +1307,15 @@ async function enqueueReindex(db, document, accessWhere, stage, replacement = {}
       index_version: document.index_version,
       access_version: document.access_version,
     },
-    data: { status: 'Processing', stage, progress: 5 },
+    data: {
+      status: 'Processing',
+      stage,
+      progress: 5,
+      ...(roleIdsToReplace && {
+        access_version: { increment: 1 },
+        inherits_folder_permissions: false,
+      }),
+    },
   });
   if (!claimed.count) return false;
 
@@ -1299,6 +1334,7 @@ async function enqueueReindex(db, document, accessWhere, stage, replacement = {}
     create: { document_id: document.id, ...job },
     update: job,
   });
+  if (roleIdsToReplace) await replaceDocumentRoles(db, document.id, roleIdsToReplace);
   return true;
 }
 
@@ -1313,6 +1349,7 @@ async function ingestDocument({
   departmentId,
   folderPath,
   existingDocumentId,
+  replaceDocumentId,
   createOnly = false,
   canvasPage,
   requireReview = false,
@@ -1324,6 +1361,11 @@ async function ingestDocument({
     return { status: department.status, body: { error: department.error } };
   }
   const targetDepartmentId = department.departmentId;
+  if (replaceDocumentId !== undefined &&
+      (typeof replaceDocumentId !== 'string' ||
+       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(replaceDocumentId))) {
+    return { status: 400, body: { error: 'replace_document_id must be a document ID' } };
+  }
   const access = await validateAllowedRoleIds(
     prisma,
     allowedRoleIds,
@@ -1387,13 +1429,14 @@ async function ingestDocument({
       const scope = {
         department_id: targetDepartmentId, folder_id: folder.folderId, uploaded_by: user.user_id, filename,
       };
-      // Coordinate concurrent uploads to the same location and grants across backend replicas.
-      const lockKey = JSON.stringify([scope, effectiveRoleIds]);
+      // Coordinate competing replacement decisions for the same location across backend replicas.
+      const lockKey = JSON.stringify(scope);
       await db.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`;
       const accessWhere = {
         ...documentAccessWhere(user, { ignoreSourceAcl: true }),
         source_acl_source_id: sourceAcl?.sourceId || null,
       };
+      const replacementTargetId = replaceDocumentId || approval?.base_document_id;
       let reviewedDraft;
       if (approval) {
         const [row] = await db.$queryRaw `SELECT * FROM "DocumentDraft" WHERE id = ${approval.id}
@@ -1414,7 +1457,9 @@ async function ingestDocument({
               approved_document_id: result.document.id,
             },
           });
-          if (result.disposition === 'unchanged') result.discardedDraftSource = storageKey;
+          if (['unchanged', 'access_updated'].includes(result.disposition)) {
+            result.discardedDraftSource = storageKey;
+          }
         }
         return result;
       }
@@ -1422,15 +1467,46 @@ async function ingestDocument({
         where: {
           ...accessWhere,
           ...scope,
-          ...(existingDocumentId && { id: existingDocumentId }),
-          allowed_roles: { every: { role_id: { in: effectiveRoleIds } } },
-          AND: effectiveRoleIds.map((role_id) => ({ allowed_roles: { some: { role_id } } })),
+          ...(replacementTargetId && { id: replacementTargetId }),
+          ...(!replacementTargetId && {
+            allowed_roles: { every: { role_id: { in: effectiveRoleIds } } },
+            AND: effectiveRoleIds.map((role_id) => ({ allowed_roles: { some: { role_id } } })),
+          }),
         },
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-        include: { ingestion_job: true },
+        include: { ingestion_job: true, allowed_roles: { select: { role_id: true } } },
       });
       if (createOnly && existing) return { error: 'A document with this page identifier already exists', status: 409 };
+      if (replacementTargetId && !existing) {
+        return { error: 'The selected replacement document is unavailable in this location', status: 409 };
+      }
       if (existingDocumentId && !existing) return { error: 'Page access changed. Refresh before publishing.', status: 409 };
+      if (!replacementTargetId && !existingDocumentId && !createOnly) {
+        const candidates = await db.document.findMany({
+          where: { ...accessWhere, ...scope },
+          select: { id: true },
+          orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+          take: 2,
+        });
+        if (candidates.length > 1) {
+          return {
+            error: 'Multiple matching documents exist. Resolve the duplicate documents before replacing one.',
+            status: 409,
+            code: 'DOCUMENT_REPLACEMENT_AMBIGUOUS',
+          };
+        }
+        if (!existing && candidates.length === 1) {
+          return {
+            error: 'A matching document already exists with different role grants. Confirm replacement to update its permissions.',
+            status: 409,
+            code: 'DOCUMENT_REPLACEMENT_CONFIRMATION_REQUIRED',
+            document_id: candidates[0].id,
+          };
+        }
+      }
+      const existingRoleIds = (existing?.allowed_roles || []).map(({ role_id }) => role_id).sort();
+      const rolesChanged = Boolean(replacementTargetId) &&
+        JSON.stringify(existingRoleIds) !== JSON.stringify(effectiveRoleIds);
       if (requireReview) {
         await saveSource();
         const draft = await db.documentDraft.create({
@@ -1453,9 +1529,35 @@ async function ingestDocument({
         const published = existing.status === 'Indexed' || job?.previous_status === 'Indexed';
         const activeHash = await activeSourceHash(existing);
         if (published && activeHash === hash) {
+          if (rolesChanged) {
+            const changed = await db.document.updateMany({
+              where: {
+                id: existing.id, ...accessWhere, access_version: existing.access_version,
+                status: { not: 'Processing' },
+              },
+              data: {
+                access_version: { increment: 1 },
+                inherits_folder_permissions: false,
+              },
+            });
+            if (!changed.count) return { conflict: true };
+            await replaceDocumentRoles(db, existing.id, effectiveRoleIds);
+            await queueDocumentIndexOperation(db, documentIndexScopeKey(user, existing.id), 'Access');
+            return markApproved(await linkCanvas({
+              document: {
+                ...existing,
+                access_version: existing.access_version + 1,
+                inherits_folder_permissions: false,
+              },
+              disposition: 'access_updated',
+              permissionsChanged: true,
+              updatedRoleIds: effectiveRoleIds,
+            }));
+          }
           return markApproved(await linkCanvas({ document: existing, disposition: 'unchanged' }));
         }
         if (existing.status === 'Processing') {
+          if (rolesChanged) return { conflict: true };
           if (job && hash === (job.replacement_sha256 || activeHash)) {
             return linkCanvas({ document: existing, disposition: 'already_queued' });
           }
@@ -1465,12 +1567,16 @@ async function ingestDocument({
         const queued = await enqueueReindex(db, existing, accessWhere, stage, {
           replacement_storage_key: storageKey,
           replacement_sha256: hash,
-        });
+        }, rolesChanged ? effectiveRoleIds : undefined);
         if (!queued) return { conflict: true };
         await saveSource();
         return markApproved(await linkCanvas({
-          document: { ...existing, status: 'Processing', stage, progress: 5 },
+          document: {
+            ...existing, status: 'Processing', stage, progress: 5,
+            ...(rolesChanged && { access_version: existing.access_version + 1 }),
+          },
           disposition: published ? 'replacement_queued' : 'queued',
+          ...(rolesChanged && { permissionsChanged: true, updatedRoleIds: effectiveRoleIds }),
           discardedSource: job?.replacement_storage_key,
         }));
       }
@@ -1503,7 +1609,16 @@ async function ingestDocument({
       await audit.log(auditRequest, 'document.draft', { type: 'document_draft', id: result.draft.id });
       return { status: 201, body: { draft_id: result.draft.id, filename, disposition: 'draft_saved', status: 'Draft' } };
     }
-    if (result.error) return { status: result.status, body: { error: result.error } };
+    if (result.error) {
+      return {
+        status: result.status,
+        body: {
+          error: result.error,
+          ...(result.code && { code: result.code }),
+          ...(result.document_id && { document_id: result.document_id }),
+        },
+      };
+    }
     if (result.conflict) {
       return { status: 409, body: { error: 'A version is already queued for this document. Retry after indexing finishes.' } };
     }
@@ -1513,11 +1628,20 @@ async function ingestDocument({
       });
     }
     const { document, disposition } = result;
+    let accessSyncPending = false;
+    if (result.permissionsChanged) {
+      await audit.log(auditRequest, 'document.access.update', { type: 'document', id: document.id }, {
+        allowed_role_ids: result.updatedRoleIds,
+      });
+    }
+    if (disposition === 'access_updated') {
+      accessSyncPending = !await syncDocumentIndex(documentIndexScopeKey(user, document.id));
+    }
     if (disposition === 'queued' || disposition === 'replacement_queued') {
       await audit.log(auditRequest, 'document.upload', { type: 'document', id: document.id });
     }
     return {
-      status: disposition === 'unchanged' ? 200 : 202,
+      status: disposition === 'unchanged' || (disposition === 'access_updated' && !accessSyncPending) ? 200 : 202,
       body: {
         document_id: document.id,
         filename,
@@ -1526,6 +1650,8 @@ async function ingestDocument({
         stage: document.stage,
         progress: document.progress,
         preview_available: Boolean(DOCUMENT_MIME_TYPES[fileType]),
+        ...(result.permissionsChanged && { permissions_changed: true }),
+        ...(accessSyncPending && { index_sync_pending: true }),
         ...(result.page && { page: result.page }),
       },
     };
@@ -1573,6 +1699,7 @@ async function ingest(req, res) {
   const departmentId = typeof req.body.department_id === 'string' && req.body.department_id.trim()
     ? req.body.department_id.trim()
     : undefined;
+  const replaceDocumentId = req.body.replace_document_id;
 
   const { status, body } = await ingestDocument({
     user: req.user,
@@ -1582,6 +1709,7 @@ async function ingest(req, res) {
     allowedRoleIds,
     departmentId,
     folderPath: req.body.folder_path,
+    ...(replaceDocumentId !== undefined && { replaceDocumentId }),
     ...(req.body.require_review === 'true' && { requireReview: true }),
   });
   res.status(status).json(body);
@@ -1990,6 +2118,10 @@ async function deleteDocumentFolder(req, res) {
         if (removed.count !== documents.length) {
           throw Object.assign(new Error('Folder contents changed. Refresh and try again.'), { status: 409 });
         }
+        await db.connectorFile.updateMany({
+          where: { document_id: { in: documents.map(({ id }) => id) } },
+          data: { suppressed: true },
+        });
         for (const document of documents) {
           await queueDocumentIndexOperation(db, documentIndexScopeKey(user, document.id), 'Delete',
             documentStorageKeys(document));
@@ -2895,6 +3027,10 @@ async function deleteDocument(req, res) {
           where: { id, ...access, access_version: document.access_version, status: { not: 'Processing' } },
         });
         if (!removed.count) return false;
+        await db.connectorFile.updateMany({
+          where: { document_id: id },
+          data: { suppressed: true },
+        });
         await queueDocumentIndexOperation(db, scope, 'Delete', storageKeys);
         return true;
       });

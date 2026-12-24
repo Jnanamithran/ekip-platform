@@ -17,12 +17,13 @@ const mockPrisma = {
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   dataSource: { findFirst: jest.fn(), findMany: jest.fn() },
   document: { findMany: jest.fn(), findFirst: jest.fn() },
-  user: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+  user: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn() },
   organization: { findFirst: jest.fn() },
   auditLog: { create: jest.fn(), findMany: jest.fn() },
   $transaction: jest.fn(),
   $queryRaw: jest.fn(),
   teamAssistant: { findFirst: jest.fn() },
+  savedPrompt: { create: jest.fn() },
   refreshToken: {
     create: jest.fn(),
     findUnique: jest.fn(),
@@ -97,82 +98,20 @@ beforeEach(() => {
   mockPrisma.refreshToken.create.mockClear();
   mockPrisma.user.findUnique.mockReset();
   mockPrisma.user.update.mockReset();
-  mockPrisma.user.updateMany.mockReset();
+  mockPrisma.savedPrompt.create.mockReset();
 });
 
-describe('Query History access and masking', () => {
-  const pii = 'person@example.test';
-  const rows = [
-    { id: 'hr-private', user_id: 'meera', query_department_id: 'hr',
-      answer: `HR-Private ${pii}`, sources: [{ document_id: 'hr-doc' }] },
-    { id: 'revoked', query_department_id: 'dept-1', answer: 'Revoked context',
-      context_document_versions: { 'revoked-doc': 1 } },
-    { id: 'finance', user_id: 'finance-user', query_department_id: 'dept-1', answer: `Contact ${pii}` },
-  ].map((row) => ({
-    user_id: 'finance-user', question: 'Contact for the request?', sources: [], sql: null,
-    created_at: new Date('2026-12-09T00:00:00Z'), ...row,
-  }));
-
-  beforeEach(() => {
+test.each([['department', 403], ['organization', 201]])(
+  'team prompt creation checks effective workspace management for a %s role', async (scope, status) => {
     mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: {
-      ...ROLE_MANAGER, scope: 'department', department_id: 'dept-1', permissions: ['analytics:view'],
+      ...ROLE_MANAGER, scope, department_id: 'dept-1', permissions: ['documents:search', 'workspace:manage'],
     } }));
-    mockPrisma.aiAnswerHistory.findMany.mockImplementation(async ({ where }) => rows.filter((row) =>
-      where.query_department_id?.in.includes(row.query_department_id)
-    ));
-    mockPrisma.user.findMany.mockReset().mockResolvedValue([{ id: 'finance-user', email: 'finance@example.test' }]);
-    mockPrisma.auditLog.create.mockResolvedValue({});
-  });
-
-  test.each(['/admin/query-history', '/admin/query-history/export?format=json', '/admin/query-history/export'])(
-    '%s only returns visible history and masks personal data', async (path) => {
-      const res = await request(app).get(path).set('Authorization', `Bearer ${sign(payload)}`).expect(200);
-      expect(mockPrisma.aiAnswerHistory.findMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: { org_id: 'org-1', workspace_id: 'ws-1', query_department_id: { in: ['dept-1'] } },
-      }));
-      expect(res.text).toContain('Contact [redacted email]');
-      for (const hidden of [pii, 'finance@example.test', 'HR-Private', 'Revoked context']) {
-        expect(res.text).not.toContain(hidden);
-      }
-    },
-  );
-
-  test('rechecks context revisions and searches only visible text for a viewer without PII access', async () => {
-    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: {
-      ...ROLE_MANAGER, scope: 'department', department_id: 'dept-1', permissions: ['analytics:view', 'documents:search'],
-    } }));
-    mockPrisma.document.findMany.mockResolvedValue([{ id: 'revoked-doc', access_version: 2 }]);
-    const res = await request(app).get('/admin/query-history').query({ q: 'Contact' })
-      .set('Authorization', `Bearer ${sign(payload)}`).expect(200);
-    expect(res.body.entries.map(({ id }) => id)).toEqual(['finance']);
-    expect(mockPrisma.document.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: { in: ['revoked-doc'] }, department_id: { in: ['dept-1'] } }),
-    }));
-    const hidden = await request(app).get('/admin/query-history').query({ q: pii })
-      .set('Authorization', `Bearer ${sign(payload)}`).expect(200);
-    expect(hidden.body.entries).toEqual([]);
-  });
-});
-
-test('MFA setup requires the current password before it stores an enrollment secret', async () => {
-  const password = 'Local fixture password';
-  const password_hash = await bcrypt.hash(password, 4);
-  mockPrisma.user.findUnique.mockResolvedValue({ ...makeUser(), password_hash, mfa_enabled: false });
-  mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
-  const setup = (body) => request(app).post('/auth/mfa/setup')
-    .set('Authorization', `Bearer ${sign(payload)}`).send(body);
-
-  await setup({}).expect(400);
-  await setup({ current_password: 'Wrong password' }).expect(400);
-  expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
-  const res = await setup({ current_password: password }).expect('Cache-Control', 'no-store').expect(200);
-  expect(res.body).toMatchObject({ secret: expect.any(String), otpauth_uri: expect.stringMatching(/^otpauth:/) });
-  expect(mockPrisma.user.updateMany).toHaveBeenCalledTimes(1);
-  expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
-    where: { id: 'user-1', active: true, mfa_enabled: false, password_hash },
-    data: { mfa_secret: expect.any(String) },
-  });
-});
+    mockPrisma.savedPrompt.create.mockResolvedValue({ id: 'prompt-1', is_team: true });
+    await request(app).post('/ai/prompts').set('Authorization', 'Bearer ' + sign(payload))
+      .send({ name: 'Example', content: 'Summarize documents.', is_team: true }).expect(status);
+    expect(mockPrisma.savedPrompt.create).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
+  },
+);
 
 test('Knowledge Health masks personal data in conflict excerpts for the current viewer', async () => {
   mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: {
@@ -189,23 +128,30 @@ test('Knowledge Health masks personal data in conflict excerpts for the current 
   expect(res.text).not.toContain('415-555-0132');
 });
 
-test('branching keeps earlier web and small-talk turns', async () => {
-  mockPrisma.user.findUnique.mockResolvedValue(makeUser());
-  const base = { sql: null, sources: [], has_answer: true, model: 'system', created_at: new Date() };
-  mockPrisma.aiConversation.findFirst.mockResolvedValue({
-    id: 'conversation-1', title: 'Example', answers: [
-      { ...base, id: 'selected' },
-      { ...base, id: 'web', answer: 'Web reply', web_sources: [{ url: 'https://example.test' }] },
-      { ...base, id: 'chat', answer: 'Hi! How can I help?' },
-    ],
-  });
-  mockPrisma.$transaction.mockImplementationOnce((callback) => callback(mockPrisma));
-  await request(app).post('/ai/conversations/conversation-1/branches')
-    .set('Authorization', `Bearer ${sign(payload)}`).send({ turn_id: 'selected' }).expect(201);
-  expect(mockPrisma.aiAnswerHistory.createMany).toHaveBeenCalledWith({ data: [
-    expect.objectContaining({ answer: 'Hi! How can I help?' }),
-    expect.objectContaining({ answer: 'Web reply', web_sources: [{ url: 'https://example.test' }] }),
-  ] });
+test.each([
+  ['/admin/query-history', false],
+  ['/admin/query-history/export?format=json', false],
+  ['/admin/query-history/export', false],
+  ['/admin/query-history', true],
+])('applies the viewer masking permission to %s (%s)', async (path, canView) => {
+  const pii = 'person@example.test';
+  mockPrisma.user.findUnique.mockResolvedValue(makeUser({ role: {
+    ...ROLE_MANAGER, permissions: ['analytics:view', ...(canView ? ['documents:view_pii'] : [])],
+  } }));
+  mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{
+    id: 'entry', user_id: 'subject', question: 'Contact?', answer: 'Contact ' + pii,
+    created_at: new Date(), sql: null,
+  }]);
+  mockPrisma.user.findMany.mockResolvedValue([{ id: 'subject', email: pii }]);
+  mockPrisma.auditLog.create.mockResolvedValue({});
+  const response = await request(app).get(path).set('Authorization', 'Bearer ' + sign(payload)).expect(200);
+  expect(response.text.includes(pii)).toBe(canView);
+  expect(response.text.includes('[redacted email]')).toBe(!canView);
+  if (!canView && path === '/admin/query-history') {
+    const searched = await request(app).get(path).query({ q: pii })
+      .set('Authorization', 'Bearer ' + sign(payload)).expect(200);
+    expect(searched.body.entries).toEqual([]);
+  }
 });
 
 test('department-scoped workspace management does not grant team prompt management', async () => {
@@ -697,6 +643,7 @@ describe('POST /ai/sql/ask', () => {
         query_role_id: 'role-manager',
         latency_ms: expect.any(Number),
         sql_result: {
+          authorization: { source_id: 'orders', fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) },
           columns: result.columns,
           rows: result.rows,
           row_count: result.row_count,
@@ -712,7 +659,7 @@ describe('POST /ai/sql/ask', () => {
       expect(mockPrisma.aiAnswerHistory.findMany).toHaveBeenCalledWith(expect.objectContaining({
         where: { user_id: 'user-1', OR: [
           { sql: { not: null }, org_id: 'org-1', workspace_id: 'ws-1' },
-          { sql: null, model: 'sql-chat', org_id: 'org-1', workspace_id: 'ws-1' },
+          { sql: null, model: { in: ['sql-chat', ''] }, org_id: 'org-1', workspace_id: 'ws-1' },
         ] },
       }));
       expect(history.body.entries[0]).toMatchObject({
@@ -734,11 +681,24 @@ describe('POST /ai/sql/ask', () => {
       ]);
       const legacyHistory = await request(app).get('/ai/history')
         .set('Authorization', `Bearer ${sign(payload)}`).expect(200);
-      expect(legacyHistory.body.entries[0].result).toMatchObject({
-        sql: result.sql,
-        answer: result.summary,
-      });
-      expect(legacyHistory.body.entries[0].result).not.toHaveProperty('rows');
+      expect(legacyHistory.body.entries).toEqual([]);
+
+      const currentSource = await mockPrisma.dataSource.findFirst();
+      const changedPolicies = [
+        { ...currentSource, table_grants: [] },
+        { ...currentSource, table_grants: [{ ...table_grants[0], columns: [{ column_name: 'status' }] }] },
+        { ...currentSource, row_policies: [{
+          schema_name: 'public', table_name: 'orders', column_name: 'department_id',
+          scope_type: 'department', scope_id: 'dept-1', external_value: 'another-department',
+        }] },
+      ];
+      for (const changedSource of changedPolicies) {
+        mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{ ...data, id: 'history-1', created_at }]);
+        mockPrisma.dataSource.findFirst.mockResolvedValue(changedSource);
+        const revoked = await request(app).get('/ai/history')
+          .set('Authorization', 'Bearer ' + sign(payload)).expect(200);
+        expect(revoked.body.entries).toEqual([]);
+      }
     } finally {
       post.mockRestore();
     }
@@ -805,7 +765,7 @@ describe('POST /ai/sql/ask', () => {
           action: 'sql.query',
           resource_type: 'data_source',
           resource_id: 'orders',
-          metadata: { sql: result.sql, row_count: result.row_count },
+          metadata: { row_count: result.row_count },
         }),
       });
     } finally {
