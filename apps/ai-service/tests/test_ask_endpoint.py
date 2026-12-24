@@ -737,6 +737,69 @@ def test_ask_streams_pipeline_stages_and_returns_cited_evidence(monkeypatch, stu
         assert events[-1][1]['sources'] == []
 
 
+@pytest.mark.parametrize(("use_fallback", "policy_score", "selected"), [
+    (False, -6.1, ["handbook"]),
+    (True, -6.1, ["handbook"]),
+    (False, 2.8, ["policy", "handbook"]),
+])
+def test_filename_match_boosts_relevant_passages_without_restricting_scope(
+    monkeypatch, use_fallback, policy_score, selected,
+):
+    service_key = "filename-test-service-key-long-enough"
+    monkeypatch.setattr(main, "AI_SERVICE_API_KEY", service_key)
+    scope = main.IndexScope(
+        exclude=[], revisions={"policy": 1, "handbook": 1},
+        filenames={
+            "policy": "leave-policy.pdf",
+            "handbook": "employee-handbook.pdf",
+            "outside": "leave-policy-copy.pdf",
+        },
+    )
+    candidates = [
+        RetrievedChunk(chunk_id="policy-passage", document_id="policy", filename="leave-policy.pdf",
+                       page_num=1, text="Submit the leave form on the portal.", score=policy_score),
+        RetrievedChunk(chunk_id="handbook-passage", document_id="handbook", filename="employee-handbook.pdf",
+                       page_num=1, text="Probation staff get 6 leave days.", score=3),
+    ]
+    authorizations = AsyncMock(side_effect=lambda _token, ids: {
+        doc_id: scope.revisions[doc_id] for doc_id in ids if doc_id in scope.revisions
+    })
+    monkeypatch.setattr(main, "authorize_document_context", authorizations)
+    monkeypatch.setattr(main, "load_index_scope", AsyncMock(return_value=scope))
+    monkeypatch.setattr(main, "query_vectors", AsyncMock(return_value=None))
+    monkeypatch.setattr(main, "VISUAL_ENABLED", False)
+    monkeypatch.setattr(main, "make_plan", lambda _rbac, _intent, ids: main.Plan(ids, ["latest"], "latest", False))
+    monkeypatch.setattr(main, "rewrite_query", lambda query: query)
+
+    async def search(_query, _rbac, plan, _vectors):
+        eligible = candidates[:1] if use_fallback and plan.filters == ["latest"] else candidates
+        assert "outside" not in plan.ids
+        return [row for row in eligible if row.document_id in plan.ids]
+
+    def generate(query, chunks, **kwargs):
+        assert [row.document_id for row in chunks] == selected
+        index = [row.document_id for row in chunks].index("handbook") + 1
+        return SimpleNamespace(
+            answer=f"Probation staff get 6 leave days. [S{index}]", context_chunks=chunks, model="test-model",
+        )
+
+    monkeypatch.setattr(main, "search", search)
+    monkeypatch.setattr(main, "pack_context", lambda _rbac, chunks, _query: chunks)
+    monkeypatch.setattr(main, "rerank", lambda query, chunks, top_n: sorted(chunks, key=lambda c: -c.score))
+    monkeypatch.setattr(main, "generate_answer", generate)
+    response = TestClient(main.app, headers={"x-ekip-service-key": service_key}).post("/ask", json={
+        "query": "What does the leave policy say about probation?",
+        "rbac": {"org_id": "org", "workspace_id": "workspace", "department_id": "dept", "role_id": "viewer"},
+        "token": "caller",
+        "request_id": "filename-relevance",
+    })
+
+    assert response.status_code == 200, response.text
+    assert response.json()["has_answer"]
+    assert response.json()["sources"][0]["document_id"] == "handbook"
+    assert response.json()["context_document_versions"] == dict.fromkeys(selected, 1)
+
+
 def test_assistant_ask_intersects_source_scope_before_retrieval(monkeypatch, sql_ask_client):
     workspace_answer = AsyncMock()
     monkeypatch.setattr(main, 'answer_request', workspace_answer)

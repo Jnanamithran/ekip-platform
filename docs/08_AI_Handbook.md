@@ -180,6 +180,8 @@ before reading Qdrant. Direct and inherited grant changes save the new scope
 and a durable index operation together. A worker applies the latest grants
 to text, visual and MaxSim points. The ACL revision prevents a delayed update
 from restoring an earlier grant.
+Filename matches can boost relevant passages, but do not narrow retrieval;
+fallback searches keep the same authorized document scope.
 
 Deletion removes the PostgreSQL record and queues cleanup in the same
 transaction. Cleanup covers all three Qdrant collections, rendered pages,
