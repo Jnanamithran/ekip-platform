@@ -1,6 +1,10 @@
 const { PrismaClient } = require('@prisma/client');
 const { encryptToken } = require('../utils/integrationSecurity');
 const { documentAccessWhere } = require('../services/documentAuthorization');
+const { filterAnswerHistory } = require('../services/answerHistoryAccess');
+const { canViewPersonalData, maskPersonalPayload } = require('../services/piiMasking');
+const { manageableDepartmentIds } = require('../services/userPrincipal');
+const { workspaceChatIntent } = require('../services/workspaceConversation');
 const audit = require('../utils/audit');
 const { logInternalError } = require('../utils/logging');
 
@@ -54,22 +58,16 @@ function safeTokenEncrypt(raw) {
 // ─── Query History ──────────────────────────────────────────────────────────
 
 function buildQueryHistoryWhere(req) {
+  const departmentIds = manageableDepartmentIds(req.user);
   const where = {
     org_id: req.user.org_id,
     workspace_id: req.user.workspace_id,
+    ...(departmentIds && { query_department_id: { in: departmentIds } }),
   };
   const feedback = String(req.query.feedback || 'any').toLowerCase();
   if (feedback === 'positive' || feedback === 'up') where.rating = 'up';
   else if (feedback === 'negative' || feedback === 'down') where.rating = 'down';
   else if (feedback === 'none') where.rating = null;
-
-  const q = cleanString(req.query.q, 200);
-  if (q) {
-    where.OR = [
-      { question: { contains: q, mode: 'insensitive' } },
-      { answer: { contains: q, mode: 'insensitive' } },
-    ];
-  }
 
   const createdAt = {};
   if (req.query.from) {
@@ -87,40 +85,81 @@ function buildQueryHistoryWhere(req) {
   return where;
 }
 
-async function listQueryHistory(req, res) {
-  try {
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
-    const where = buildQueryHistoryWhere(req);
+async function loadQueryHistory(req, limit, includeConflict = false) {
+  const where = buildQueryHistoryWhere(req);
+  const raw = canViewPersonalData(req.user);
+  const q = cleanString(req.query.q, 200);
+  if (raw && q) {
+    where.OR = [
+      { question: { contains: q, mode: 'insensitive' } },
+      { answer: { contains: q, mode: 'insensitive' } },
+    ];
+  }
+  const maskedSearch = raw ? '' : q.toLowerCase();
+  const entries = [];
+  const take = Math.max(100, limit);
+  let cursor;
+  while (entries.length < limit) {
     const rows = await prisma.aiAnswerHistory.findMany({
       where,
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-      take: limit,
+      take,
+      ...(cursor && { cursor: { id: cursor }, skip: 1 }),
       select: {
         id: true,
         user_id: true,
         question: true,
         answer: true,
+        sources: true,
+        context_document_versions: true,
         rating: true,
         has_answer: true,
-        conflict: true,
+        ...(includeConflict && { conflict: true }),
         model: true,
         latency_ms: true,
         sql: true,
         created_at: true,
       },
     });
-    const userIds = [...new Set(rows.map((r) => r.user_id).filter(Boolean))];
-    const users = userIds.length
-      ? await prisma.user.findMany({
-        where: { id: { in: userIds }, department: { workspace: { org_id: req.user.org_id } } },
-        select: { id: true, email: true, role: { select: { name: true } } },
-      })
-      : [];
+    // Older document listings lack the access revisions needed to share them.
+    const trackable = rows.filter((row) => row.model !== 'system' || row.context_document_versions ||
+      workspaceChatIntent(row.question));
+    const { visibleEntries } = await filterAnswerHistory(prisma, req.user, trackable);
+    for (const { sources: _sources, context_document_versions: _contextVersions, ...row } of visibleEntries) {
+      const entry = raw ? row : maskPersonalPayload(row);
+      if (!maskedSearch || [entry.question, entry.answer].some((value) => value.toLowerCase().includes(maskedSearch))) {
+        entries.push(entry);
+      }
+    }
+    if (rows.length < take) break;
+    cursor = rows[rows.length - 1].id;
+  }
+  return entries.slice(0, limit);
+}
+
+function queryHistoryUsers(req, rows) {
+  const userIds = [...new Set(rows.map((row) => row.user_id).filter(Boolean))];
+  if (!userIds.length) return [];
+  return prisma.user.findMany({
+    where: { id: { in: userIds }, department: { workspace: { org_id: req.user.org_id } } },
+    select: { id: true, email: true, role: { select: { name: true } } },
+  });
+}
+
+function queryHistoryEmail(req, email) {
+  return canViewPersonalData(req.user) ? email : maskPersonalPayload(email);
+}
+
+async function listQueryHistory(req, res) {
+  try {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+    const rows = await loadQueryHistory(req, limit, true);
+    const users = await queryHistoryUsers(req, rows);
     const userMap = new Map(users.map((u) => [u.id, u]));
     return res.set('Cache-Control', 'private, no-store').json({
       entries: rows.map((row) => ({
         ...row,
-        user_email: userMap.get(row.user_id)?.email || 'Unknown',
+        user_email: queryHistoryEmail(req, userMap.get(row.user_id)?.email || 'Unknown'),
         role_name: userMap.get(row.user_id)?.role?.name || null,
         mode: row.sql ? 'SQL' : 'Search',
       })),
@@ -132,32 +171,9 @@ async function listQueryHistory(req, res) {
 
 async function exportQueryHistory(req, res) {
   try {
-    const where = buildQueryHistoryWhere(req);
-    const rows = await prisma.aiAnswerHistory.findMany({
-      where,
-      orderBy: [{ created_at: 'desc' }],
-      take: 1000,
-      select: {
-        id: true,
-        user_id: true,
-        question: true,
-        answer: true,
-        rating: true,
-        has_answer: true,
-        model: true,
-        latency_ms: true,
-        sql: true,
-        created_at: true,
-      },
-    });
-    const userIds = [...new Set(rows.map((r) => r.user_id).filter(Boolean))];
-    const users = userIds.length
-      ? await prisma.user.findMany({
-        where: { id: { in: userIds }, department: { workspace: { org_id: req.user.org_id } } },
-        select: { id: true, email: true },
-      })
-      : [];
-    const userMap = new Map(users.map((u) => [u.id, u.email]));
+    const rows = await loadQueryHistory(req, 1000);
+    const users = await queryHistoryUsers(req, rows);
+    const userMap = new Map(users.map((u) => [u.id, queryHistoryEmail(req, u.email)]));
     await audit.log(req, 'query_history.export', { type: 'query_history' }, { count: rows.length });
     if (String(req.query.format || 'csv').toLowerCase() === 'json') {
       return res

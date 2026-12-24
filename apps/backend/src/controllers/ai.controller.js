@@ -14,6 +14,7 @@ const { workspaceChatIntent, workspaceChatReply } = require('../services/workspa
 const { resolveForAsk } = require('./teamAssistants.controller');
 const { resolveDocumentFolder, lockDocumentFolders } = require('../services/documentFolders');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
+const { filterAnswerHistory } = require('../services/answerHistoryAccess');
 const { transitions, matchesDraftBase } = require('../services/documentApproval');
 const { currentLease, runDocumentJob } = require('../services/documentIngestQueue');
 const {
@@ -668,6 +669,8 @@ async function ask(req, res) {
         const docs = await prisma.document.findMany({
           where: { ...documentAccessWhere(req.user), status: 'Indexed' },
           select: {
+            id: true,
+            access_version: true,
             filename: true,
             version_number: true,
             department: { select: { name: true } },
@@ -675,6 +678,7 @@ async function ask(req, res) {
           orderBy: [{ department: { name: 'asc' } }, { filename: 'asc' }],
           take: 100,
         });
+        contextVersions = Object.fromEntries(docs.map(({ id, access_version }) => [id, access_version]));
         if (!docs.length) {
           answerText = 'You do not currently have access to any indexed documents.';
         } else {
@@ -698,7 +702,9 @@ async function ask(req, res) {
           sources: [],
           has_answer: true,
           model: recap ? RECAP_MODEL : 'system',
-          ...(recap && { context_document_versions: contextVersions }),
+          ...(contextVersions && { context_document_versions: contextVersions }),
+          query_role_id: req.user.role_id,
+          query_department_id: req.user.department_id,
           latency_ms: latency,
         },
         select: { id: true },
@@ -1102,29 +1108,7 @@ async function listAnswerHistory(req, res) {
       orderBy: { created_at: 'desc' },
       take: 100,
     });
-    const sourcefulEntries = entries.filter(
-      (entry) => entry.sources?.length > 0 || Object.keys(entry.context_document_versions || {}).length > 0
-    );
-    const visibleSources = await getAuthorizedDocumentAccess(
-      prisma,
-      req.user,
-      sourcefulEntries.flatMap((entry) =>
-        [...(entry.sources || []).map((source) => source?.document_id), ...Object.keys(entry.context_document_versions || {})]
-      ),
-      { includeEdition: true }
-    );
-    const authorizedEditions = new Map(visibleSources.map((document) => [document.id, document.version_number]));
-    const accessRevisions = new Map(visibleSources.map((document) => [document.id, document.access_version]));
-    const visibleEntries = entries.filter((entry) => {
-      if (!Array.isArray(entry.sources)) return false;
-      const sources = entry.sources;
-      if (!Object.entries(entry.context_document_versions || {}).every(([id, version]) => accessRevisions.get(id) === version)) return false;
-      return sources.every(
-        (source) =>
-          typeof source?.document_id === 'string' &&
-          authorizedEditions.has(source.document_id)
-      );
-    });
+    const { visibleEntries, documentsById } = await filterAnswerHistory(prisma, req.user, entries);
     res.json({
       entries: visibleEntries.reverse().map((entry) => {
         const sources = Array.isArray(entry.sources) ? entry.sources : [];
@@ -1144,7 +1128,7 @@ async function listAnswerHistory(req, res) {
           ...(entry.verified_at && entry.review_by && {
             verification: {
               status: entry.review_by > new Date() && sources.every(({ document_id, version_number }) =>
-                !version_number || version_number === authorizedEditions.get(document_id)
+                !version_number || version_number === documentsById.get(document_id)?.version_number
               ) ? 'verified' : 'expired',
               verified_at: entry.verified_at, review_by: entry.review_by,
             },

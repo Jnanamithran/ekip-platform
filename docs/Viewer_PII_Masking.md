@@ -3,7 +3,9 @@
 Owners and custom roles with **View personal data** can read original
 document previews and unmasked answers within their normal document access.
 Other viewers receive masked document answers, source excerpts, comparisons,
-previews and retrieval traces. Raw PDFs and page images can contain personal
+previews and retrieval traces. The same permission controls masking in SQL
+result cells and summaries, Query History lists and exports, and Knowledge
+Health excerpts. Raw PDFs and page images can contain personal
 data that cannot be safely covered by text masking. Restricted viewers
 receive extracted text previews instead. If a page has no extracted text,
 its image remains unavailable to that viewer.
