@@ -2017,6 +2017,10 @@ async function deleteDocumentFolder(req, res) {
         if (removed.count !== documents.length) {
           throw Object.assign(new Error('Folder contents changed. Refresh and try again.'), { status: 409 });
         }
+        await db.connectorFile.updateMany({
+          where: { document_id: { in: documents.map(({ id }) => id) } },
+          data: { suppressed: true },
+        });
         for (const document of documents) {
           await queueDocumentIndexOperation(db, documentIndexScopeKey(user, document.id), 'Delete',
             documentStorageKeys(document));
@@ -2922,6 +2926,10 @@ async function deleteDocument(req, res) {
           where: { id, ...access, access_version: document.access_version, status: { not: 'Processing' } },
         });
         if (!removed.count) return false;
+        await db.connectorFile.updateMany({
+          where: { document_id: id },
+          data: { suppressed: true },
+        });
         await queueDocumentIndexOperation(db, scope, 'Delete', storageKeys);
         return true;
       });

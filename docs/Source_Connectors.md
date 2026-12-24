@@ -117,3 +117,5 @@ queued changes. Check Documents for actual indexing status.
 An individual file read or indexing-queue failure does not stop other files
 or removal detection; the connector status records each failed path and stage
 for retry on the next scan.
+
+Manually deleting a connector document in EKIP suppresses that source file from later scans. To intentionally re-import it, remove it from the connected source and let a complete scan retire its connector record, then add it back.

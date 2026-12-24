@@ -28,6 +28,7 @@ const mockDb = {
     updateMany: jest.fn().mockResolvedValue({ count: 1 }), deleteMany: jest.fn(),
   },
   documentVersion: { create: jest.fn() },
+  connectorFile: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   $queryRaw: jest.fn(),
   aiRequestProgress: { deleteMany: jest.fn(), create: jest.fn() },
   aiAnswerHistory: { create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },

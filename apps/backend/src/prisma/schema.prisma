@@ -284,6 +284,7 @@ model ConnectorFile {
   source_version String
   access         Json
   document_id    String          @unique
+  suppressed     Boolean         @default(false)
   source         ConnectorSource @relation(fields: [source_id], references: [id], onDelete: Cascade)
 
   @@id([source_id, external_id])
