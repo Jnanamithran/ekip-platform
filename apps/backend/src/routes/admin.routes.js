@@ -28,7 +28,12 @@ const {
   listAuditLogs,
   exportAuditLogs,
 } = require('../controllers/admin.controller');
-const { createDataSource, listDataSources, deleteDataSource } = require('../controllers/dataSource.controller');
+const {
+  createDataSource,
+  listDataSources,
+  updateDataSource,
+  deleteDataSource,
+} = require('../controllers/dataSource.controller');
 const { getDataSourceSchema, refreshDataSourceSchema } = require('../controllers/dataSourceSchema.controller');
 const evaluationFeedback = require('../controllers/evaluationFeedback.controller');
 const documentAccessAudit = require('../controllers/documentAccessAudit.controller');
@@ -49,6 +54,7 @@ router.get('/api-keys', requirePermission('workspace:manage'), adminModules.list
 router.delete('/api-keys/:id', requirePermission('workspace:manage'), adminModules.revokeWorkspaceApiKey);
 router.post('/data-sources', requireAnyPermission('data_sources:manage', 'workspace:manage'), createDataSource);
 router.get('/data-sources', requireAnyPermission('data_sources:manage', 'workspace:manage'), listDataSources);
+router.patch('/data-sources/:id', requireAnyPermission('data_sources:manage', 'workspace:manage'), updateDataSource);
 router.delete('/data-sources/:id', requireAnyPermission('data_sources:manage', 'workspace:manage'), deleteDataSource);
 router.get('/audit', requirePermission('audit:view'), listAuditLogs);
 router.get('/audit/alerts', requirePermission('audit:view'), require('../controllers/anomalyAlerts.controller').list);

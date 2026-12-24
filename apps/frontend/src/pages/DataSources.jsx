@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronRight, Database, HardDrive, Plus, Shield, Trash2 } from "lucide-react";
+import { ChevronRight, Database, HardDrive, Pencil, Plus, Shield, Trash2 } from "lucide-react";
 import PageTransition from "../components/motion/PageTransition";
 import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
@@ -40,6 +40,9 @@ export default function DataSources() {
   const [saving, setSaving] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [sourceToEdit, setSourceToEdit] = useState(null);
+  const [editForm, setEditForm] = useState({ name: "", password: "" });
+  const [editError, setEditError] = useState("");
   const [tests, setTests] = useState({});
   const [deletingId, setDeletingId] = useState("");
   const [deleteError, setDeleteError] = useState(null);
@@ -88,6 +91,40 @@ export default function DataSources() {
       setFormOpen(false);
     } catch (error) {
       setSaveError(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function closeEditSource() {
+    setSourceToEdit(null);
+    setEditForm({ name: "", password: "" });
+    setEditError("");
+  }
+
+  async function updateSource(event) {
+    event.preventDefault();
+    if (saving || !sourceToEdit) return;
+    setSaving(true);
+    setEditError("");
+    const body = { name: editForm.name };
+    if (editForm.password) body.password = editForm.password;
+    try {
+      const { data_source } = await apiFetch(
+        "/admin/data-sources/" + encodeURIComponent(sourceToEdit.id),
+        { method: "PATCH", body: JSON.stringify(body) }
+      );
+      setSources((current) => current
+        .map((source) => source.id === data_source.id ? data_source : source)
+        .sort((a, b) => a.name.localeCompare(b.name)));
+      setTests((current) => {
+        const next = { ...current };
+        delete next[data_source.id];
+        return next;
+      });
+      closeEditSource();
+    } catch (error) {
+      setEditError(error.message);
     } finally {
       setSaving(false);
     }
@@ -360,6 +397,43 @@ export default function DataSources() {
       </Modal>
       )}
 
+      {sourceToEdit && (
+        <Modal title="Edit data source" className="max-w-2xl" busy={saving} onClose={closeEditSource}>
+          <p className="mb-4 text-xs text-secondary">
+            The saved password is never displayed. Leave the password blank to keep it unchanged.
+          </p>
+          <form onSubmit={updateSource} className="space-y-4">
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
+              Display name
+              <input
+                className="form-control min-w-0"
+                type="text"
+                required
+                autoComplete="off"
+                value={editForm.name}
+                onChange={(event) => setEditForm({ ...editForm, name: event.target.value })}
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
+              New database password
+              <input
+                className="form-control min-w-0"
+                type="password"
+                autoComplete="new-password"
+                value={editForm.password}
+                onChange={(event) => setEditForm({ ...editForm, password: event.target.value })}
+              />
+            </label>
+            {editError && (
+              <StatusBanner tone="error" message={editError} onDismiss={() => setEditError("")} />
+            )}
+            <Button type="submit" disabled={saving || loading}>
+              {saving ? "Saving…" : "Save changes"}
+            </Button>
+          </form>
+        </Modal>
+      )}
+
       <section aria-label="Saved data sources" className="space-y-3">
         {loading && <p role="status" className="text-sm text-muted">Loading data sources…</p>}
         {loadError && (
@@ -400,6 +474,20 @@ export default function DataSources() {
             </div>
 
             <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={Boolean(deletingId) || policyBusy || tests[source.id]?.pending}
+                onClick={() => {
+                  setEditError("");
+                  setEditForm({ name: source.name, password: "" });
+                  setSourceToEdit(source);
+                }}
+              >
+                <Pencil className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                Edit
+              </Button>
               <Button
                 type="button"
                 variant="secondary"

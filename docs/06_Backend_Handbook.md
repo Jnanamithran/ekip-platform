@@ -110,7 +110,7 @@ All `/admin` endpoints are permission-gated (`users:manage`, `workspace:manage`,
 | `GET /admin/workspaces/:workspaceId` | Workspace dashboard data |
 | `PATCH /admin/workspaces/:workspaceId` | Update workspace |
 | `GET`, `POST /admin/departments`, `GET`, `PATCH`, `DELETE /admin/departments/:id` | Manage workspace departments |
-| `GET`, `POST /admin/data-sources`, `DELETE /admin/data-sources/:id` | Create, list, or delete external PostgreSQL data sources (`data_sources:manage` or `workspace:manage`) |
+| `GET /admin/data-sources`, `POST /admin/data-sources`, `PATCH /admin/data-sources/:id`, `DELETE /admin/data-sources/:id` | Create, list, update, or delete external PostgreSQL data sources (`data_sources:manage` or `workspace:manage`) |
 | `POST /admin/data-sources/:id/test-connection` | Verify external PostgreSQL connectivity and read-only privileges |
 | `GET /admin/data-sources/:id/schema`, `POST .../schema/refresh` | Inspect or refresh external schema metadata |
 | `GET`, `PUT /admin/data-sources/:id/policy` | Configure table grants, column grants, and tenant row policies |
@@ -118,6 +118,13 @@ All `/admin` endpoints are permission-gated (`users:manage`, `workspace:manage`,
 
 The backend enforces organization, workspace, and department boundaries for
 administration.
+
+`PATCH /admin/data-sources/:id` accepts a display name and/or a replacement
+password. Replacement credentials must pass the same host allowlist,
+read-only-role, and row-level-security checks as connection verification before
+they are encrypted and saved. Responses expose only public data-source fields;
+audit metadata records changed field names, never credential values. Updates
+leave table, column, and row-policy grants intact.
 
 ### AI and document APIs
 
