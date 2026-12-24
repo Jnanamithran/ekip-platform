@@ -224,6 +224,16 @@ test('table extraction counts toward the bulk quota without a query string', asy
   expect(res.body.code).toBe('EXTRACTION_LIMIT');
 });
 
+test('table extraction counts toward the bulk quota without a query string', async () => {
+  mockPrisma.user.findUnique.mockResolvedValue({ ...makeUser(), id: 'extraction-user' });
+  const extract = () => request(app).post('/ai/extract-table')
+    .set('Authorization', `Bearer ${sign({ user_id: 'extraction-user' })}`).send({});
+  const limit = Number(process.env.RATE_LIMIT_EXTRACTION_MAX) || 4;
+  for (let attempt = 0; attempt < limit; attempt += 1) await extract().expect(400);
+  const res = await extract().expect(429);
+  expect(res.body.code).toBe('EXTRACTION_LIMIT');
+});
+
 describe('Chat recaps', () => {
   const query = 'give me wht we have discussed in this chat';
   const screenshotQuery = 'Get me a bried description of wht we have discussed in this chat all along';
