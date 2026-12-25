@@ -1444,6 +1444,9 @@ async function ingestDocument({
   requireReview = false,
   approval,
   sourceAcl,
+  sourceKind = null,
+  sourceConnectorId = null,
+  sourceName = null,
 }) {
   const department = await validateDocumentDepartment(prisma, user, departmentId);
   if (department.error) {
@@ -1682,6 +1685,9 @@ async function ingestDocument({
           progress: 5,
           storage_key: storageKey,
           content_sha256: hash,
+          ...(sourceKind && { source_kind: sourceKind }),
+          ...(sourceConnectorId && { source_connector_id: sourceConnectorId }),
+          ...(sourceName && { source_name: sourceName }),
           ...(sourceAcl && {
             source_acl_source_id: sourceAcl.sourceId,
             source_acl_identities: sourceAcl.identities,
