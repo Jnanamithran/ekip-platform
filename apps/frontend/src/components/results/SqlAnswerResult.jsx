@@ -118,6 +118,12 @@ export default function SqlAnswerResult({ result }) {
         )}
       </div>
 
+      {result.interpreted_question && (
+        <p role="status" className="text-xs text-muted">
+          Interpreting your question as: <span className="text-secondary">{result.interpreted_question}</span>
+        </p>
+      )}
+
       {cannotAnswerReason && !hasSql ? (
         <StatusBanner
           tone="warning"

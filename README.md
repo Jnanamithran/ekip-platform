@@ -4,7 +4,7 @@
 
 <h1 align="center">EKIP</h1>
 
-<p align="center"><strong>Self-hosted enterprise AI knowledge platform with permission-aware RAG, document intelligence, multi-tenancy, and local LLM inference.</strong></p>
+<p align="center"><strong>Self-hosted enterprise knowledge platform with permission-aware document search, document intelligence, multi-tenancy, and locally hosted inference by default.</strong></p>
 
 <p align="center">
   <a href="https://github.com/Jnanamithran/ekip-platform/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Jnanamithran/ekip-platform/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -39,14 +39,14 @@
   <img src="apps/website/public/og-image.png" alt="EKIP Platform Overview" width="100%">
 </p>
 
-**Enterprise Knowledge Intelligence Platform (EKIP)** is an open-source, self-hosted knowledge platform for teams that want AI answers over internal documents and databases without sending data to third-party LLM APIs. Upload team files, ask a question in plain language, and open the cited source to verify the answer.
+**Enterprise Knowledge Intelligence Platform (EKIP)** is an open-source, self-hosted knowledge platform for teams that want AI answers over internal documents and databases without requiring third-party LLM APIs. Upload team files, ask a question in plain language, and open the cited source to verify the answer.
 
 ## Why EKIP?
 
 Most RAG demos ignore enterprise access control and leak restricted chunks into the LLM prompt. EKIP is built around four core principles:
 
 - **Permission-aware RAG** — Workspace, department, and role permissions are enforced before chunks ever reach the LLM, with a built-in **Permission Simulator** to verify eligibility without LLM calls.
-- **100% local LLM inference** — Run on your own infrastructure with Ollama (no OpenAI API key required), plus optional visual support (`ColPali` + `Qwen2-VL`) for scanned PDFs.
+- **Local inference by default** — Run with Ollama on your own infrastructure without an OpenAI API key. Administrators can configure other supported model providers under workspace policy; optional visual support (`ColPali` + `Qwen2-VL`) handles scanned PDFs.
 - **Multi-tenant & audit-ready** — Organization-wide and department-scoped RBAC, SSO/SCIM setup, append-only audit logs, and shareable conversations with live viewer permission checks.
 - **Verifiable answers** — Hybrid search (BM25 + Qdrant), reranking, claim verification, conflict-aware citations with PDF region highlights.
 
@@ -61,8 +61,8 @@ Deploy EKIP on a company server or cloud VM, then share the workspace’s HTTPS 
 | --- | --- |
 | **Document Q&A** | Upload PDF, DOCX, XLSX, CSV, TXT, PPTX, and Markdown files into durable indexing jobs with SHA-256 deduplication, clean version replacement, edition tracking, structure-aware chunking, claim verification, and conflict-aware citations with PDF region highlights. |
 | **Natural-language SQL & unified router** | Ask plain-language questions against authorized external PostgreSQL sources with table, column, and row-level policies, read-only execution, charts, and CSV export, or let Ask automatically route across documents and SQL. |
-| **Chat, prompts & comparison** | Manage saved conversation threads, edit and branch from past turns, share conversations with live viewer permission checks, reuse personal or workspace prompts in **Prompt Library**, compare two document editions side by side, and jump via the `Ctrl/Cmd+K` **Command Palette**. |
-| **Workspace & RBAC administration** | Manage users, department document libraries, ranked organization-wide or department-scoped roles, query/retrieval analytics, knowledge gaps, evaluation feedback candidates, and an append-only audit log. |
+| **Chat, prompts & comparison** | Manage saved conversation threads, restore the selected chat after refresh, branch from past turns, share conversations with live viewer permission checks, ask which documents you can access, reuse prompts, compare document editions, and navigate with the `Ctrl/Cmd+K` **Command Palette**. |
+| **Workspace & RBAC administration** | Manage users, department document libraries, ranked organization-wide or department-scoped roles, query/retrieval analytics, knowledge gaps, evaluation feedback candidates, and an append-only audit log. Upload permission is separate from role and user administration. |
 | **Access simulation** | Test document eligibility without LLM calls in the **Permission Simulator**. |
 | **Source connectors** | Connect local folders, GitHub, Google Drive, Jira, Confluence, Notion, Slack, SharePoint, and Dropbox via **Source Connectors** with department and role access rules. |
 | **Scanned PDFs** | Add the optional visual service (`ColPali` + `Qwen2-VL`) to index scanned pages and answer questions about retrieved page images. |

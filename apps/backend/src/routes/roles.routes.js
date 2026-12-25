@@ -3,6 +3,7 @@ const {
   authenticate,
   requireAnyPermission,
 } = require('../middleware/auth.middleware');
+const { ROLE_LIST_PERMISSIONS } = require('../utils/permissions');
 const {
   listRoles,
   createRole,
@@ -16,7 +17,7 @@ const router = express.Router();
 router.use(authenticate);
 router.get(
   '/',
-  requireAnyPermission('roles:manage', 'documents:manage_access', 'users:manage', 'workspace:manage'),
+  requireAnyPermission(...ROLE_LIST_PERMISSIONS),
   listRoles
 );
 router.post('/', createRole);

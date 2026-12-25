@@ -1,15 +1,12 @@
 # EKIP frontend
 
-The frontend is the React 19 and Vite application in this directory. It
-provides the browser UI for EKIP—including **Ask** (streaming SSE answers,
-documents, SQL, automatic routing, claim verification, saved conversations,
-branching, and shared threads), **Prompt Library**, **Compare documents**,
-**Permission Simulator**, **Documents**
-(folders, versions, access controls, and region-highlighted previews),
-**SourceVerificationDrawer**, **Admin Console**, **Data Sources**, **Audit
-Log**, **Analytics**, **Knowledge Gaps**, **Evaluation Candidates**, the
-`Ctrl/Cmd+K` **Command Palette**, and workspace/RBAC administration. The Express backend and
-data services must also be running for authenticated features.
+This directory contains EKIP's React 19 and Vite browser application. It
+provides Ask, saved conversations, prompts, document upload and previews,
+document comparison, the Permission Simulator, and permission-gated
+administration. The Express API and required data services must also be
+running for authenticated features. See the repository [README](../../README.md)
+for the product overview and [local setup guide](../../LOCAL_RUNNING.md) for
+the complete development stack.
 
 ## Run locally
 
@@ -21,7 +18,8 @@ npm run dev
 ```
 
 Set `VITE_API_URL` in `.env` to the backend URL used by the browser, normally
-`http://localhost:5000`. Open <http://localhost:5173>.
+`http://localhost:5000`. Open <http://localhost:5173>. To run from the
+repository root instead, use `npm --prefix apps/frontend run dev`.
 
 ## Checks
 
@@ -31,5 +29,5 @@ npm run build
 npm test
 ```
 
-For full-stack setup, Docker, environment configuration, and user instructions,
-see the repository [README](../../README.md).
+Run the scripts from this directory, or use `npm --prefix apps/frontend`
+from the repository root.

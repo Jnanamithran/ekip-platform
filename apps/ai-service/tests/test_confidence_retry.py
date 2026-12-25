@@ -54,7 +54,7 @@ def run_pipeline(monkeypatch, scores, answer):
     monkeypatch.setattr(main, "query_vectors", AsyncMock(return_value=None))
     monkeypatch.setattr(main, "rerank", lambda query, chunks, top_n: chunks)
     monkeypatch.setattr(main, "pack_context", lambda _rbac, chunks, _query: chunks)
-    monkeypatch.setattr(main, "rewrite_query", lambda _query: "annual leave allowance")
+    monkeypatch.setattr(main, "rewrite_query_details", lambda _query, **_kwargs: ("annual leave allowance", None))
     monkeypatch.setattr(main, "generate_answer", generate)
 
     result = asyncio.run(main.run_text_pipeline(
@@ -94,3 +94,41 @@ def test_low_confidence_after_one_retry_returns_unable_to_answer(monkeypatch):
     generate.assert_not_called()
     assert result["has_answer"] is False
     assert result["answer"] == main.NO_DOCUMENT_ANSWER
+
+
+def test_empty_retrieval_retries_with_typo_correction_and_returns_interpretation(monkeypatch):
+    rbac = main.RBACContext(
+        org_id="org-1", workspace_id="workspace-1", department_id="dept-1",
+        role_id="reader", allowed_role_ids=["reader"],
+        index_scope=IndexScope(exclude=[], revisions={"doc-1": 1}),
+    )
+    queries = []
+    searches = [[], [chunk(2)]]
+
+    async def search(text, *_args):
+        queries.append(text)
+        return searches[len(queries) - 1]
+
+    generate = Mock(side_effect=lambda query, chunks, **_: SimpleNamespace(
+        answer="Annual leave is 20 days. [S1]", context_chunks=chunks, model="test",
+    ))
+    monkeypatch.setattr(main, "search", search)
+    monkeypatch.setattr(main, "authorize_document_context", AsyncMock(return_value={"doc-1": 1}))
+    monkeypatch.setattr(main, "query_vectors", AsyncMock(return_value=None))
+    monkeypatch.setattr(main, "rerank", lambda query, chunks, top_n: chunks)
+    monkeypatch.setattr(main, "pack_context", lambda _rbac, chunks, _query: chunks)
+    monkeypatch.setattr(main, "rewrite_query_details", lambda *_args, **_kwargs: (
+        "annual leave allowance",
+        "How many days of annual leave can I take?",
+    ))
+    monkeypatch.setattr(main, "generate_answer", generate)
+
+    result = asyncio.run(main.run_text_pipeline(
+        "How many days of annual leave can I tak?", rbac, "token",
+        plan=main.Plan(["doc-1"], [None], "fixture", False),
+        vectors=None, emit=lambda *_: None, metrics={"retrieved_count": 0},
+    ))
+
+    assert queries == ["How many days of annual leave can I tak?", "annual leave allowance"]
+    assert result["interpreted_question"] == "How many days of annual leave can I take?"
+    assert generate.call_args.kwargs["query"] == result["interpreted_question"]

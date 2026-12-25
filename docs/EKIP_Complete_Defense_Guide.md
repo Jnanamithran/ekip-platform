@@ -77,7 +77,7 @@ The reference stack uses Node.js 22, Python 3.11, PostgreSQL image `16.16-alpine
 | Documents | Upload supported files or folders, track processing, preview retained files, assign role and folder access, re-index, replace, retire, and link editions with **Supersedes** |
 | Approval and governance | Draft submission and review, document and answer verification with review dates, knowledge health, conflict review, document impact, subscriptions, and access requests |
 | Ask | Document questions, model/source selection within grants, progress, cited answers, claim verification, bounded Research, historical mode, readings of evidence, and personal-data masking |
-| Conversation | Saved chats, branching, shared conversations, recaps, project defaults, personal instructions, Prompt Library, scoped Team Assistants, and a command palette |
+| Conversation | Saved chats that reopen on refresh, access-filtered answer history, branching, shared conversations, recaps, project defaults, personal instructions, Prompt Library, scoped Team Assistants, and a command palette |
 | Structured data | Natural-language queries over authorized connected PostgreSQL. A separate Spreadsheet Query tool executes restricted read-only SQL over retained CSV/XLSX files. Extract-table and Compare cover other document workflows |
 | Administration | Owner and ranked roles, departments, workspace settings, models/providers, registration of data sources, query history, analytics, knowledge gaps, feedback/evaluation candidates, and audit |
 | Debugging | Permission Simulator checks document eligibility and matching passages without generating an answer |
@@ -399,10 +399,26 @@ For a native run, set the overrides in the visual service environment. In base C
 
 1. **Identity and session.** Authentication verifies the access token, then loads an active user and the current session revision. The backend resolves live object access from current database policy.
 2. **Tenant, role, and object policy.** A workspace belongs to an organization, departments belong to a workspace, and roles can be organization-wide or department-scoped. A user's current role, department scope, additional authorized departments, effective folder or document grants, and approved access requests determine eligible documents. Approved access requests grant read access only; deletion, re-indexing, and other mutations still require their own authorization. A protected Owner has elevated workspace authority, with tenant boundaries and managed source ACL checks still applicable.
-3. **Retrieval authorization.** Live Ask obtains an allowed document-ID set and index exclusions from PostgreSQL. Qdrant applies that scope to the branches before ranking. The AI service checks revisions again after retrieval and before admitting packed evidence. The Permission Simulator and Playground use an intersection with the caller's visibility.
+3. **Retrieval authorization.** Live Ask obtains an allowed document-ID set and index exclusions from PostgreSQL. Qdrant applies that scope to the branches before ranking. The AI service checks revisions again after retrieval and before admitting packed evidence. The Permission Simulator checks eligibility within the caller's authorized scope without generating an answer.
 4. **Release authorization.** Recheck before evidence exposes text or a preview. The backend verifies context documents and access revisions at release. History, branching, shared chats, previews, copy, and trace access have their own current-scope checks. If access changes while a request runs, remaining release can fail with `409`. Text already delivered cannot be recalled.
 
 Ranked role positions govern who can administer subordinate roles and users. The operation validates the actor's authority and scope and uses a transaction to serialize relevant changes. Ordinary search still requires tenant scope and current document access. [Role hierarchy](../apps/backend/src/services/roleHierarchy.js) · [Document authorization](../apps/backend/src/services/documentAuthorization.js) · [Index access filter](../apps/ai-service/retrieval/rbac_filter.py) · [Share authorization](../apps/backend/src/controllers/conversations.controller.js)
+
+Ask also supports permission-aware workspace questions. `What documents can I
+access?` lists only the caller's readable, indexed documents (up to 100).
+Role-list questions use the same permission and department scope as role
+administration; document search or upload permission alone does not expose
+role or user administration. Built-in help for Ask controls is answered
+without searching workspace files. Obvious English typos may be corrected
+when the system is confident; the interpreted wording is shown with the answer.
+
+Ask also supports permission-aware workspace questions. `What documents can I
+access?` lists only the caller's readable, indexed documents (up to 100).
+Role-list questions use the same permission and department scope as role
+administration; document search or upload permission alone does not expose
+role or user administration. Built-in help for Ask controls is answered
+without searching workspace files. Obvious English typos may be corrected
+when the system is confident; the interpreted wording is shown with the answer.
 
 ### Authentication and service boundaries
 
@@ -646,10 +662,10 @@ Useful acceptance checks include current authorization before and after revocati
 ### A short demo using synthetic data
 
 1. Sign in as the workspace owner. Upload a short TXT policy containing an allowance, an effective date, and an approval condition. Wait for **Indexed**.
-2. Ask for the allowance. Open its citation and confirm all three details in the passage. Ask an unsupported question and show the abstention.
+2. Ask `What documents can I access?` and confirm the new file appears. Ask for the allowance, open its citation and confirm all three details in the passage. Ask an unsupported question and show the abstention.
 3. Use an authorized lower-privilege account or the Permission Simulator to show a different access scope. A restricted result should remain absent without naming protected files.
 4. Add or link a newer policy edition. Demonstrate current policy lookup, comparison between authorized versions, and an `as of YYYY-MM-DD` question with retained publication metadata.
-5. Optional. Show an allowed PostgreSQL query with a result chart, or run a safe aggregate against a retained workbook. Use Playground to show retrieval stages, and the metrics guide to explain how to monitor latency and abstention.
+5. Optional. Show an allowed PostgreSQL query with a result chart, or run a safe aggregate against a retained workbook. Use the Permission Simulator to demonstrate document eligibility, and the metrics guide to explain latency and abstention.
 
 [Demo corpus](../apps/ai-service/tests/fixtures/demo_corpus) · [Project demonstration](project/README.md) · [Public initialization guide](../apps/website/docs/index.html)
 

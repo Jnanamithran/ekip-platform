@@ -59,7 +59,15 @@ running. A text-only setup is not expected to answer from an image-only page.
    **Google Drive**. Other connector providers are workspace-configured in
    **Admin Panel → Source Connectors**, where a source's selected EKIP roles
    control access to its copies.
-5. As a workspace admin without role-management permission, open the role
+5. Ask `What documents can I access?` as each test user. The answer should
+   list only currently readable indexed documents; `QA-General` must not see
+   `QA-DOCX.docx`. Try a question with an obvious spelling error and confirm
+   the corrected interpretation is shown only when Ask is confident.
+6. As `QA-HR`, confirm `documents:upload` permits opening **Documents** for
+   uploads but does not reveal role or user administration. Ask `What roles
+   are in this workspace?`; the user should receive a permission denial.
+   Repeat as Owner to verify the role names are returned.
+7. As a workspace admin without role-management permission, open the role
    options used by Model Registry. Options should load, but role edits should
    remain forbidden. If testing a failed lookup, temporarily block the roles
    request in browser DevTools: the page should show an error and prevent

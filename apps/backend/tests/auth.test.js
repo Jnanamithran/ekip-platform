@@ -23,6 +23,7 @@ const mockPrisma = {
   $transaction: jest.fn(),
   $queryRaw: jest.fn(),
   teamAssistant: { findFirst: jest.fn() },
+  organizationRole: { findMany: jest.fn() },
   savedPrompt: { create: jest.fn() },
   refreshToken: {
     create: jest.fn(),
@@ -99,6 +100,7 @@ beforeEach(() => {
   mockPrisma.user.findUnique.mockReset();
   mockPrisma.user.update.mockReset();
   mockPrisma.savedPrompt.create.mockReset();
+  mockPrisma.organizationRole.findMany.mockReset();
 });
 
 test.each([['department', 403], ['organization', 201]])(
@@ -194,7 +196,7 @@ test('branching keeps earlier web and small-talk turns', async () => {
 describe('Chat recaps', () => {
   const query = 'give me wht we have discussed in this chat';
   const screenshotQuery = 'Get me a bried description of wht we have discussed in this chat all along';
-  const recapUser = { ...makeUser(), id: 'recap-user' };
+  const recapUser = makeUser({ role: ROLE_INTERN, id: 'recap-user' });
   const ask = (text, conversationId = 'conversation-1') => request(app).post('/ai/ask')
     .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: recapUser.id }))
     .send({ query: text, request_id: 'recap-test', conversation_id: conversationId, webSearchEnabled: true, interactive: true });
@@ -285,6 +287,90 @@ describe('Chat recaps', () => {
 
       await ask(query).expect(409, { error: 'Document access changed while summarizing this chat. Please retry.' });
       expect(mockPrisma.aiAnswerHistory.create).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+});
+
+describe('Accessible document inventory', () => {
+  test.each([
+    'What all are the docs I have access to?',
+    'What are all the docs i have access to?',
+  ])('lists documents for a search-only user using natural wording: %s', async (query) => {
+    const user = makeUser({ role: ROLE_INTERN, id: 'document-reader' });
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+    mockPrisma.document.findMany.mockResolvedValue([{
+      id: 'qa-policy',
+      access_version: 1,
+      filename: 'QA-policy.pdf',
+      version_number: 2,
+      department: { name: 'Engineering' },
+    }]);
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'document-list-answer' });
+
+    const result = await request(app).post('/ai/ask')
+      .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: user.id }))
+      .send({
+        query,
+        request_id: 'document-list-test',
+        conversation_id: 'conversation-1',
+        assistant_id: 'default-assistant',
+        interactive: true,
+      })
+      .expect(200);
+
+    expect(result.body.pipeline).toBe('metadata');
+    expect(result.body.answer).toContain('QA-policy.pdf (Engineering) · v2');
+    expect(mockPrisma.teamAssistant.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.document.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: 'Indexed' }),
+    }));
+  });
+
+  test('corrects a clear typo in an accessible-document question', async () => {
+    const user = makeUser({ role: ROLE_INTERN, id: 'document-reader-typo' });
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+    mockPrisma.document.findMany.mockResolvedValue([]);
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'document-list-typo-answer' });
+
+    const result = await request(app).post('/ai/ask')
+      .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: user.id }))
+      .send({
+        query: 'What are the docs i have accesst o?',
+        request_id: 'document-list-typo-test',
+        conversation_id: 'conversation-1',
+      })
+      .expect(200);
+
+    expect(result.body.pipeline).toBe('metadata');
+    expect(result.body.interpreted_question).toBe('What are the docs i have access to?');
+    expect(mockPrisma.document.findMany).toHaveBeenCalled();
+  });
+
+  test('sends accessible-document wording to claim verification when enabled', async () => {
+    const user = makeUser({ role: ROLE_INTERN, id: 'document-reader-verify' });
+    mockPrisma.user.findUnique.mockResolvedValue(user);
+    mockPrisma.document.findMany.mockResolvedValue([]);
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'document-list-verified' });
+    const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: {
+      answer: 'No matching claim found.', sources: [], context_document_versions: {},
+      model: 'text', has_answer: false,
+    } });
+    try {
+      const response = await request(app).post('/ai/ask')
+        .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: user.id }))
+        .send({
+          query: 'What docs can I access?',
+          request_id: 'document-list-verify-test',
+          conversation_id: 'conversation-1',
+          verify_claim: true,
+        })
+        .expect(200);
+
+      expect(response.body.pipeline).not.toBe('metadata');
+      expect(post).toHaveBeenCalledWith(expect.stringMatching(/\/ask$/),
+        expect.objectContaining({ verify_claim: true }), expect.any(Object));
     } finally {
       post.mockRestore();
     }
@@ -385,9 +471,85 @@ describe('Workspace-only Ask', () => {
     ['Hey, how r u?', 'check_in'],
     ['hru', 'check_in'],
     ['thx', 'thanks'],
+    ['What is the seach settings over here?', 'search_settings'],
+    ['What are the roles?', 'roles'],
+    ['What are all the roles in the test org?', 'roles'],
     ['How r u calculating carry-over leave?', null],
   ])('recognizes conversational shorthand in %s', (query, intent) => {
     expect(workspaceChatIntent(query)).toBe(intent);
+  });
+
+  test('explains Ask search settings without searching workspace documents', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...asker, role: ROLE_INTERN });
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'search-settings-help' });
+    const post = jest.spyOn(require('axios'), 'post');
+    try {
+      const response = await ask({ query: 'What is the seach settings over here?' }).expect(200);
+      expect(response.body).toMatchObject({
+        pipeline: 'chat', sources: [], answer: expect.stringContaining('sliders button beside Ask'),
+      });
+      expect(response.body.answer).toContain('only indexed documents you can access');
+      expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('denies role-list questions to document-search-only users without querying roles', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ ...asker, role: ROLE_INTERN });
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'roles-denied' });
+    const post = jest.spyOn(require('axios'), 'post');
+    try {
+      const response = await ask({ query: 'What are the roles?' }).expect(200);
+      expect(response.body.answer).toContain('do not have permission to view organization roles');
+      expect(mockPrisma.organizationRole.findMany).not.toHaveBeenCalled();
+      expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('lists only roles visible to a user with role-list permission', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({
+      ...asker, role: {
+        ...ROLE_INTERN, scope: 'department', department_id: 'dept-1',
+        permissions: ['documents:search', 'roles:manage'],
+      },
+    });
+    mockPrisma.organizationRole.findMany.mockResolvedValue([
+      { name: 'HR', scope: 'department', department: { name: 'People' } },
+    ]);
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'roles-listed' });
+    const response = await ask({ query: 'What are the roles?' }).expect(200);
+    expect(response.body.answer).toContain('HR (People department)');
+    expect(mockPrisma.organizationRole.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        org_id: 'org-1',
+        OR: [
+          { scope: 'organization' },
+          { scope: 'department', department_id: { in: ['dept-1'] } },
+        ],
+      },
+    }));
+    expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
+  });
+
+  test('answers organization role questions for an owner without document retrieval', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(makeUser({ id: asker.id, isOwner: true }));
+    mockPrisma.organizationRole.findMany.mockResolvedValue([
+      { name: 'Owner', scope: 'organization', department: null },
+      { name: 'HR', scope: 'department', department: { name: 'People' } },
+    ]);
+    mockPrisma.aiAnswerHistory.create.mockResolvedValue({ id: 'owner-roles-listed' });
+    const response = await ask({ query: 'What are all the roles in the test org?' }).expect(200);
+    expect(response.body.answer).toContain('Owner (organization-wide)');
+    expect(response.body.answer).toContain('HR (People department)');
+    expect(mockPrisma.organizationRole.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { org_id: 'org-1' },
+    }));
+    expect(mockPrisma.document.findMany).not.toHaveBeenCalled();
   });
 
   test('answers the screenshot prompt and reloads it without a document warning', async () => {
@@ -410,6 +572,29 @@ describe('Workspace-only Ask', () => {
     } finally {
       post.mockRestore();
     }
+  });
+
+  test('reloads verified answers with the current document edition', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(asker);
+    const reviewBy = new Date(Date.now() + 86400000);
+    mockPrisma.aiAnswerHistory.findMany.mockResolvedValue([{
+      id: 'verified-history',
+      question: 'What does the policy say?',
+      answer: 'The policy answer.',
+      sources: [{ document_id: 'policy', filename: 'policy.pdf', version_number: 2 }],
+      context_document_versions: {},
+      model: 'qwen',
+      has_answer: true,
+      verified_at: new Date(),
+      review_by: reviewBy,
+      created_at: new Date(),
+    }]);
+    mockPrisma.document.findMany.mockResolvedValue([{
+      id: 'policy', version_number: 2, access_version: 1,
+    }]);
+    const response = await request(app).get('/ai/history').query({ conversation_id: 'conversation-1' })
+      .set('Authorization', 'Bearer ' + sign({ ...payload, user_id: asker.id })).expect(200);
+    expect(response.body.entries[0].result.verification).toMatchObject({ status: 'verified' });
   });
 
   test('handles a short check-in in SQL mode without running a query', async () => {
@@ -624,6 +809,7 @@ describe('POST /ai/sql/ask', () => {
       columns: ['count', 'contact_email', 'phone'],
       rows: [{ count: 3, contact_email: 'person@example.test', phone: 4155550132 }],
       row_count: 1,
+      interpreted_question: 'How many orders are there?',
     };
     const post = jest.spyOn(require('axios'), 'post').mockResolvedValue({ data: result });
     const created_at = new Date('2026-12-09T00:00:00Z');
@@ -634,6 +820,7 @@ describe('POST /ai/sql/ask', () => {
         .set('Authorization', `Bearer ${sign(payload)}`).send(body).expect(200);
       const maskedRows = [{ count: 3, contact_email: '[redacted email]', phone: '[redacted phone]' }];
       expect(fresh.body.rows).toEqual(maskedRows);
+      expect(fresh.body.interpreted_question).toBe(result.interpreted_question);
       const { data } = mockPrisma.aiAnswerHistory.create.mock.calls[0][0];
       expect(data).toEqual({
         request_id: expect.any(String), conversation_id: 'conversation-1',
@@ -649,6 +836,7 @@ describe('POST /ai/sql/ask', () => {
           row_count: result.row_count,
           truncated: result.truncated,
           chart_hint: result.chart_hint,
+          interpreted_question: result.interpreted_question,
         },
         sources: [], model: '', has_answer: true,
       });
@@ -673,6 +861,7 @@ describe('POST /ai/sql/ask', () => {
           row_count: result.row_count,
           truncated: result.truncated,
           chart_hint: result.chart_hint,
+          interpreted_question: result.interpreted_question,
         },
       });
 

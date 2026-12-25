@@ -34,7 +34,7 @@ database and model services. Use the [system architecture](../05_System_Architec
 to trace a request from the browser through authorization, search and generation.
 Air-gapped verification and clean recovery are target-host release checks.
 
-## R?sum? link
+## Resume link
 
 [EKIP project, demonstration and benchmark](https://github.com/Jnanamithran/ekip-platform/blob/main/docs/project/README.md)
 

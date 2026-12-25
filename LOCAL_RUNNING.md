@@ -42,12 +42,24 @@ backups so that restored data source and Drive credentials can be decrypted.
 
 **Backend**
 
+Use one path style per terminal. The `--prefix` path below is relative to the
+repository root; do not run it after changing into `apps/backend`.
+
 ```powershell
 Set-Location .\apps\backend
 npm ci
 npm exec --offline -- prisma generate
 npm exec --offline -- prisma migrate deploy
 npm run dev
+```
+
+Alternatively, stay at the repository root and run:
+
+```powershell
+npm --prefix apps/backend ci
+npm --prefix apps/backend exec --offline -- prisma generate
+npm --prefix apps/backend exec --offline -- prisma migrate deploy
+npm --prefix apps/backend run dev
 ```
 
 **Text AI**

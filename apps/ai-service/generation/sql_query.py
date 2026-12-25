@@ -26,6 +26,7 @@ Rules:
 - If the supplied schema lacks the tables or columns needed to answer the question, or the request cannot be answered from the schema, set "sql": null and put a brief plain-English explanation in "cannot_answer_reason".
 - When returning SQL, set "cannot_answer_reason": null.
 - Interpret natural phrasing and common abbreviations in context (for example, "dept" means "department"); do not require users to use exact schema names.
+- Understand obvious English spelling mistakes, but do not change table names, column names, quoted values, dates, numbers, or other identifiers.
 - Preserve the level of detail requested: for list, show, or display requests, return matching rows and the requested columns. Do not replace a list with COUNT, COUNT(DISTINCT), another aggregate, GROUP BY, or DISTINCT unless the question explicitly asks for a count, summary, grouping, or unique values.
 - For requests about each or per entity, include the entity's identifying column and the requested value. Use SUM, AVG, MIN, or MAX only when that calculation is requested; do not substitute a different metric.
 - Use explicit column names instead of SELECT *. Use COUNT(*) only when the question asks how many rows or entities. Every table and column must exist in the supplied schema. Use ON for join conditions.

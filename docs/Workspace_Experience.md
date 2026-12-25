@@ -1,10 +1,29 @@
 # Workspace experience
 
-Deploy the backend, frontend, and AI service together. Docker Compose runs the Prisma migration through the existing migration service. For a standalone deployment, run `npx prisma migrate deploy --schema src/prisma/schema.prisma` and `npx prisma generate --schema src/prisma/schema.prisma` from `apps/backend` before starting the updated backend.
+Run the backend, frontend, and AI service together. Docker Compose applies
+Prisma migrations before the backend starts. For a standalone deployment,
+run `npx prisma migrate deploy --schema src/prisma/schema.prisma` and
+`npx prisma generate --schema src/prisma/schema.prisma` from `apps/backend`
+before starting the updated backend.
 
-## Models and web search
+## Model providers
 
-- In **Admin Panel → Models & Providers**, add an Ollama server and discover its models or enter a model tag directly. Local and role-authorized models appear in the chat composer immediately after bootstrap refresh. An enabled local model can serve as the workspace fallback.
-- Set matching `EKIP_LOCAL_MODEL_ORIGINS` and `EKIP_EXTERNAL_MODEL_ORIGINS` in the backend and AI service for optional custom servers. Use comma-separated origins with a scheme and port where applicable. Custom external model servers require HTTPS. Set `EKIP_SEARCH_ORIGINS` on the backend before adding self-hosted SearXNG.
-- Keep `TOKEN_ENCRYPTION_KEY` stable across deployments. It protects saved search and provider credentials. Enter or rotate keys in the admin interface.
-- Enable web search for the intended roles. Provider-native search requires a selected OpenAI, Gemini, or Anthropic model. A configured standalone search engine can also be used with a local model. Web search receives a sanitized form of the user's question. Internal document excerpts can be sent to an external generation model only when its workspace policy allows that.
+The default text-generation path uses a local Ollama model. A workspace
+administrator can configure approved local or external providers in
+**Admin Console → Models**. Model availability in Ask depends on the
+workspace configuration and the caller's role. External generation is an
+explicit data-egress choice: only send internal evidence to providers allowed
+by the configured workspace policy.
+
+For a custom model server, configure matching
+`EKIP_LOCAL_MODEL_ORIGINS` or `EKIP_EXTERNAL_MODEL_ORIGINS` in the backend
+and AI service. External servers must use HTTPS. Keep `TOKEN_ENCRYPTION_KEY`
+stable across deployments; it protects saved provider credentials.
+
+## Web search
+
+Public web search is currently unavailable in Ask. The Ask API returns
+`WEB_SEARCH_UNAVAILABLE` for requests that enable it. Do not follow older
+instructions to configure a search provider or enable web search in the
+workspace UI. EKIP Ask searches accessible workspace documents and authorized
+SQL sources instead.

@@ -16,18 +16,19 @@ before configuring it for organizational data.
 | Path | Responsibility |
 | --- | --- |
 | `apps/frontend` | React 19/Vite user interface (Ask with streaming answers, Prompt Library, Compare documents, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, Admin Console) |
-| `apps/backend` | Express APIs, authentication, RBAC, 28 Prisma models, durable job/ACL workers, conversations, traces, integrations |
+| `apps/backend` | Express APIs, authentication, RBAC, Prisma data model, durable job/ACL workers, conversations, traces, integrations |
 | `apps/ai-service` | Text document ingestion, sanitization, structure-aware chunking, RAG, claim verification, comparison, query routing, citations, and NL-to-SQL API |
 | `apps/ai-service-visual` | Optional scanned-page indexing and visual Q&A |
 | `baseline`, `evaluate.py`, `compare_metrics.py` | RAG evaluation harness, baseline metrics, and CI regression gate |
-| `docs` | Architecture, service handbooks, deployment notes, roadmap, and update plan |
+| `docs` | Architecture, service handbooks, deployment notes, roadmap, and historical project records |
 | `docker-compose.yml` | Local multi-service development stack |
 
 ## User capabilities
 
 - Create an organization and its first workspace, department, and protected
   Owner account.
-- Sign in, upload supported documents (PDF, DOCX, XLSX, CSV, TXT) or folders,
+- Sign in, upload supported documents (PDF, DOCX, XLSX, CSV, TXT, PPTX, and
+  Markdown) or folders,
   track durable indexing jobs, manage document folders/editions/**Supersedes**
   links, and ask questions across saved, branched, and workspace-shared
   conversations with streaming cited answers, edition-aware citations, PDF
@@ -43,9 +44,16 @@ before configuring it for organizational data.
   extracted text/spreadsheet excerpts, or visual page images when available.
 - Review workspace settings, users, departments, ranked custom roles, query and
   retrieval analytics, **Knowledge Gaps**, **Evaluation Candidates**,
-  append-only audit logs, and Google Drive integrations according to permission.
+  append-only audit logs, and configured source connectors according to
+  permission.
 - Test document eligibility without LLM calls in **Permission Simulator**.
-- Import supported Google Drive files through the authorized integration flow.
+- Ask which indexed documents are currently accessible. Role-list answers
+  require an authorized role-list permission; upload permission alone does not
+  grant access to role or user administration.
+- Import supported Google Drive files through the authorized integration flow,
+  or use workspace-configured scheduled connectors.
+- Run a bounded, read-only Spreadsheet Query against an accessible retained
+  CSV or XLSX file when the required personal-data permission is granted.
 
 Organizations can define custom roles that apply organization-wide or to one
 department. The protected Owner role remains organization-wide, and a

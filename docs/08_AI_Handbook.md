@@ -1,9 +1,10 @@
 # AI Handbook
 
-This handbook covers the text RAG service (`apps/ai-service`, port 8000) and
+This handbook covers the text AI service (`apps/ai-service`, port 8000) and
 the optional visual service (`apps/ai-service-visual`, port 8001). Both use
-Qdrant. Text generation uses a local Ollama model; visual question answering
-uses the visual service's model stack.
+Qdrant. Text generation uses local Ollama by default; workspace policy can
+allow other configured providers. Visual question answering uses the visual
+service's model stack.
 
 ## Services and models
 
@@ -120,8 +121,11 @@ fails.
 3. Explicit requests select an integer version. Default queries select the latest
    authorized member of each family using upload time for unversioned copies.
    Comparisons retrieve up to three passages per version in parallel.
-4. The CPU cross-encoder reranks up to 30 candidates. Scores below -2.5 can
-   trigger one query rewrite. If no score reaches -6, ordinary Ask can relax
+4. The CPU cross-encoder reranks up to 30 candidates. Weak or empty retrieval
+   can trigger one search rewrite. When the model confidently corrects an
+   obvious English typo, Ask returns and displays `interpreted_question`;
+   names, identifiers, quoted values, and numbers are preserved. Uncertain
+   wording is left unchanged. If no score reaches -6, ordinary Ask can relax
    the version filter within the authorized topic and label the fallback.
 5. At most five passages enter the prompt. Only the strongest two can include
    nearby text. The best passages sit at the beginning and end. The 4096-token
@@ -138,6 +142,21 @@ fails.
    lists sentences whose values could not be matched and stays with the answer
    in history. This checks literal values. Confirm that the surrounding context
    supports the claim before relying on the answer.
+
+Ask handles questions about its search-settings controls as product help rather
+than searching workspace documents. Organization role-list questions use the
+same permission and department scope as the roles endpoint; users without a
+role-list permission receive a denial without querying role names.
+
+Users can also ask which indexed documents they can access. The answer lists
+only currently readable documents, is capped at 100 entries, and does not
+reveal restricted files. A user's `documents:upload` grant permits document
+upload; it does not grant access to role or user administration, which has
+separate permissions.
+
+When Ask confidently corrects an obvious English typo, it shows the
+interpreted question with the answer. It preserves names, identifiers, quoted
+values and numbers; uncertain wording is left unchanged.
 
 Run the edition fixture with `python evaluate.py --fixture question_set_versions.json --variants hybrid-rerank`.
 The pull-request gate checks exact source editions for agreement,
@@ -251,6 +270,7 @@ return before the response cap is applied. The query cap defaults to 1,000.
 | `rows` | Array of JSON objects. Each row has one value for every name in `columns`, with SQL `NULL` represented as JSON `null`. Use `[]` for an empty result and retain the column names. |
 | `truncated` | Boolean. `true` when the row cap omits at least one row from the query result. `false` when all rows are included, even if the result size equals the cap. |
 | `chart_hint` | Optional chart recommendation, represented by `null` or an object with `type` (`bar`, `line`, or `pie`), `label_column`, and `value_column`. Both column names must appear in `columns`, and the value column supplies numeric data. |
+| `interpreted_question` | Optional corrected English question, returned only for a clear spelling or spacing correction. SQL identifiers, quoted values, and numbers are not silently changed. |
 
 All four fields are present. Use `chart_hint: null` when there is no chart
 recommendation. The table always uses `columns` to order cells.

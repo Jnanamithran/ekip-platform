@@ -20,6 +20,7 @@ import StatusBanner from "../ui/StatusBanner";
 import CitationTab from "./CitationTab";
 import VerificationControl from "../documents/VerificationControl";
 import { apiFetch, rateAnswer, submitEvaluationFeedback } from "../../lib/apiClient";
+import { parseAnswerInline, parseAnswerMarkdown } from "../../lib/answerMarkdown";
 
 const CLAIM_META = {
   supported: { label: "Claim supported", tone: "success", icon: CheckCircle2 },
@@ -106,6 +107,41 @@ export default function AnswerResult({
     return sources.find((s) => s.source_num === num) || (sources.every((s) => s.source_num == null) ? sources[num - 1] : null);
   }
 
+  function renderInlineAnswer(text, keyPrefix) {
+    return parseAnswerInline(text).map((part, index) => {
+      const key = `${keyPrefix}-${index}`;
+      if (part.type === "strong") return <strong key={key}>{part.text}</strong>;
+      if (part.type !== "citation") return part.text;
+
+      const num = Number(part.text.match(/\d+/)?.[0]);
+      const matched = resolveSourceByNum(num);
+      if (!matched) {
+        return <span className="source-label mx-0.5" key={key}>[{num}]</span>;
+      }
+      return (
+        <button
+          key={key}
+          type="button"
+          title={`Verify source ${num}: ${matched.filename}`}
+          onClick={() => {
+            if (onSelectSource) {
+              onSelectSource(matched, num, sources);
+            } else if (onVisualPreview && matched.type === "visual") {
+              onVisualPreview(matched);
+            } else if (onPreview && matched.document_id) {
+              onPreview(matched.document_id, matched.filename, matched.page, matched.version_number);
+            } else if (onTextPreview && matched.excerpt) {
+              onTextPreview(matched.filename, matched.page, matched.excerpt);
+            }
+          }}
+          className="source-label mx-0.5 cursor-pointer"
+        >
+          [{num}]
+        </button>
+      );
+    });
+  }
+
   async function copy() {
     try {
       const saved = await apiFetch("/ai/history/" + encodeURIComponent(historyId) + "/copy");
@@ -146,41 +182,23 @@ export default function AnswerResult({
         </div>
       )}
 
+      {result.interpreted_question && (
+        <p role="status" className="text-xs text-muted">
+          Interpreting your question as: <span className="text-secondary">{result.interpreted_question}</span>
+        </p>
+      )}
+
       {answer && (
-        <div className="prose-response max-w-[68ch] whitespace-pre-line wrap-anywhere text-content">
-          {answer.split(/(\[SOURCE \d+\]|\[S\d+\]|\[\d+\])/gi).map((part, index) => {
-            if (index % 2 === 0) return part;
-            const num = Number(part.match(/\d+/)?.[0]);
-            const matched = resolveSourceByNum(num);
-            if (!matched) {
-              return (
-                <span className="source-label mx-0.5" key={index}>
-                  [{num}]
-                </span>
-              );
-            }
-            return (
-              <button
-                key={index}
-                type="button"
-                title={`Verify source ${num}: ${matched.filename}`}
-                onClick={() => {
-                  if (onSelectSource) {
-                    onSelectSource(matched, num, sources);
-                  } else if (onVisualPreview && matched.type === "visual") {
-                    onVisualPreview(matched);
-                  } else if (onPreview && matched.document_id) {
-                    onPreview(matched.document_id, matched.filename, matched.page, matched.version_number);
-                  } else if (onTextPreview && matched.excerpt) {
-                    onTextPreview(matched.filename, matched.page, matched.excerpt);
-                  }
-                }}
-                className="source-label mx-0.5 cursor-pointer"
-              >
-                [{num}]
-              </button>
-            );
-          })}
+        <div className="prose-response max-w-[68ch] space-y-2 wrap-anywhere text-content">
+          {parseAnswerMarkdown(answer).map((block, blockIndex) => block.type === "list" ? (
+            <ul className="list-disc space-y-1 pl-5" key={`list-${blockIndex}`}>
+              {block.items.map((item, itemIndex) => (
+                <li key={`item-${itemIndex}`}>{renderInlineAnswer(item, `${blockIndex}-${itemIndex}`)}</li>
+              ))}
+            </ul>
+          ) : (
+            <p key={`paragraph-${blockIndex}`}>{renderInlineAnswer(block.text, `${blockIndex}`)}</p>
+          ))}
         </div>
       )}
 
