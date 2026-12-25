@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, GripVertical, Lock } from "lucide-react";
+import { Link } from "react-router-dom";
 import ModalBackdrop from "../components/motion/ModalBackdrop";
 import PageTransition from "../components/motion/PageTransition";
 import { useAuth } from "../lib/AuthContext";
@@ -84,12 +85,12 @@ const PERMISSION_DETAILS = {
   },
   "drive:connect": {
     label: "Connect Google Drive",
-    group: "Integrations",
+    group: "Google Drive",
     description: "Authenticate and connect Google Drive accounts",
   },
   "drive:import": {
     label: "Import from Drive",
-    group: "Integrations",
+    group: "Google Drive",
     description: "Import files and folders directly from Google Drive",
   },
   "users:manage": {
@@ -645,6 +646,17 @@ export default function RoleManagement({ embedded = false }) {
                               {allSelected ? "Deselect all" : "Select all"}
                             </button>
                           </div>
+                          {groupName === "Google Drive" && (
+                            <p className="mb-2 text-xs text-muted">
+                              Other source providers are managed by workspace admins in the{" "}
+                              {(isOrgOwner || user?.permissions?.includes("workspace:manage")) ? (
+                                <Link className="text-accent hover:underline" to="/app/source-connectors">
+                                  Source Connectors catalog
+                                </Link>
+                              ) : "Source Connectors catalog"}
+                              ; their imported copies use the EKIP roles selected during setup.
+                            </p>
+                          )}
 
                           <div className="flex flex-col gap-2">
                             {items.map(({ permission, label, description }) => {

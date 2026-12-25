@@ -118,8 +118,8 @@ const GUIDES = {
   analytics: {
     summary: "Review workspace activity, usage, and performance.",
     sections: [
-      { title: "Usage trends", body: "Use request and token metrics to understand activity and capacity." },
-      { title: "Performance signals", body: "Compare latency and retrieval outcomes before changing models or search settings." },
+      { title: "Question activity", body: "Compare seven-day question volume, unanswered rates, and average latency by role." },
+      { title: "Repeated questions", body: "Use recurring questions to spot topics that may need better documentation." },
     ],
   },
   "query-history": {

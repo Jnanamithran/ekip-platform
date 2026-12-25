@@ -28,10 +28,10 @@ npm exec --offline -- prisma migrate deploy
 npm run dev
 ```
 
-The backend runs three background timers on startup: durable document
-ingestion (`nextDocumentIngestion`), Qdrant index/ACL outbox sync
-(`nextDocumentIndexOperation`), and daily retrieval-trace retention cleanup
-(`startRetrievalTraceRetention`, controlled by `RETRIEVAL_TRACE_RETENTION_DAYS`).
+The backend starts workers for durable document ingestion
+(`nextDocumentIngestion`), Qdrant index/ACL outbox sync
+(`nextDocumentIndexOperation`), and scheduled connector sync
+(`startConnectorWorker`).
 The package scripts are `dev` (nodemon), `start` (Node), `test` (Jest),
 `lint` (oxlint), and `migrate:qdrant-roles` (Qdrant ACL backfill script).
 The separate Compose `migrate` service applies migrations before starting the
@@ -51,7 +51,7 @@ and an organization **Owner** flag (`is_owner`):
   roles built from `PERMISSIONS` (20 assignable grants: `data:query`,
   `data_sources:manage`, `documents:search`, `documents:upload`,
   `documents:delete`, `documents:reindex`, `documents:manage_access`,
-  `playground:run`, `permissions:simulate_roles`, `permissions:simulate_users`,
+  `documents:view_pii`, `permissions:simulate_roles`, `permissions:simulate_users`,
   `evaluations:manage`, `drive:connect`, `drive:import`, `users:manage`,
   `roles:manage`, `departments:manage`, `prompts:manage_team`,
   `workspace:manage`, `analytics:view`, `knowledge_gaps:view`).
@@ -97,7 +97,7 @@ All `/admin` endpoints are permission-gated (`users:manage`, `workspace:manage`,
 | Method and path | Purpose |
 | --- | --- |
 | `GET /admin/analytics/queries` | Organization query counts for recent 7 UTC days (`analytics:view`) |
-| `GET /admin/analytics/retrieval` | 7-day retrieval trace count, average latency, and prompt/output tokens (`analytics:view`) |
+| `GET /admin/analytics/usage` | Seven-day question counts, unanswered rates, average latency by role, and owner-only repeated questions (`analytics:view`) |
 | `GET /admin/knowledge-gaps` | 90-day clustered unanswered questions scoped by manageable departments (`knowledge_gaps:view` or `workspace:manage`) |
 | `GET /admin/evaluation-candidates`, `GET .../export`, `PATCH .../:id` | Review, approve/reject, and export synthetic feedback evaluation fixtures (`evaluations:manage` or `workspace:manage`) |
 | `GET /admin/audit`, `GET /admin/audit/export` | Paginated append-only audit log and CSV export (`audit:view`) |
@@ -146,7 +146,6 @@ for internal AI-service job callbacks):
 | `GET`, `POST /ai/conversations`, `PATCH`, `DELETE /ai/conversations/:id` | Create, list, rename, or delete saved conversation threads |
 | `POST /ai/conversations/:id/branches` | Branch a conversation from a prior turn after rechecking document access |
 | `POST /ai/conversations/:id/shares`, `DELETE .../:viewerId`, `GET /ai/shared-conversations`, `GET /ai/shared-conversations/:id` | Share conversations with workspace members and read shared turns with live permission checks |
-| `GET /ai/playground/options`, `GET /ai/playground/traces`, `GET /ai/playground/traces/:id`, `POST /ai/playground`, `POST /ai/playground/authorize-context` | Role-scoped Playground, persisted retrieval traces, and context recheck, gated by `documents:search` and `playground:run` |
 | `GET /ai/permission-simulator/options`, `POST /ai/permission-simulator` | Document eligibility and passage check, gated by `documents:search` and the caller's `permissions:simulate_users` or `permissions:simulate_roles` grant |
 | `POST /ai/ingest` | Upload a document (`202` queued job, `200` unchanged or access-updated match, `409` to confirm replacement when grants differ) |
 | `POST /ai/documents/:id/reindex` | Queue a durable reindex job (`202`), preserving active version until publish |
@@ -237,7 +236,6 @@ change. Do not edit a deployed migration in place.
 | `TRUST_PROXY` | No | Comma-separated IP/CIDR list for Express `trust proxy` |
 | `SQL_SOURCE_ALLOWED_HOSTS` | No | Comma-separated host allowlist for external PostgreSQL data sources |
 | `SQL_SOURCE_REQUIRE_TLS` | No | Require verified TLS (`true`/`false`) for external PostgreSQL connections |
-| `RETRIEVAL_TRACE_RETENTION_DAYS` | No | Days to retain `RetrievalTrace` rows (default `30`, `1`–`3650`) |
 | `DOCUMENT_INGEST_WORKERS` | No | Number of background ingestion workers (default `2`) |
 | `UPLOAD_STORAGE_DIR` | No | Private retained upload directory |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Drive only | Google OAuth client |

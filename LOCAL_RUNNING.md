@@ -113,7 +113,9 @@ Invoke-RestMethod http://127.0.0.1:6333/collections
 Upload a synthetic TXT or CSV file, wait for **Indexed** in **Documents**, and ask a
 question about it. Open the citation to verify the text. For visual smoke
 testing, repeat the check with a sample image-only PDF and open the cited
-page.
+page. For the complete synthetic-data walkthrough covering uploads, roles,
+connectors, assistants, SQL, and expected results, see the
+[manual workflow testing guide](docs/Workflow_Testing_Guide.md).
 
 If Qdrant refuses the connection, verify the original instance is running
 and listening on 6333. If Prisma reports a missing column, run

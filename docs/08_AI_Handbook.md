@@ -143,14 +143,6 @@ Run the edition fixture with `python evaluate.py --fixture question_set_versions
 The pull-request gate checks exact source editions for agreement,
 supersession and contradiction, plus citation coverage for conflicts.
 
-### RAG Playground
-
-Open **RAG Playground** in the sidebar with `documents:search` and `roles:manage` access. Choose a search-enabled role and its department, enter a question, and run the query. Owners can also inspect the Owner role within the current workspace.
-
-Use **Retrieval tuning** to adjust candidates per retriever, fused top-k, prompt passages, fusion weights, and score cutoffs for one run. Dense and BM25 show the authorized candidates before score cutoffs. RRF shows the weighted merge, and Reranker shows which scored passages reached the final prompt. The trace includes the exact messages sent to the model, the cited answer, and stage timings. Playground runs are kept out of answer history.
-
-Both the selected role and the caller must be able to read each passage. The backend rechecks document access versions before releasing a trace. [Demo questions](../apps/ai-service/tests/fixtures/demo_corpus/questions.json)
-
 ### Permission Simulator
 
 Open **Permission Simulator** with `documents:search` and either `permissions:simulate_users` or `permissions:simulate_roles`. User mode uses the selected account's effective departments and role. Role mode uses the selected department or, for Owner, the current workspace. The available modes follow your assigned simulator permissions.
@@ -237,7 +229,6 @@ embeddings for MaxSim from the original PDF.
 | `POST /compare` | Compare two distinct authorized documents and return cited shared points, differences, and conflicts |
 | `POST /sql/ask` | Generate, validate, and run a read-only PostgreSQL SELECT query |
 | `POST /data-sources/introspect` | Introspect external PostgreSQL schema metadata |
-| `POST /playground` | Role-scoped retrieval/rerank/prompt trace for RAG Playground |
 | `POST /permission-simulator/retrieve` | Zero-LLM chunk retrieval for Permission Simulator |
 | `POST /preview` | Return extracted pages/sheets for DOCX, XLSX, CSV, and TXT |
 | `POST /preview/pdf-page-image` | Render an authorized PDF page as a no-store JPEG image |

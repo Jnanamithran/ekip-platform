@@ -22,7 +22,7 @@ const TAB_DESCRIPTIONS = {
   users: "Manage workspace members, departments, role assignments, and password resets.",
   roles: "Configure organization-wide or department-scoped roles and permission hierarchy.",
   departments: "Organize teams and department boundaries across your workspace.",
-  analytics: "Track 7-day search activity, retrieval traces, latency, and token usage.",
+  analytics: "Review 7-day search activity, unanswered rates, and average question latency.",
   "query-history": "Review workspace Ask queries, feedback ratings, and export reports.",
   "knowledge-gaps": "Clustered unanswered questions from the last 90 days.",
   "knowledge-health": "Monitor stale editions, duplicate content, and recorded conflicts.",

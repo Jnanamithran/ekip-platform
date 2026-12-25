@@ -4,7 +4,7 @@ The frontend is the React 19 and Vite application in this directory. It
 provides the browser UI for EKIP—including **Ask** (streaming SSE answers,
 documents, SQL, automatic routing, claim verification, saved conversations,
 branching, and shared threads), **Prompt Library**, **Compare documents**,
-**RAG Playground** (with saved traces), **Permission Simulator**, **Documents**
+**Permission Simulator**, **Documents**
 (folders, versions, access controls, and region-highlighted previews),
 **SourceVerificationDrawer**, **Admin Console**, **Data Sources**, **Audit
 Log**, **Analytics**, **Knowledge Gaps**, **Evaluation Candidates**, the

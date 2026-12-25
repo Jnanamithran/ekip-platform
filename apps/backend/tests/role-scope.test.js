@@ -19,6 +19,7 @@ const mockPrisma = {
     updateMany: jest.fn(),
     create: jest.fn(),
     findFirst: jest.fn(),
+    findMany: jest.fn(),
     update: jest.fn(),
   },
   documentRoleAccess: {
@@ -88,6 +89,27 @@ describe('department-scoped roles', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockPrisma.user.findUnique.mockResolvedValue(makeAuthUser());
+    mockPrisma.organizationRole.findMany.mockResolvedValue([]);
+  });
+
+  it('lets workspace admins read role options without granting role management', async () => {
+    const authUser = makeAuthUser();
+    authUser.role.permissions = ['workspace:manage'];
+    mockPrisma.user.findUnique.mockResolvedValue(authUser);
+
+    const response = await request(app)
+      .get('/roles')
+      .set(authHeaders());
+
+    expect(response.status).toBe(200);
+    expect(response.body.roles).toEqual([]);
+    expect(response.body.permissions).toContain('drive:import');
+
+    await request(app)
+      .post('/roles')
+      .set(authHeaders())
+      .send({ name: 'Connector role', permissions: [] })
+      .expect(403);
   });
 
   it('creates department roles with the selected department scope', async () => {

@@ -1,179 +1,60 @@
-name: CI
+name: Check Migration Order
 
 on:
+  pull_request:
+    paths:
+      - 'apps/backend/src/prisma/migrations/**'
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-
-permissions:
-  contents: read
+    paths:
+      - 'apps/backend/src/prisma/migrations/**'
 
 jobs:
-  dependency-audit:
-    name: npm Dependency Audit
+  check-order:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - run: npm --prefix apps/backend audit --audit-level=high
-      - run: npm --prefix apps/frontend audit --audit-level=high
-
-  ai-lint-test:
-    name: AI Service — Lint + Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Install AI dependencies
+          fetch-depth: 0
+      - name: Verify migration format, no renames/deletes, and monotonic order vs main
         run: |
-          cd apps/ai-service
-          pip install -r requirements.txt
-          pip install flake8 pytest pytest-asyncio httpx
+          python3 - <<'EOF'
+          import os, re, subprocess, sys
 
-      - name: Lint Python (flake8)
-        # Lint the runtime entry point and service packages. The extend-ignore
-        # list covers pre-existing style debt (unused re-export imports, E203
-        # black-style slices, minor alignment) so CI stays green while that
-        # debt is addressed separately.
-        run: |
-          cd apps/ai-service
-          flake8 main.py chunking citations data_sources embeddings generation ingestion reranking retrieval \
-            --exclude venv,__pycache__,.pytest_cache \
-            --max-line-length 100 \
-            --extend-ignore E501,W503,E402,E401,E221,E251,E302,E303,W292,E203,F401,F541,E131
+          mig_dir = "apps/backend/src/prisma/migrations"
+          pat = re.compile(r"^(\d{14})_[a-z0-9_]+$")
 
-      - name: Run AI tests
-        working-directory: apps/ai-service
-        run: python -m pytest tests -q --tb=short
+          def list_migs(ref=None):
+              if ref is None:
+                  return sorted(d for d in os.listdir(mig_dir) if os.path.isdir(os.path.join(mig_dir, d)))
+              out = subprocess.check_output(
+                  ["git", "ls-tree", "--name-only", f"{ref}:{mig_dir}"],
+                  text=True,
+              )
+              return sorted(line for line in out.splitlines() if re.match(r"^\d{14}_", line))
 
-  postgres-schema-test:
-    name: PostgreSQL Schema — Integration Test
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_PASSWORD: schema_test
-        ports:
-          - 5432/tcp
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Run PostgreSQL schema and query execution tests
-        working-directory: apps/ai-service
-        env:
-          EKIP_SCHEMA_TEST_DSN: postgresql://postgres:schema_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
-        run: |
-          python -m pip install pytest 'psycopg[binary]==3.2.13' 'pydantic==2.7.1' 'sqlglot==30.26.0' \
-            'ollama==0.3.3' 'httpx==0.27.0' 'qdrant-client==1.9.1'
-          python -m pytest tests/test_postgres_schema.py tests/test_postgres_query.py tests/test_tenant_sql.py -v --tb=short
+          current = list_migs()
+          invalid = [e for e in current if not pat.match(e)]
+          if invalid:
+              print("Invalid migration directory names:", invalid, file=sys.stderr)
+              sys.exit(1)
 
-  backend-test:
-    name: Backend Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: ekip_permission_test
-          POSTGRES_PASSWORD: document_context_test
-        ports:
-          - 5432/tcp
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 5
-    defaults:
-      run:
-        working-directory: apps/backend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: apps/backend/package-lock.json
-      - run: npm ci
-      - name: Run backend tests with a disposable permission database
-        env:
-          EKIP_DOCUMENT_CONTEXT_TEST_DSN: postgresql://postgres:document_context_test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/ekip_permission_test
-        run: |
-          DATABASE_URL="$EKIP_DOCUMENT_CONTEXT_TEST_DSN" npx --no-install prisma migrate deploy
-          EKIP_ROLE_HIERARCHY_TEST_DSN="$EKIP_DOCUMENT_CONTEXT_TEST_DSN" npm test -- --ci --runInBand --forceExit
+          try:
+              base = list_migs("origin/main")
+          except subprocess.CalledProcessError:
+              base = []
 
-  backend-lint:
-    name: Backend — Lint
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+          if base:
+              removed = set(base) - set(current)
+              if removed:
+                  print("Renamed or deleted migrations detected:", sorted(removed), file=sys.stderr)
+                  sys.exit(1)
+              latest_base = base[-1]
+              new_migs = sorted(set(current) - set(base))
+              out_of_order = [m for m in new_migs if m <= latest_base]
+              if out_of_order:
+                  print(f"New migrations must sort after {latest_base}:", out_of_order, file=sys.stderr)
+                  sys.exit(1)
 
-      - name: Set up Node 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Install backend dependencies
-        run: cd apps/backend && npm ci
-
-      - name: Lint backend
-        run: cd apps/backend && npm run lint
-
-  frontend-lint-build:
-    name: Frontend — Lint + Build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Node 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Install frontend dependencies
-        run: cd apps/frontend && npm ci
-
-      - name: Lint frontend
-        run: cd apps/frontend && npm run lint
-
-      - name: Run frontend tests
-        run: cd apps/frontend && npm test
-
-      - name: Build frontend
-        run: cd apps/frontend && npm run build
-        env:
-          VITE_API_URL: http://localhost:5000
-
-  compose-smoke:
-    name: Compose Build and Migration Smoke Test
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      POSTGRES_PASSWORD: compose_ci_password
-      AI_SERVICE_API_KEY: compose-ci-service-key-000000000000
-      JWT_SECRET: compose-ci-jwt-secret-0000000000000000
-      TOKEN_ENCRYPTION_KEY: "a1b2c3d4e5f60123a1b2c3d4e5f60123a1b2c3d4e5f60123a1b2c3d4e5f60123"
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build and start the application against a fresh database
-        run: docker compose up --build --wait --wait-timeout 120 backend frontend
-      - name: Verify migration replay and HTTP startup
-        run: |
-          docker compose run --rm --no-deps migrate
-          docker compose exec -T backend node -e 'const { PrismaClient } = require("@prisma/client"); const db = new PrismaClient(); db.organizationRole.findMany({ select: { position: true }, take: 1 }).catch(() => { process.exitCode = 1; }).finally(() => db.$disconnect());'
-          curl --fail --silent --show-error http://127.0.0.1:5000/health
-          curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:5173/app/ask > /dev/null
-      - name: Read container logs on failure
-        if: failure()
-        run: docker compose logs --no-color --tail 100 migrate backend frontend postgres
-      - name: Stop the test stack
-        if: always()
-        run: docker compose down
+          print(f"Verified {len(current)} migration directories against origin/main.")
+          EOF

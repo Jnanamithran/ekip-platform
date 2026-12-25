@@ -24,10 +24,10 @@ flowchart LR
 
 | Service | Responsibility | Persistent data |
 | --- | --- | --- |
-| Frontend | Signup, login, unified Ask (streaming answers, documents, SQL, auto-routing, claim verification, saved/branched/shared threads), Prompt Library, Compare documents, RAG Playground, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, Admin Console, `Ctrl/Cmd+K` Command Palette, and integrations | None |
-| Backend | Authentication, ranked RBAC, organization/document/data-source APIs, conversations/shares/prompts/feedback, durable ingest & ACL/cleanup/trace-retention workers, AI proxy, Drive integration | PostgreSQL records and retained originals |
-| PostgreSQL | Accounts, organizations, workspaces, departments, ranked roles, documents, editions, ingest jobs, cleanup/ACL ops, folder & data-source policies, conversations, branches, shares, saved prompts, retrieval traces, evaluation feedback, audit log, refresh tokens, answer history (28 Prisma models) | Database volume |
-| Text AI service | Parsing (PDF/DOCX/XLSX/CSV/TXT), hidden-content/instruction sanitization, PDF table & word-box extraction, structure-aware chunking, optional contextualization, retrieval, reranking, citation-grounded answers, claim verification, comparison, query routing, Playground/Simulator retrieval, NL-to-SQL | Text vectors and payloads in Qdrant |
+| Frontend | Signup, login, unified Ask (streaming answers, documents, SQL, auto-routing, claim verification, saved/branched/shared threads), Prompt Library, Compare documents, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, Admin Console, `Ctrl/Cmd+K` Command Palette, and integrations | None |
+| Backend | Authentication, ranked RBAC, organization/document/data-source APIs, conversations/shares/prompts/feedback, durable ingest, ACL/cleanup, and connector-sync workers, AI proxy, Drive integration | PostgreSQL records and retained originals |
+| PostgreSQL | Accounts, organizations, workspaces, departments, ranked roles, documents, editions, ingest jobs, cleanup/ACL ops, folder & data-source policies, conversations, branches, shares, saved prompts, evaluation feedback, audit log, refresh tokens, answer history | Database volume |
+| Text AI service | Parsing (PDF/DOCX/XLSX/CSV/TXT), hidden-content/instruction sanitization, PDF table & word-box extraction, structure-aware chunking, optional contextualization, retrieval, reranking, citation-grounded answers, claim verification, comparison, query routing, Permission Simulator retrieval, NL-to-SQL | Text vectors and payloads in Qdrant |
 | Visual AI service | Scanned-page rendering/indexing (`ekip_visual_documents_maxsim`), image-grounded answers, and visual document cleanup | Visual vectors in Qdrant and page images in shared storage |
 | Qdrant | Vector collections (`ekip_documents_hybrid`, `ekip_visual_documents`, `ekip_visual_documents_maxsim`) | Qdrant volume |
 | Ollama | Local text generation using configurable `LLM_MODEL` (`qwen3.5:4b` default, `llama3.2:3b` fallback, and `qwen2.5-coder:7b` for SQL) | Model volume |
@@ -81,11 +81,8 @@ flowchart LR
    backend resolves table, column, and row policies into the AI service's
    `sqlglot`-validated, read-only query pipeline (`statement_timeout`, row cap,
    and eligible validation/execution retry).
-6. **RAG Playground & Permission Simulator:** Authorized admins can inspect
-   retrieval/reranking traces, persisted `RetrievalTrace` runs, and exact prompt
-   messages in **RAG Playground** (intersecting caller and selected role scope,
-   outside answer history) or run zero-LLM eligibility checks in **Permission
-   Simulator**.
+6. **Permission Simulator:** Authorized users can check document eligibility
+   and matching passages without generating an answer.
 
 When the user has accessible visual-indexed pages, the text service calls the
 visual service in parallel and selects the best result by answer presence and
