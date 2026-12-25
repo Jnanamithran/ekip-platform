@@ -187,7 +187,7 @@ services:
       - ekip-net
 
   postgres:
-    image: postgres:16.16-alpine
+    image: postgres:19.0-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project root .env file}
