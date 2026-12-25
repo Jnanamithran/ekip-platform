@@ -1,6 +1,6 @@
 version: 2
 updates:
-  # Node.js / Express backend, React frontend, website, and root workspace
+  # Node.js apps (max 1 grouped PR per directory per month)
   - package-ecosystem: "npm"
     directories:
       - "/"
@@ -8,72 +8,95 @@ updates:
       - "/apps/frontend"
       - "/apps/website"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
-      npm-dev-minor-patch:
-        dependency-type: "development"
-        update-types:
-          - "minor"
-          - "patch"
-      npm-prod-minor-patch:
-        dependency-type: "production"
-        update-types:
-          - "minor"
-          - "patch"
+      npm-updates:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      npm-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
-  # Python AI services (FastAPI / RAG / ColPali & Qwen2-VL)
+  # Python AI services (max 1 grouped PR per directory per month)
   - package-ecosystem: "pip"
     directories:
       - "/apps/ai-service"
-      - "/apps/ai-service-visual" # remove if this folder has no requirements.txt / pyproject.toml
+      - "/apps/ai-service-visual" # remove if no requirements.txt / pyproject.toml here
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 10
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1
     commit-message:
       prefix: "chore(deps)"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
-      python-minor-patch:
-        update-types:
-          - "minor"
-          - "patch"
+      pip-updates:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      pip-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
-  # Service Dockerfiles
+  # Dockerfiles (grouped, max 1 PR per Dockerfile per month)
   - package-ecosystem: "docker"
     directories:
       - "/apps/backend"
       - "/apps/frontend"
       - "/apps/ai-service"
-      # - "/apps/ai-service-visual" # uncomment if it has its own Dockerfile
-      # - "/"                       # uncomment if there is a root Dockerfile
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    open-pull-requests-limit: 1
     commit-message:
       prefix: "chore(docker)"
+    groups:
+      docker-updates:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      docker-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
-  # Root docker-compose.yml base image tags
-  # Note: Dependabot looks for standard compose filenames (e.g., docker-compose.yml / compose.yaml);
-  # non-standard filenames like cpu.yml or dev.yml are typically not auto-detected.
+  # docker-compose.yml (grouped, max 1 PR per month)
   - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    open-pull-requests-limit: 1
     commit-message:
       prefix: "chore(compose)"
+    groups:
+      compose-updates:
+        applies-to: version-updates
+        patterns:
+          - "*"
 
-  # GitHub Actions workflows (keeps actions/checkout, codeql-action, etc. current)
+  # GitHub Actions (grouped, max 1 PR per month)
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    open-pull-requests-limit: 1
     commit-message:
       prefix: "chore(ci)"
     groups:
-      github-actions:
+      actions-updates:
+        applies-to: version-updates
         patterns:
           - "*"
