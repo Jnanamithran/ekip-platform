@@ -3,7 +3,7 @@
 
 # --- Visual retrieval / VLM ---
 colpali-engine==0.3.18
-transformers>=5.3.0,<6.0.0   # must satisfy colpali-engine 0.3.18
+transformers>=5.27.1,<6.0.0   # must satisfy colpali-engine 0.3.18
 accelerate
 bitsandbytes
 qwen-vl-utils
