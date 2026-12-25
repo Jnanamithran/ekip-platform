@@ -10,7 +10,8 @@ const { canViewPersonalData, maskPersonalText, maskPersonalPayload } = require('
 const { resolveSqlSource, sqlHistoryAuthorization, filterSqlHistory } = require('../services/sqlSourceAuthorization');
 const { askSettings, AskSettingsError } = require('../services/askSettings');
 const { RECAP_MODEL, buildConversationRecap, isConversationRecap } = require('../services/conversationRecap');
-const { workspaceChatIntent, workspaceChatReply } = require('../services/workspaceConversation');
+const { workspaceChatIntent, workspaceChatReply, workspaceRoleReply } = require('../services/workspaceConversation');
+const { canListOrganizationRoles, listVisibleOrganizationRoles } = require('../services/organizationRoleAccess');
 const { resolveForAsk } = require('./teamAssistants.controller');
 const { resolveDocumentFolder, lockDocumentFolders } = require('../services/documentFolders');
 const { principalSelect, principalFromUser } = require('../services/userPrincipal');
@@ -91,6 +92,14 @@ const UPLOAD_STORAGE_DIR = path.resolve(
 );
 const prisma = new PrismaClient();
 
+async function workspaceChatAnswer(query, user) {
+  if (workspaceChatIntent(query) !== 'roles') return workspaceChatReply(query, user);
+  if (!canListOrganizationRoles(user)) {
+    return 'You do not have permission to view organization roles. Ask a workspace administrator for access.';
+  }
+  return workspaceRoleReply(await listVisibleOrganizationRoles(prisma, user));
+}
+
 function storedDocumentPath(storageKey) {
   if (
     typeof storageKey !== 'string' ||
@@ -133,14 +142,86 @@ function isJsonObject(value) {
 }
 
 const SQL_RESULT_ROW_LIMIT = 100;
+const DOCUMENT_LIST_WORDS = [
+  'access', 'accessible', 'all', 'are', 'available', 'can', 'do', 'doc', 'docs',
+  'document', 'documents', 'file', 'files', 'have', 'i', 'list', 'me', 'my',
+  'read', 'see', 'show', 'the', 'to', 'view', 'what', 'which',
+];
+
+function oneEditDistance(left, right) {
+  if (left === right) return 0;
+  if (Math.abs(left.length - right.length) > 1) return 2;
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    if (left[index] === right[index]) continue;
+    if (left.length === right.length) {
+      return left[index] === right[index + 1] && left[index + 1] === right[index] &&
+        left.slice(index + 2) === right.slice(index + 2) ? 1 : 2;
+    }
+    return left.length < right.length
+      ? left.slice(index) === right.slice(index + 1) ? 1 : 2
+      : left.slice(index + 1) === right.slice(index) ? 1 : 2;
+  }
+  return Math.abs(left.length - right.length);
+}
+
+function preserveWordCase(original, replacement) {
+  if (original === original.toUpperCase()) return replacement.toUpperCase();
+  if (original[0] === original[0].toUpperCase()) {
+    return replacement[0].toUpperCase() + replacement.slice(1);
+  }
+  return replacement;
+}
+
+function accessibleDocumentQuery(query) {
+  const matches = [...query.matchAll(/[A-Za-z]+/g)];
+  const words = [];
+  const replacements = [];
+  for (const match of matches) {
+    const original = match[0];
+    const word = original.toLowerCase();
+    let corrected = word;
+    if (word === 'o' && words.at(-1) === 'access') {
+      corrected = 'to';
+    } else if (!DOCUMENT_LIST_WORDS.includes(word) && word.length >= 4) {
+      const candidates = DOCUMENT_LIST_WORDS.filter((candidate) =>
+        candidate.length >= 4 && oneEditDistance(word, candidate) === 1
+      );
+      if (candidates.length === 1) corrected = candidates[0];
+    }
+    words.push(corrected);
+    if (corrected !== word) {
+      replacements.push({
+        start: match.index,
+        end: match.index + original.length,
+        value: preserveWordCase(original, corrected),
+      });
+    }
+  }
+  const normalized = words.join(' ');
+  const recognized =
+    /^(what|which) (?:(?:(?:all )?are(?: all)?|all) )?(?:the )?(docs?|documents?|files?) (can i (access|see|read|view)|(?:do )?i have( access to)?|are (available|accessible)( to me)?)$/.test(normalized) ||
+    /^(list|show) (me )?(all )?(my |accessible |available )?(docs?|documents?|files?)$/.test(normalized);
+  if (!recognized) return null;
+
+  let interpretedQuestion = query;
+  for (const replacement of replacements.reverse()) {
+    interpretedQuestion = interpretedQuestion.slice(0, replacement.start) +
+      replacement.value + interpretedQuestion.slice(replacement.end);
+  }
+  return {
+    interpretedQuestion: interpretedQuestion === query ? null : interpretedQuestion,
+  };
+}
 
 function isStructuredSqlResult(result) {
   if (!isJsonObject(result)) return false;
-  const { columns, rows, truncated, chart_hint: chartHint } = result;
+  const { columns, rows, truncated, chart_hint: chartHint, interpreted_question: interpretedQuestion } = result;
   if (
     !Array.isArray(columns) || !columns.every((column) => typeof column === 'string') ||
     !Array.isArray(rows) || rows.length > SQL_RESULT_ROW_LIMIT
-    || typeof truncated !== 'boolean'
+    || typeof truncated !== 'boolean' ||
+    (interpretedQuestion != null &&
+      (typeof interpretedQuestion !== 'string' || !interpretedQuestion.trim() || interpretedQuestion.length > 2000))
   ) return false;
 
   const columnNames = new Set(columns);
@@ -172,6 +253,9 @@ function storedSqlResult(value) {
     row_count: value.row_count,
     truncated: value.truncated,
     chart_hint: value.chart_hint,
+    ...(typeof value.interpreted_question === 'string' && {
+      interpreted_question: value.interpreted_question,
+    }),
   };
 }
 
@@ -225,7 +309,13 @@ async function askSql(req, res) {
     return res.status(403).json({ error: 'SQL queries require an organization and workspace' });
   }
 
-  const chatReply = workspaceChatReply(question, req.user);
+  let chatReply;
+  try {
+    chatReply = await workspaceChatAnswer(question, req.user);
+  } catch (err) {
+    logInternalError('[ai] organization role lookup failed', err);
+    return res.status(500).json({ error: 'Could not load organization roles' });
+  }
   const sourceId = dataSourceId.trim();
   let source;
   if (!chatReply) {
@@ -359,6 +449,9 @@ async function askSql(req, res) {
             row_count: result.row_count,
             truncated: result.truncated,
             chart_hint: result.chart_hint,
+          }),
+          ...(typeof result.interpreted_question === 'string' && result.interpreted_question.trim() && {
+            interpreted_question: result.interpreted_question,
           }),
         } : null,
         org_id,
@@ -623,16 +716,21 @@ async function ask(req, res) {
       return res.status(400).json({ error: 'Enter a question of up to 2,000 characters.' });
     }
 
+    const trimmedQuery = req.body.query.trim();
+    const documentListIntent = accessibleDocumentQuery(trimmedQuery);
+    const isDocListQuery = req.body.verify_claim !== true && Boolean(documentListIntent);
     const recap = !req.publicApiKeyId && req.body.verify_claim !== true && isConversationRecap(req.body.query);
-    const smallTalk = !req.body.verify_claim && workspaceChatReply(req.body.query, req.user);
-    const configuration = recap || smallTalk || req.publicApiKeyId ? null : await askSettings(prisma, req);
+    const smallTalk = !req.body.verify_claim && await workspaceChatAnswer(req.body.query, req.user);
+    const configuration = recap || smallTalk || isDocListQuery || req.publicApiKeyId
+      ? null
+      : await askSettings(prisma, req);
     const assistantId = req.body.assistant_id ?? configuration?.assistantId;
 
     const research = req.body.research === true && req.body.verify_claim !== true;
     const url = AI_SERVICE_URL + (research ? '/research' : '/ask');
     let assistant;
     let assistantDocumentIds;
-    if (!recap && !smallTalk && assistantId != null) {
+    if (!recap && !smallTalk && !isDocListQuery && assistantId != null) {
       if (typeof assistantId !== 'string' || !/^[\w-]{1,100}$/.test(assistantId)) {
         return res.status(400).json({ error: 'A valid assistant is required.' });
       }
@@ -648,13 +746,7 @@ async function ask(req, res) {
 
     // Fast paths for greetings and accessible-document metadata queries so
     // Internal Search doesn't burn time returning NOT_FOUND from Qdrant.
-    const trimmedQuery = req.body.query.trim();
-    const isDocListQuery =
-      !assistantId &&
-      (/^(what|which) (all )?(docs?|documents?|files?) (can i (access|see|read|view)|do i have( access to)?|are (available|accessible)( to me)?)[\s?.!]*$/i.test(trimmedQuery) ||
-        /^(list|show) (me )?(all )?(my |accessible |available )?(docs?|documents?|files?)[\s?.!]*$/i.test(trimmedQuery));
-
-    if (recap || smallTalk || (!req.body.verify_claim && isDocListQuery)) {
+    if (recap || smallTalk || isDocListQuery) {
       let answerText = '';
       let contextVersions;
       if (recap) {
@@ -737,6 +829,9 @@ async function ask(req, res) {
         has_answer: true,
         pipeline: recap ? 'conversation' : smallTalk ? 'chat' : 'metadata',
         model: recap ? RECAP_MODEL : 'system',
+        ...(documentListIntent?.interpretedQuestion && {
+          interpreted_question: documentListIntent.interpretedQuestion,
+        }),
         ...(recap && { latency_ms: latency }),
         history_id: saved.id,
         conversation_id: conversation.id,
@@ -956,6 +1051,10 @@ async function ask(req, res) {
       has_answer: resp.data.has_answer,
       unsupported_sentences: unsupportedSentences,
       ...(resp.data.unsupported_reason && { unsupported_reason: resp.data.unsupported_reason }),
+      ...(typeof resp.data.interpreted_question === 'string' && resp.data.interpreted_question.trim() &&
+        resp.data.interpreted_question.length <= 2000 && {
+          interpreted_question: resp.data.interpreted_question,
+        }),
       ...(conflict && { conflict }),
       ...(claimStatus && { claim_status: claimStatus }),
       answer_summary: [answerSummary, resp.data.research_coverage].filter(Boolean).join(' '),
@@ -1130,29 +1229,7 @@ async function listAnswerHistory(req, res) {
       take: 100,
     });
     const entries = await filterSqlHistory(prisma, req.user, storedEntries);
-    const sourcefulEntries = entries.filter(
-      (entry) => entry.sources?.length > 0 || Object.keys(entry.context_document_versions || {}).length > 0
-    );
-    const visibleSources = await getAuthorizedDocumentAccess(
-      prisma,
-      req.user,
-      sourcefulEntries.flatMap((entry) =>
-        [...(entry.sources || []).map((source) => source?.document_id), ...Object.keys(entry.context_document_versions || {})]
-      ),
-      { includeEdition: true }
-    );
-    const authorizedEditions = new Map(visibleSources.map((document) => [document.id, document.version_number]));
-    const accessRevisions = new Map(visibleSources.map((document) => [document.id, document.access_version]));
-    const visibleEntries = entries.filter((entry) => {
-      if (!Array.isArray(entry.sources)) return false;
-      const sources = entry.sources;
-      if (!Object.entries(entry.context_document_versions || {}).every(([id, version]) => accessRevisions.get(id) === version)) return false;
-      return sources.every(
-        (source) =>
-          typeof source?.document_id === 'string' &&
-          authorizedEditions.has(source.document_id)
-      );
-    });
+    const { visibleEntries, documentsById } = await filterAnswerHistory(prisma, req.user, entries);
     res.json({
       entries: visibleEntries.reverse().map((entry) => {
         const sources = Array.isArray(entry.sources) ? entry.sources : [];
@@ -1165,6 +1242,10 @@ async function listAnswerHistory(req, res) {
           ...(entry.model === RECAP_MODEL && { pipeline: 'conversation' }),
           ...(entry.model === 'system' && { pipeline: workspaceChatIntent(entry.question) ? 'chat' : 'metadata' }),
           ...(entry.model === 'sql-chat' && { pipeline: 'chat' }),
+          ...(typeof entry.sql_result?.interpreted_question === 'string' &&
+            entry.sql_result.interpreted_question.trim() && {
+            interpreted_question: entry.sql_result.interpreted_question,
+          }),
           ...(entry.web_sources && { web_sources: entry.web_sources }),
           ...(entry.latency_ms != null && { latency_ms: entry.latency_ms }),
           has_answer: entry.has_answer,

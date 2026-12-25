@@ -1,5 +1,9 @@
 # EKIP Phase 3 release report
 
+> Historical release snapshot. Its measurements describe the runs recorded
+> below; use the [current roadmap](11_Project_Roadmap.md) and
+> [feature inventory](../FEATURES.md) for present-day implementation status.
+
 Phase 3 prepares governance workflows, document research, connector sync and
 self-hosted operations for review. Each item lands through its own pull request.
 Merge prerequisite branches before reviewing dependent changes.

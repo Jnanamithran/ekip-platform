@@ -124,7 +124,7 @@ def setup_pipeline(monkeypatch, chunks, authorization_responses):
 
     monkeypatch.setattr(main, "rerank", rerank)
     monkeypatch.setattr(main, "generate_answer", generate_answer)
-    monkeypatch.setattr(main, "rewrite_query", lambda query: query)
+    monkeypatch.setattr(main, "rewrite_query_details", lambda query, **_kwargs: (query, None))
     monkeypatch.setattr(
         main,
         "extract_citations",

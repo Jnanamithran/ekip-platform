@@ -48,7 +48,7 @@ from embeddings.versions import VERSION, family_id, latest_ids, refresh_latest, 
 from reranking.reranker import rerank, reranker_thresholds
 from generation.generator import (
     DEFAULT_MODEL, FALLBACK_MODEL, LLMModelUnavailable, NO_DOCUMENT_ANSWER, OLLAMA_URL,
-    generate_answer, generate_comparison, rewrite_query,
+    generate_answer, generate_comparison, rewrite_query_details,
     classify_query_route, research_subqueries, summarize_conversation,
 )
 from generation.configuration import approved_models, configuration_key, model_configuration, model_tag
@@ -363,6 +363,7 @@ class AskResponse(BaseModel):
     model: str
     has_answer: bool
     unsupported_reason: str | None = None
+    interpreted_question: str | None = None
     conflict: bool = False
     claim_status: str | None = None
     research_coverage: str | None = None
@@ -429,6 +430,7 @@ class SqlAskResponse(BaseModel):
     chart_hint: None = None
     intent: Literal['data_query', 'schema_question', 'meta_or_chat'] | None = None
     cannot_answer_reason: str | None = None
+    interpreted_question: str | None = None
     answer_override: str | None = Field(default=None, exclude=True)
 
     @computed_field
@@ -468,6 +470,8 @@ class SqlAskResponse(BaseModel):
             data.pop('intent', None)
         if data.get('cannot_answer_reason') is None:
             data.pop('cannot_answer_reason', None)
+        if data.get('interpreted_question') is None:
+            data.pop('interpreted_question', None)
         return data
 
 
@@ -663,8 +667,7 @@ async def run_text_pipeline(
         emit("progress", "reranking")
         access = await authorize(candidates)
         candidates = [c for c in candidates if c.document_id in access]
-        rank_query = text if research_steps is not None else query
-        return await asyncio.to_thread(rerank, query=rank_query, chunks=candidates, top_n=30)
+        return await asyncio.to_thread(rerank, query=text, chunks=candidates, top_n=30)
 
     def score_with_filename(chunk, matching_ids):
         if chunk.score >= RERANKER_MIN_SCORE and chunk.document_id in matching_ids:
@@ -673,6 +676,8 @@ async def run_text_pipeline(
 
     matching_ids = matching_topic_ids(query, rbac.index_scope)
     ranked = await ranked_search(query, plan, vectors)
+    retrieval_query = query
+    interpreted_question = None
     coverage = {}
     if research_steps is not None:
         intent = resolve_version_filter(query)
@@ -699,22 +704,30 @@ async def run_text_pipeline(
         if len(shortlist) < searches:
             message += " Some questions returned no authorized passages."
         coverage = {"research_coverage": message}
-    if research_steps is None and ranked and ranked[0].score < RERANKER_REWRITE_SCORE:
+    if research_steps is None and (not ranked or ranked[0].score < RERANKER_REWRITE_SCORE):
         try:
-            rewrite = await asyncio.to_thread(rewrite_query, query)
+            rewrite, interpreted_question = await asyncio.to_thread(
+                rewrite_query_details,
+                query,
+                protected_values=tuple(rbac.index_scope.filenames.values()),
+            )
         except Exception as error:
             logger.warning("Search rewrite unavailable (%s)", type(error).__name__)
             rewrite = query
+        if rewrite == query and interpreted_question:
+            rewrite = interpreted_question
         if rewrite != query:
+            retrieval_query = rewrite
             extra = await ranked_search(rewrite, plan, await query_vectors(rewrite))
             unique = {chunk.chunk_id: chunk for chunk in ranked + extra}
-            ranked = sorted(unique.values(), key=lambda c: -c.score)
+            ranked = await asyncio.to_thread(rerank, query=rewrite, chunks=list(unique.values()), top_n=30)
 
     note = ""
     if research_steps is None and (not ranked or ranked[0].score < RERANKER_MIN_SCORE) and plan.ids and any(plan.filters) and not verify_claim and not historical:
         # Relax the version filter while keeping the authorized document scope.
         relaxed = Plan(list(rbac.index_scope.revisions), [None], "any", False)
-        ranked = await ranked_search(query, relaxed, vectors)
+        relaxed_vectors = vectors if retrieval_query == query else await query_vectors(retrieval_query)
+        ranked = await ranked_search(retrieval_query, relaxed, relaxed_vectors)
         if ranked and ranked[0].score >= RERANKER_MIN_SCORE:
             found = ranked[0].version
             ranked = [c for c in ranked if c.version == found]
@@ -737,7 +750,7 @@ async def run_text_pipeline(
     packing = {"context_tokens": 1700, "include_neighbors": False} if research_steps is not None else {}
     context_versions, reranked = await asyncio.gather(
         authorize(selected), asyncio.to_thread(
-            pack_context, rbac, selected, query,
+            pack_context, rbac, selected, interpreted_question or query,
             **packing,
             **({"extra_instructions": assistant.instructions} if assistant else {}),
         ),
@@ -748,6 +761,7 @@ async def run_text_pipeline(
     if not reranked:
         return dict(answer=NO_DOCUMENT_ANSWER, sources=[], model=DEFAULT_MODEL, has_answer=False,
                     unsupported_reason="no_authorized_passages", pipeline="text",
+                    interpreted_question=interpreted_question,
                     context_document_versions={}, _top_rerank_score=top_rerank_score, _context_chunks=[], **coverage)
 
     emit("progress", "generating")
@@ -763,7 +777,7 @@ async def run_text_pipeline(
 
     try:
         generation_result = await asyncio.to_thread(
-            generate_answer, query=query, chunks=reranked, verify_claim=verify_claim,
+            generate_answer, query=interpreted_question or query, chunks=reranked, verify_claim=verify_claim,
             think=deep or thinking, fallback_note=note,
             **({"on_token": emit_token} if stream_tokens and not verify_claim else {}),
             **({"provider": provider} if provider else {}),
@@ -779,7 +793,7 @@ async def run_text_pipeline(
         raise HTTPException(status_code=503, detail=str(error)) from error
     except ModelProviderUnavailable as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
-    cited = extract_citations(generation_result, query)
+    cited = extract_citations(generation_result, interpreted_question or query)
     if not verify_claim and not cited.has_answer and not cited.conflict:
         cited.answer = NO_DOCUMENT_ANSWER
     if note and cited.has_answer:
@@ -810,6 +824,7 @@ async def run_text_pipeline(
         'sources': sources,
         'model': cited.model,
         'has_answer': cited.has_answer,
+        'interpreted_question': interpreted_question,
         'conflict': getattr(cited, 'conflict', False),
         **({'claim_status': generation_result.claim_status or 'not_found'} if verify_claim else {}),
         'unsupported_sentences': cited.unsupported_sentences,
@@ -1039,7 +1054,10 @@ def ask_sql(
         else source_schema
     )
 
-    intent = classify_sql_intent(request.question, request.conversation_history)
+    intent, interpreted_question = classify_sql_intent(
+        request.question, request.conversation_history, authorized_schema,
+    )
+    question = interpreted_question or request.question
     if intent == 'schema_question':
         return SqlAskResponse(
             sql=None,
@@ -1047,6 +1065,7 @@ def ask_sql(
             rows=[],
             row_count=0,
             intent='schema_question',
+            interpreted_question=interpreted_question,
             answer_override=format_authorized_schema_response(
                 authorized_schema,
                 request.data_source_name,
@@ -1060,15 +1079,16 @@ def ask_sql(
             rows=[],
             row_count=0,
             intent='meta_or_chat',
+            interpreted_question=interpreted_question,
             answer_override=answer_meta_or_chat(
-                request.question,
+                question,
                 authorized_schema,
                 request.conversation_history,
             ),
         )
 
     try:
-        sql, result = query_with_retry(request.question, request.data_source_id, source, request.tenant)
+        sql, result = query_with_retry(question, request.data_source_id, source, request.tenant)
     except CannotAnswerSqlError as exc:
         return SqlAskResponse(
             sql=None,
@@ -1077,6 +1097,7 @@ def ask_sql(
             row_count=0,
             intent='data_query',
             cannot_answer_reason=exc.reason,
+            interpreted_question=interpreted_question,
             answer_override=exc.reason,
         )
     except SqlValidationError as error:
@@ -1097,6 +1118,7 @@ def ask_sql(
         rows=rows,
         row_count=len(rows),
         truncated=truncated,
+        interpreted_question=interpreted_question,
     )
 
 
@@ -1455,7 +1477,7 @@ async def _run_ask(req, runner):
 
 
 async def visual_fallback(req, rbac, selected_ids, text_result, compare):
-    query = req.query
+    query = text_result.get('interpreted_question') or req.query
     index_scope = rbac.index_scope
     rbac_dict = {**rbac.model_dump(), "index_scope": index_scope}
     score = text_result.get('_top_rerank_score')
@@ -1475,11 +1497,12 @@ async def visual_fallback(req, rbac, selected_ids, text_result, compare):
             try:
                 await unload_ollama_model(text_result.get('model') or DEFAULT_MODEL)
                 visual_result = await run_visual_pipeline(
-                    query, visual_scope, req.token, version_hint=None if compare else req.query,
+                    query, visual_scope, req.token, version_hint=None if compare else query,
                 )
                 if visual_result.get('has_answer') or visual_result.get('conflict'):
                     unified = await synthesize_visual_findings(query, text_result, visual_result)
                     if unified is not None:
+                        unified['interpreted_question'] = text_result.get('interpreted_question')
                         return AskResponse(**unified)
                     return AskResponse(
                         answer=visual_result['answer'],
@@ -1489,6 +1512,7 @@ async def visual_fallback(req, rbac, selected_ids, text_result, compare):
                         conflict=visual_result.get('conflict', False),
                         pipeline='visual',
                         context_document_versions=visual_result.get('context_document_versions', {}),
+                        interpreted_question=text_result.get('interpreted_question'),
                     )
             except httpx.TimeoutException as error:
                 raise HTTPException(504, 'Visual answering timed out. Try again.') from error
@@ -1505,6 +1529,7 @@ async def visual_fallback(req, rbac, selected_ids, text_result, compare):
         unsupported_sentences=text_result.get('unsupported_sentences', []),
         pipeline=text_result['pipeline'],
         context_document_versions=text_result.get('context_document_versions', {}),
+        interpreted_question=text_result.get('interpreted_question'),
     )
 
 

@@ -4,7 +4,13 @@ function workspaceChatIntent(query) {
   const message = query.toLowerCase()
     .replace(/[’']/g, '').replace(/[,.!?]+/g, ' ')
     .replace(/\b(?:u|r|hru|thx|tnx|whts)\b/g, (word) => shorthand[word])
+    .replace(/\bseach\b/g, 'search')
     .replace(/\s+/g, ' ').trim();
+  if (/\bsearch settings?\b/.test(message) &&
+      /\b(?:what|how|where|explain|mean|controls?)\b/.test(message)) return 'search_settings';
+  if (/^(?:(?:what|which) (?:are )?(?:(?:all|the|our|available|workspace|organization) )*roles(?: do (?:we|i) have)?|(?:list|show)(?: me)? (?:all )?(?:(?:the|our|available|workspace|organization) )*roles)(?: in (?:ekip|this workspace|our workspace|the workspace|the organization|(?:the )?[a-z0-9-]+ (?:org|organization|workspace)))?$/.test(message)) {
+    return 'roles';
+  }
   if (/^(hi+|hai|hiya|hello|hey|yo|good (morning|afternoon|evening))$/.test(message)) return 'greeting';
   if (/^(?:(?:so|well|and|hey|hi+|hai|hello) )?(?:how are you(?: doing| today)?|how(?:s| is) it going|how you doing|whats up|sup)$/.test(message)) {
     return 'check_in';
@@ -25,6 +31,8 @@ function workspaceChatReply(query, user) {
       return 'You’re welcome!';
     case 'acknowledgment':
       return 'Sounds good.';
+    case 'search_settings':
+      return 'The sliders button beside Ask controls how this question is searched. Auto chooses between documents and connected databases; Documents searches only indexed documents you can access; SQL uses data sources your role can query. Depending on your permissions and available sources, you may also see Compare, Deep Research, document/date filters, a database selector, and Verify claim. These controls do not grant access to documents or data you otherwise cannot access.';
     case 'help': {
       const documents = user.is_owner || user.permissions?.includes('documents:search');
       const sql = user.is_owner || user.permissions?.includes('data:query');
@@ -37,4 +45,12 @@ function workspaceChatReply(query, user) {
   }
 }
 
-module.exports = { workspaceChatIntent, workspaceChatReply };
+function workspaceRoleReply(roles) {
+  if (!roles.length) return 'No organization roles are visible to you.';
+  const names = roles.map(({ name, scope, department }) =>
+    `${name} (${scope === 'department' ? `${department?.name || 'department'} department` : 'organization-wide'})`
+  );
+  return `The organization roles visible to you are: ${names.join(', ')}.`;
+}
+
+module.exports = { workspaceChatIntent, workspaceChatReply, workspaceRoleReply };

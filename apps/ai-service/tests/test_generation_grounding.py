@@ -119,9 +119,49 @@ def test_rewrite_query_returns_one_bounded_search_query(monkeypatch):
     assert client.request["options"] == {"temperature": 0, "num_ctx": 4096, "num_predict": 96}
 
 
+def test_rewrite_query_details_returns_only_a_close_typo_correction(monkeypatch):
+    client = FakeOllama(json.dumps({
+        "query": "What are the docs I have access to",
+        "interpreted_question": "What are the docs I have access to?",
+    }))
+    monkeypatch.setattr(generator, "OLLAMA_CLIENT", client)
+
+    search_query, interpreted = generator.rewrite_query_details(
+        "What are the docs I have accesst o?",
+    )
+
+    assert search_query == "What are the docs I have access to"
+    assert interpreted == "What are the docs I have access to?"
+    assert "interpreted_question" in client.request["messages"][0]["content"]
+
+
 @pytest.mark.parametrize("content", ["not json", json.dumps({"query": ""})])
 def test_rewrite_query_falls_back_to_original_for_invalid_rewrite(monkeypatch, content):
     client = FakeOllama(content)
     monkeypatch.setattr(generator, "OLLAMA_CLIENT", client)
 
     assert generator.rewrite_query("original question") == "original question"
+
+
+def test_rewrite_query_details_rejects_changes_to_quoted_values_and_identifiers(monkeypatch):
+    client = FakeOllama(json.dumps({
+        "query": "show QX-19 policy",
+        "interpreted_question": "Show policy for QX-20",
+    }))
+    monkeypatch.setattr(generator, "OLLAMA_CLIENT", client)
+
+    _, interpreted = generator.rewrite_query_details('Show "QX-19" policy')
+
+    assert interpreted is None
+
+
+def test_rewrite_query_details_does_not_surface_a_paraphrase_as_a_typo_fix(monkeypatch):
+    client = FakeOllama(json.dumps({
+        "query": "orders by date",
+        "interpreted_question": "List orders by date",
+    }))
+    monkeypatch.setattr(generator, "OLLAMA_CLIENT", client)
+
+    _, interpreted = generator.rewrite_query_details("Show orders by date")
+
+    assert interpreted is None

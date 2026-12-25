@@ -2,6 +2,7 @@ const { logInternalError } = require('../utils/logging');
 const { PrismaClient } = require('@prisma/client');
 const { isDeepStrictEqual } = require('node:util');
 const { PERMISSIONS } = require('../utils/permissions');
+const { visibleRolesWhere } = require('../services/organizationRoleAccess');
 const { queueDocumentIndexOperation } = require('../services/documentIndexOperations');
 const {
   belowRole, holdsPermissions, reject, hierarchyMutation, writeHierarchyAudit,
@@ -37,11 +38,6 @@ function validateRoleInput(name, permissions) {
       new Set(permissions).size !== permissions.length) {
     reject(400, 'Choose valid, non-duplicate permissions.');
   }
-}
-
-function manageableDepartmentIds(user) {
-  if (user.is_owner || user.role_scope !== 'department') return null;
-  return [...new Set([user.role_department_id, ...(user.authorized_department_ids || [])].filter(Boolean))];
 }
 
 function roleManagementError(user, role) {
@@ -88,16 +84,9 @@ async function validateRoleDepartment(db, user, scope, departmentId) {
 async function listRoles(req, res) {
   try {
     const user = req.user;
-    const accessibleDepartments = manageableDepartmentIds(user);
     const roles = await prisma.organizationRole.findMany({
       where: {
-        org_id: user.org_id,
-        ...(accessibleDepartments && {
-          OR: [
-            { scope: 'organization' },
-            { scope: 'department', department_id: { in: accessibleDepartments } },
-          ],
-        }),
+        ...visibleRolesWhere(user),
       },
       select: { ...roleSelect, org_id: true, _count: { select: grantCounts } },
       orderBy: { position: 'desc' },

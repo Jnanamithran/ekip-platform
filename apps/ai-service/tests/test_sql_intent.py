@@ -20,15 +20,55 @@ def test_classify_sql_intent_sends_recent_turns_and_parses_intents(monkeypatch):
         chat = Mock(return_value={"message": {"content": json.dumps({"intent": expected})}})
         monkeypatch.setattr(sql_intent.OLLAMA_CLIENT, "chat", chat)
 
-        result = sql_intent.classify_sql_intent("What do you mean by query rejected?", turns)
+        result, interpreted = sql_intent.classify_sql_intent("What do you mean by query rejected?", turns)
 
         assert result == expected
+        assert interpreted is None
         payload = json.loads(chat.call_args.kwargs["messages"][1]["content"])
         assert payload["current_message"] == "What do you mean by query rejected?"
         assert payload["recent_turns"] == [{
             "question": "What u got?",
             "error": "Your question could not be matched to any table.",
         }]
+
+
+def test_classify_sql_intent_returns_safe_spelling_correction(monkeypatch):
+    chat = Mock(return_value={"message": {"content": json.dumps({
+        "intent": "schema_question",
+        "interpreted_question": "What tables do I have access to?",
+    })}})
+    monkeypatch.setattr(sql_intent.OLLAMA_CLIENT, "chat", chat)
+    schema = {"tables": [{
+        "schema": "public",
+        "name": "orders",
+        "columns": [{"name": "order_id", "data_type": "integer"}],
+    }]}
+
+    intent, interpreted = sql_intent.classify_sql_intent(
+        "What tables do I have accesst o?", authorized_schema=schema,
+    )
+
+    assert intent == "schema_question"
+    assert interpreted == "What tables do I have access to?"
+    payload = json.loads(chat.call_args.kwargs["messages"][1]["content"])
+    assert payload["authorized_schema_identifiers"] == [
+        "orders", "public.orders", "order_id",
+    ]
+
+
+def test_classify_sql_intent_does_not_rewrite_a_misspelled_schema_identifier(monkeypatch):
+    chat = Mock(return_value={"message": {"content": json.dumps({
+        "intent": "data_query",
+        "interpreted_question": "Show orders from the database",
+    })}})
+    monkeypatch.setattr(sql_intent.OLLAMA_CLIENT, "chat", chat)
+    schema = {"tables": [{"name": "orders", "columns": []}]}
+
+    _, interpreted = sql_intent.classify_sql_intent(
+        "Show ordres from the database", authorized_schema=schema,
+    )
+
+    assert interpreted is None
 
 
 def test_format_authorized_schema_response_respects_rbac_grants():

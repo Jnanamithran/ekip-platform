@@ -81,6 +81,30 @@ function mapHistoryEntry(entry) {
   };
 }
 
+function mapSharedTurns(turns) {
+  return turns.map((turn) =>
+    turn.withheld
+      ? {
+          id: turn.id,
+          query: "Restricted turn",
+          result: {
+            error: "This turn is hidden because one or more cited sources are not available to you.",
+          },
+        }
+      : {
+          id: turn.id,
+          query: turn.query,
+          result: {
+            answer: turn.answer,
+            sources: turn.sources,
+            unsupported_sentences: turn.unsupported_sentences,
+            model: turn.model,
+            has_answer: turn.has_answer,
+          },
+        }
+  );
+}
+
 function sqlErrorMessage(error) {
   if (error.status === 504) return "The query took too long. Try narrowing your question.";
   if (error.status === 403) return "You don't have access to query this data source.";
@@ -235,6 +259,7 @@ export default function Ask() {
     let active = true;
     (async () => {
       try {
+        const requestedThreadId = new URLSearchParams(window.location.search).get("thread");
         const result = await getConversations();
         let owned = result.conversations;
         if (!owned.length) {
@@ -245,12 +270,15 @@ export default function Ask() {
           ? (await getSharedConversations()).conversations.map((item) => ({ ...item, shared: true }))
           : [];
         const available = [...owned, ...shared];
+        const selected = available.find(({ id }) => id === requestedThreadId) || owned[0];
         if (!active) return;
         setConversations(available);
-        activeConversationIdRef.current = owned[0].id;
-        setConversationId(owned[0].id);
-        const saved = await getAnswerHistory(owned[0].id);
-        if (active) setHistory(saved.entries.map(mapHistoryEntry));
+        activeConversationIdRef.current = selected.id;
+        setConversationId(selected.id);
+        const saved = selected.shared
+          ? await getSharedConversation(selected.id)
+          : await getAnswerHistory(selected.id);
+        if (active) setHistory(selected.shared ? mapSharedTurns(saved.turns) : saved.entries.map(mapHistoryEntry));
       } catch (err) {
         if (active) setHistoryError(err.message);
       } finally {
@@ -424,6 +452,7 @@ export default function Ask() {
         const branched = await branchConversation(conversationId, sourceTurnId, { signal: controller.signal });
         requestMeta.branched = true;
         targetConversationId = branched.conversation.id;
+        setSearchParams({ thread: targetConversationId }, { replace: true });
         setConversations((items) => [{ ...branched.conversation, _count: { answers: 0 } }, ...items]);
         if (activeConversationIdRef.current === conversationId) {
           activeConversationIdRef.current = targetConversationId;
@@ -554,29 +583,7 @@ export default function Ask() {
       const selected = conversations.find(({ id }) => id === conversationId);
       if (selected?.shared) {
         const shared = await getSharedConversation(conversationId);
-        setHistory(
-          shared.turns.map((turn) =>
-            turn.withheld
-              ? {
-                  id: turn.id,
-                  query: "Restricted turn",
-                  result: {
-                    error: "This turn is hidden because one or more cited sources are not available to you.",
-                  },
-                }
-              : {
-                  id: turn.id,
-                  query: turn.query,
-                  result: {
-                    answer: turn.answer,
-                    sources: turn.sources,
-                    unsupported_sentences: turn.unsupported_sentences,
-                    model: turn.model,
-                    has_answer: turn.has_answer,
-                  },
-                }
-          )
-        );
+        setHistory(mapSharedTurns(shared.turns));
       } else {
         const saved = await getAnswerHistory(conversationId);
         setHistory(saved.entries.map(mapHistoryEntry));
@@ -609,30 +616,7 @@ export default function Ask() {
         const selected = conversations.find((item) => item.id === id);
         if (selected?.shared) {
           const shared = await getSharedConversation(id);
-          setHistory(
-            shared.turns.map((turn) =>
-              turn.withheld
-                ? {
-                    id: turn.id,
-                    query: "Restricted turn",
-                    result: {
-                      error:
-                        "This turn is hidden because one or more cited sources are not available to you.",
-                    },
-                  }
-                : {
-                    id: turn.id,
-                    query: turn.query,
-                    result: {
-                      answer: turn.answer,
-                      sources: turn.sources,
-                      unsupported_sentences: turn.unsupported_sentences,
-                      model: turn.model,
-                      has_answer: turn.has_answer,
-                    },
-                  }
-            )
-          );
+          setHistory(mapSharedTurns(shared.turns));
         } else {
           const saved = await getAnswerHistory(id);
           setHistory(saved.entries.map(mapHistoryEntry));
@@ -682,13 +666,14 @@ export default function Ask() {
       setQuery("");
       setBranchSourceTurnId("");
       setHistory([]);
+      setSearchParams({ thread: created.conversation.id }, { replace: true });
       textareaRef.current?.focus();
     } catch (err) {
       setHistoryError(err.message);
     } finally {
       setClearing(false);
     }
-  }, [clearing, conversationId, conversations, history.length, pending, query]);
+  }, [clearing, conversationId, conversations, history.length, pending, query, setSearchParams]);
 
   const startChatAction = useCallback(
     (type, conversation) => {
@@ -727,41 +712,18 @@ export default function Ask() {
             const next = remaining[0];
             activeConversationIdRef.current = next.id;
             setConversationId(next.id);
+            setSearchParams({ thread: next.id }, { replace: true });
             setQuery(drafts[next.id] || "");
             const saved = next.shared
               ? await getSharedConversation(next.id)
               : await getAnswerHistory(next.id);
-            setHistory(
-              next.shared
-                ? saved.turns.map((turn) =>
-                    turn.withheld
-                      ? {
-                          id: turn.id,
-                          query: "Restricted turn",
-                          result: {
-                            error:
-                              "This turn is hidden because one or more cited sources are not available to you.",
-                          },
-                        }
-                      : {
-                          id: turn.id,
-                          query: turn.query,
-                          result: {
-                            answer: turn.answer,
-                            sources: turn.sources,
-                            unsupported_sentences: turn.unsupported_sentences,
-                            model: turn.model,
-                            has_answer: turn.has_answer,
-                          },
-                        }
-                  )
-                : saved.entries.map(mapHistoryEntry)
-            );
+            setHistory(next.shared ? mapSharedTurns(saved.turns) : saved.entries.map(mapHistoryEntry));
           } else {
             const created = await createConversation();
             remaining = [{ ...created.conversation, _count: { answers: 0 } }];
             activeConversationIdRef.current = created.conversation.id;
             setConversationId(created.conversation.id);
+            setSearchParams({ thread: created.conversation.id }, { replace: true });
             setQuery("");
             setHistory([]);
           }
@@ -785,13 +747,14 @@ export default function Ask() {
         modelId: "", thinking: false, ...current[conversationId],
         scope: { documentIds: [scopeDoc] },
       } }));
-      setSearchParams({}, { replace: true });
+      setSearchParams({ thread: conversationId }, { replace: true });
     } else if (startNew && !historyLoading) {
       setSearchParams({}, { replace: true });
       newConversation(searchParams.get("project"));
     } else if (requested && conversations.some(({ id }) => id === requested) && requested !== conversationId) {
-      setSearchParams({}, { replace: true });
       openConversation(requested);
+    } else if (requested && !historyLoading && !conversations.some(({ id }) => id === requested) && conversationId) {
+      setSearchParams({ thread: conversationId }, { replace: true });
     }
   }, [searchParams, conversations, conversationId, setSearchParams, newConversation, openConversation, historyLoading]);
 
@@ -869,10 +832,6 @@ export default function Ask() {
             <button type="button" aria-label="Chat actions" className="inline-flex size-9 items-center justify-center rounded-lg hover:bg-subtle"
               onClick={(event) => setChatMenu(event.currentTarget)}><Ellipsis size={18} /></button>
             {chatMenu && <PopoverMenu label="Chat actions" anchor={chatMenu} onClose={() => setChatMenu(null)} items={[
-              ...(canSearchDocuments && !activeConversation.shared ? [{
-                label: "Summarize this chat", disabled: !canRecap,
-                run: () => runQuery("Summarize this chat", { recap: true }),
-              }] : []),
               { label: "Export", run: exportActive },
               { label: "View sources", disabled: !history.some((item) => item.result?.sources?.length), run: () => {
                 const message = history.findLast((item) => item.result?.sources?.length);
@@ -1070,14 +1029,6 @@ export default function Ask() {
                   <p className="text-sm font-medium whitespace-pre-line wrap-anywhere text-content">
                     {pending.query}
                   </p>
-                  <button
-                    type="button"
-                    onClick={stopQuery}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line bg-rail px-2.5 py-1 text-xs font-medium text-content transition-colors hover:border-control hover:bg-subtle"
-                  >
-                    <Square className="size-3 fill-current" strokeWidth={1.75} aria-hidden="true" />
-                    Stop &amp; edit
-                  </button>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-secondary">
                   <Loader2 className="size-3.5 animate-spin text-accent" strokeWidth={2} aria-hidden="true" />

@@ -24,6 +24,8 @@ coverage.
 - [x] Unified query router (`Documents`, `SQL`, or automatic parallel execution), deterministic SQL intent checks (`sql_intent.py`), two-document comparison (`/app/compare`), and follow-up query rewriting
 - [x] Natural-language to PostgreSQL (NL-to-SQL) with table, column, and row-level policies, scalar-subquery projection checks, charts, and CSV export
 - [x] Saved conversation threads, prompt branching, workspace-shared conversations with live viewer permission checks, **Prompt Library**, **Admin Console** (`/app/admin`), **SourceVerificationDrawer**, and `Ctrl/Cmd+K` **Command Palette**
+- [x] Refresh-safe selected conversation and access-filtered answer history
+- [x] Ask product help for search settings, accessible documents, and permission-checked role lists
 - [x] Answer ratings, consented evaluation feedback review/synthetic export (**Evaluation Candidates**), and retained-PDF/region preview support
 - [x] RAG evaluation harness, mixed-format demo corpus, RBAC isolation suite, and CI regression gates
 - [x] Docker Compose development environment
@@ -38,8 +40,8 @@ coverage.
 - [x] Append-only Audit Log UI/CSV export, 7-day Query & Retrieval Analytics, and 90-day clustered **Knowledge Gaps**
 - [x] Workspace settings and external PostgreSQL Data Sources configuration UI
 - [x] Google Drive OAuth and file/folder import into the durable queue
-- [ ] Improve Google Drive error handling, scheduled sync, and permission mirroring
-- [ ] Expand governance workflows (approvals, request access, PII masking)
+- [x] Scheduled source connectors, including Google Drive permission mirroring and workspace-scoped copies for supported providers
+- [x] Document review, access requests, and viewer-specific PII masking
 
 ## Visual document understanding — optional implementation
 
@@ -48,9 +50,9 @@ coverage.
 - [x] Visual service registered in the Docker Compose `ai` profile
 - [x] Per-page scanned-PDF forwarding from text ingestion and CPU fallback (`VISUAL_DEVICE=cpu`)
 - [x] Visual retrieval benchmark (`evaluate_visual_pages.py`) and ranking comparison (`compare_colpali_rankings.py`)
-- [ ] Validate supported production hardware, runtime, memory, and timeout configurations
+- [ ] Validate supported production hardware, runtime, memory, and timeout configurations on target deployments
 - [x] Add a live visual-pipeline smoke check for indexing, cited answers, previews, and access isolation
-- [ ] Record live visual smoke and benchmark results on the target deployment
+- [ ] Run and record the visual smoke check and benchmark on the target deployment
 
 ## Reliability and production readiness — future work
 
@@ -59,14 +61,18 @@ coverage.
 - [x] Lockfile-based web and backend image builds, a dedicated migration job, npm advisory checks, and a Compose startup test in CI
 - [x] Publish [deployment and security checks](10_Deployment_Handbook.md#production-deployment-checks)
 - [x] Workspace-managed Team Assistants with saved instructions, deployment model choice, and live document scope
-- [ ] Remaining Phase 2 item: sandboxed SQL querying directly over spreadsheets
-- [ ] Phase 3 governance, depth, operations, and release items (items 37–68)
-- [ ] Validate backups, restore, shared rate limiting, connector egress, and
-  inference capacity on the intended production infrastructure
-- [ ] Add structured logging, metrics, and operational alerting
+- [x] Sandboxed, read-only SQL queries over retained CSV and XLSX files
+- [ ] Run a clean PostgreSQL, Qdrant, and source-file restore drill and verify
+  offline/no-egress behavior on the target Linux deployment
+- [ ] Measure queue pressure, cancellation, memory use, and concurrent
+  ingestion plus chat on the intended production hardware
+- [ ] Verify OIDC/SAML behavior and connector authorization/revocation with
+  the target identity provider and tenant
+- [ ] Configure deployment-specific alerting and retention around the
+  existing backend and AI-service metrics
 - [ ] Review security controls and operational limits before production use
-- [ ] Improve graceful startup and text-only configuration when GPU resources
-  are unavailable
+- [x] Provide and document a text-only CPU Compose profile for deployments
+  without GPU resources
 
 ## Archive
 

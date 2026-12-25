@@ -37,7 +37,7 @@ flowchart LR
 ### Signup and login
 
 1. The browser calls the backend.
-2. The backend creates organization-scoped records and the initial Admin, or
+2. The backend creates organization-scoped records and the initial Owner, or
    verifies login credentials.
 3. The backend issues an access token and rotating refresh token. The
    refresh-token hash is stored in PostgreSQL.
@@ -76,7 +76,9 @@ flowchart LR
    PDF regions and spreadsheet locations travel with citations.
 4. The backend rechecks document permissions and access revisions before
    releasing text and before saving history. The final event carries the
-   saved answer, citations and history ID. Search auditing also covers streams.
+   saved answer, citations and history ID. Ask stores the selected thread in
+   the URL so a refresh restores that conversation. Search auditing also
+   covers streams.
 5. **NL-to-SQL:** For external PostgreSQL sources (`POST /ai/sql/ask`), the
    backend resolves table, column, and row policies into the AI service's
    `sqlglot`-validated, read-only query pipeline (`statement_timeout`, row cap,

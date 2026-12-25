@@ -62,12 +62,12 @@ Protected route groups apply `authenticate`, `requirePermission`, and
 `requireAnyPermission` middleware. The Google OAuth callback is a public relay
 only; the browser completes the one-time exchange through an authenticated route.
 
-Manage Roles groups the Playground and both Simulator modes under **Testing
-tools**. Each grant requires document search for the tool to open. The backend
-applies tenant, department, and hierarchy checks to the selected target. The
-permission migration grants existing roles the testing tools they already had
-access to. `roles:manage` covers creating, editing, deleting, and reordering
-roles subject to hierarchy rules.
+Role listing is a protected operation: it is available to the Owner and users
+with role, user, document-access, or workspace management permission. The
+backend restricts department-scoped results to departments the caller can
+manage. Document search alone does not reveal role names. `roles:manage`
+covers creating, editing, deleting, and reordering roles subject to hierarchy
+rules.
 
 ### Authentication and role endpoints
 
