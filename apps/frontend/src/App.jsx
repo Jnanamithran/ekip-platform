@@ -52,9 +52,9 @@ function RequirePermission({ path, children }) {
 }
 
 function IntegrationsRedirect() {
-  const { search } = useLocation();
+  const { search, hash } = useLocation();
 
-  return <Navigate to={`/app/integrations${search}`} replace />;
+  return <Navigate to={`/app/integrations${search}${hash}`} replace />;
 }
 
 function AppRoutes() {

@@ -6,7 +6,7 @@ import Select from "../ui/Select";
 import StatusBanner from "../ui/StatusBanner";
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const statusLabels = { Indexed: "Ready", Processing: "Indexing", Failed: "Failed", "Timed out": "Timed out" };
 const statusTones = {
   Indexed: "success",
@@ -53,17 +53,27 @@ function groupByDepartment(documents, folders, departments, { q, status }) {
 }
 
 function DocumentRow({ document, actions, deleting, reindexing, checked, onPick }) {
-  const { filename, folderPath, createdAt, state, processing, progress, stage } = document;
+  const { filename, folderPath, createdAt, uploadedBy, source, state, processing, progress, stage } = document;
+  const meta = [
+    folderPath && <span key="folder" className="font-mono">{folderPath}</span>,
+    source && <span key="source">{source}</span>,
+    uploadedBy && <span key="by">by {uploadedBy}</span>,
+    createdAt && <time key="at" dateTime={createdAt}>{dates.format(new Date(createdAt))}</time>,
+  ].filter(Boolean);
   return (
     <li className="flex flex-wrap items-start justify-between gap-3 px-4 py-3 transition-colors hover:bg-subtle/40">
       {onPick && <input type="checkbox" aria-label={"Select " + filename} className="mt-1"
         checked={checked} onChange={onPick} disabled={processing || deleting || reindexing} />}
       <div className="min-w-0 flex-[1_1_13rem]">
         <p className="font-mono text-xs font-medium wrap-anywhere text-content">{filename}</p>
-        {(folderPath || createdAt) && (
-          <p className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] wrap-anywhere text-muted">
-            {folderPath && <span className="font-mono">{folderPath}</span>}
-            {createdAt && <time dateTime={createdAt}>{dates.format(new Date(createdAt))}</time>}
+        {meta.length > 0 && (
+          <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] wrap-anywhere text-muted">
+            {meta.map((item, i) => (
+              <span key={item.key} className="inline-flex items-center gap-1.5">
+                {i > 0 && <span aria-hidden="true">·</span>}
+                {item}
+              </span>
+            ))}
           </p>
         )}
       </div>

@@ -16,6 +16,7 @@ import EvaluationCandidates from "./EvaluationCandidates";
 import DocumentAccessAudit from "./DocumentAccessAudit";
 import ModelRegistry from "./ModelRegistry";
 import ApiKeys from "./ApiKeys";
+import SsoSettings from "./SsoSettings";
 import QueryHistory from "./QueryHistory";
 
 const TAB_DESCRIPTIONS = {
@@ -28,6 +29,7 @@ const TAB_DESCRIPTIONS = {
   "knowledge-health": "Monitor stale editions, duplicate content, and recorded conflicts.",
   models: "Manage approved Ollama and external LLM providers and evaluation reports.",
   "api-keys": "Issue personal API keys and manage or revoke active workspace keys.",
+  sso: "Owner-only SSO and SCIM connection viewer and configuration generator.",
   audit: "Browse and export the append-only organization compliance log.",
   "document-access": "Audit document role grants, stale access, and vector index drift.",
   "evaluation-candidates": "Review opted-in feedback and export synthetic evaluation fixtures.",
@@ -76,6 +78,7 @@ export default function AdminConsole({ defaultTab }) {
             {activeTab === "document-access" && <DocumentAccessAudit />}
             {activeTab === "models" && <ModelRegistry />}
             {activeTab === "api-keys" && <ApiKeys />}
+            {activeTab === "sso" && <SsoSettings />}
             {activeTab === "evaluation-candidates" && <EvaluationCandidates embedded />}
           </div>
         </>

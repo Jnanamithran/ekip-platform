@@ -103,39 +103,34 @@ export default function WorkspaceSettings() {
         <div className="page-heading">
           <h1 className="text-2xl font-semibold tracking-tight text-content">Settings</h1>
           <p className="text-sm text-secondary">
-            Appearance preferences and configuration for your organization’s workspaces.
+            Configuration and overview for your organization’s workspaces.
           </p>
         </div>
-        {!loading && workspaces.length > 1 && (
-          <Select
-            label="Select workspace"
-            value={workspaceId}
-            onChange={(event) => {
-              setDashboardLoading(true);
-              setSaveError("");
-              setSaved(false);
-              setWorkspaceId(event.target.value);
-            }}
-            wrapperClassName="w-full sm:min-w-52"
-          >
-            {workspaces.map((workspace) => (
-              <option key={workspace.id} value={workspace.id}>
-                {workspace.name}
-              </option>
-            ))}
-          </Select>
-        )}
-      </div>
-
-      <Card className="flex items-center justify-between gap-3 p-5">
-        <div>
-          <h2 className="text-sm font-semibold text-content">Appearance</h2>
-          <p className="mt-1 text-xs text-secondary">Manage the theme you use across the workspace.</p>
+        <div className="flex flex-wrap items-end gap-3">
+          {!loading && workspaces.length > 1 && (
+            <Select
+              label="Select workspace"
+              value={workspaceId}
+              onChange={(event) => {
+                setDashboardLoading(true);
+                setSaveError("");
+                setSaved(false);
+                setWorkspaceId(event.target.value);
+              }}
+              wrapperClassName="w-full sm:min-w-52"
+            >
+              {workspaces.map((workspace) => (
+                <option key={workspace.id} value={workspace.id}>
+                  {workspace.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          <Link to="/app/account" className="rounded-md border border-line px-3 py-2 text-sm text-content hover:bg-subtle">
+            Account &amp; Preferences
+          </Link>
         </div>
-        <Link to="/app/account" className="rounded-md border border-line px-3 py-2 text-sm hover:bg-subtle">
-          Account & Preferences
-        </Link>
-      </Card>
+      </div>
 
       {loading ? (
         <p role="status" className="text-sm text-muted">Loading workspace data…</p>

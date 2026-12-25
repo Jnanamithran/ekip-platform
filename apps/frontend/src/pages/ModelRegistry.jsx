@@ -190,6 +190,7 @@ export default function ModelRegistry() {
     <section className="space-y-4">
       {error && !editing && <StatusBanner tone="error" message={error} />}
       {notice && <StatusBanner tone="success" message={notice} />}
+      <details open className="space-y-3"><summary className="cursor-pointer text-sm font-medium">Local inventory and benchmarks</summary><Models /></details>
       {data && <>
         <Card className="space-y-3 p-4">
           <div className="flex items-center justify-between gap-3">
@@ -230,7 +231,6 @@ export default function ModelRegistry() {
             retryRoles={retryRoles} save={save} busy={busy} />
         </Card>
       </>}
-      <details className="space-y-3"><summary className="text-sm font-medium">Local inventory and benchmarks</summary><Models /></details>
       {editing && data && <Editor key={editing.kind + (editing.row?.id || "new")} editing={editing}
         providers={data.providers} roles={roles} rolesLoading={rolesLoading} rolesError={rolesError} retryRoles={retryRoles}
         busy={busy} discovered={discovered} error={error} onClose={() => setEditing(null)} save={save} />}

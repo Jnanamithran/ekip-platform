@@ -1819,7 +1819,7 @@ async def ingest(
             visual_page_nums = [
                 page.page_num for page in ingest_result.pages
                 if page.routing_method == 'visual'
-            ] if ingest_result.file_type == FileType.PDF else []
+            ] if ingest_result.file_type in (FileType.PDF, FileType.IMAGE) else []
             needs_visual_index = bool(visual_page_nums)
             logger.debug(
                 'Parsed %s pages of %s, visual indexing required: %s',
@@ -1950,7 +1950,7 @@ async def ingest(
                 + (f"[{item['warning']}]" if item.get('warning') else '')
                 for item in page_routing
             )
-            routing_summary = f'Page routing: {routing_record}.' if routing_record else None
+            routing_summary = None
             warning = ' '.join(filter(None, (
                 visual_warning, ingest_result.warning, routing_summary,
             ))) or None

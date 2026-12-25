@@ -51,6 +51,7 @@ router.get('/query-history', requireAnyPermission('analytics:view', 'audit:view'
 router.get('/query-history/export', requireAnyPermission('analytics:view', 'audit:view', 'workspace:manage'), adminModules.exportQueryHistory);
 router.get('/api-keys', requirePermission('workspace:manage'), adminModules.listWorkspaceApiKeys);
 router.delete('/api-keys/:id', requirePermission('workspace:manage'), adminModules.revokeWorkspaceApiKey);
+router.use('/sso', require('./ssoAdmin.routes'));
 router.post('/data-sources', requireAnyPermission('data_sources:manage', 'workspace:manage'), createDataSource);
 router.get('/data-sources', requireAnyPermission('data_sources:manage', 'workspace:manage'), listDataSources);
 router.patch('/data-sources/:id', requireAnyPermission('data_sources:manage', 'workspace:manage'), updateDataSource);

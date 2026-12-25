@@ -18,11 +18,23 @@ function scope(req) {
 
 async function list(req, res) {
   try {
+    const queryScope = typeof req.query.scope === 'string' ? req.query.scope : '';
+    const assistantId = typeof req.query.assistant_id === 'string' ? req.query.assistant_id.trim() : '';
+    const where = {
+      ...scope(req),
+      answers: { some: {} },
+      ...(assistantId
+        ? { assistant_id: assistantId }
+        : queryScope === 'general'
+          ? { assistant_id: null }
+          : {}),
+    };
     const conversations = await prisma.aiConversation.findMany({
-      where: scope(req),
+      where,
       orderBy: [{ updated_at: 'desc' }, { created_at: 'desc' }],
       select: {
-        id: true, title: true, created_at: true, updated_at: true, project_id: true, pinned: true,
+        id: true, title: true, created_at: true, updated_at: true, project_id: true, assistant_id: true, pinned: true,
+        assistant: { select: { id: true, name: true } },
         _count: { select: { answers: true } },
       },
     });

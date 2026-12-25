@@ -9,7 +9,7 @@ test("document-search onboarding includes assistants but not admin tools", () =>
     permissions: ["documents:search"],
   }, false);
 
-  assert.ok(steps.some(({ title }) => title === "Explore Assistants"));
+  assert.ok(steps.some(({ title }) => title === "Team Assistants"));
   assert.ok(steps.some(({ body }) => body.includes("company documents")));
   assert.ok(!steps.some(({ body }) => body.includes("Admin Panel")));
 });

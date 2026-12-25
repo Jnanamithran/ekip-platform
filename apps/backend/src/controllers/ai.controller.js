@@ -39,7 +39,7 @@ const AI_SERVICE_HEADERS = process.env.AI_SERVICE_API_KEY
   ? { 'x-ekip-service-key': process.env.AI_SERVICE_API_KEY }
   : {};
 const QDRANT_URL = process.env.QDRANT_URL || 'http://localhost:6333';
-async function resolveConversation(req, conversationId, question, projectId, strictScope = false) {
+async function resolveConversation(req, conversationId, question, projectId, strictScope = false, assistantId = null) {
   if (conversationId != null && (typeof conversationId !== 'string' || !/^[\w-]{1,100}$/.test(conversationId))) {
     return { error: { status: 400, message: 'A valid conversation_id is required' } };
   }
@@ -47,7 +47,7 @@ async function resolveConversation(req, conversationId, question, projectId, str
   if (conversationId) {
     const conversation = await prisma.aiConversation.findFirst({
       where: { id: conversationId, ...owner, ...(strictScope && { org_id: req.user.org_id, workspace_id: req.user.workspace_id }) },
-      select: { id: true },
+      select: { id: true, assistant_id: true },
     });
     return conversation || { error: { status: 404, message: 'Conversation not found' } };
   }
@@ -58,8 +58,9 @@ async function resolveConversation(req, conversationId, question, projectId, str
       workspace_id: req.user.workspace_id ?? null,
       title: question.trim().slice(0, 80) || 'New Chat',
       ...(projectId && { project_id: projectId }),
+      ...(assistantId && { assistant_id: assistantId }),
     },
-    select: { id: true },
+    select: { id: true, assistant_id: true },
   });
 }
 
@@ -741,8 +742,15 @@ async function ask(req, res) {
       assistantDocumentIds = new Set(assistant.sources.map(({ document_id }) => document_id));
     }
     const savedQuestion = redactPersonalData ? maskPersonalText(req.body.query) : req.body.query;
-    const conversation = await resolveConversation(req, req.body.conversation_id, savedQuestion, configuration?.projectId, recap);
+    const conversation = await resolveConversation(req, req.body.conversation_id, savedQuestion, configuration?.projectId, recap, assistantId ?? null);
     if (conversation.error) return res.status(conversation.error.status).json({ error: conversation.error.message });
+    if (conversation.assistant_id && conversation.assistant_id !== assistantId) {
+      assistant = await resolveForAsk(prisma, req.user, conversation.assistant_id);
+      if (!assistant?.sources.length) {
+        return res.status(409).json({ error: 'This assistant or its authorized documents are no longer available. The chat is read-only.' });
+      }
+      assistantDocumentIds = new Set(assistant.sources.map(({ document_id }) => document_id));
+    }
 
     // Fast paths for greetings and accessible-document metadata queries so
     // Internal Search doesn't burn time returning NOT_FOUND from Qdrant.
@@ -1457,8 +1465,8 @@ async function ingestDocument({
   const filename = path.basename(String(rawFilename).replace(/\\/g, '/'));
   const extension = path.extname(filename).toLowerCase();
   const fileType = extension.slice(1);
-  if (!['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.pptx', '.md', '.markdown'].includes(extension)) {
-    return { status: 400, body: { error: 'Supported file types are PDF, DOCX, XLSX, CSV, TXT, PPTX, and Markdown' } };
+  if (!['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.pptx', '.md', '.markdown', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tiff', '.tif'].includes(extension)) {
+    return { status: 400, body: { error: 'Supported file types are PDF, DOCX, XLSX, CSV, TXT, PPTX, Markdown, and images (PNG, JPG, WEBP, GIF, BMP, TIFF)' } };
   }
   const hash = sourceHash(buffer);
   const id = randomUUID();
@@ -2175,7 +2183,7 @@ async function deleteDocumentFolder(req, res) {
       }
 
       const folderDocuments = { folder_id: { in: folderIds } };
-      const documentAccess = documentAccessWhere(user, { includeApprovedRequests: false });
+      const documentAccess = documentAccessWhere(user, { includeApprovedRequests: false, ignoreSourceAcl: true });
       const documents = await db.document.findMany({
         where: { ...folderDocuments, ...documentAccess },
         select: { id: true, status: true, access_version: true, storage_key: true, ...documentStorageRelations },

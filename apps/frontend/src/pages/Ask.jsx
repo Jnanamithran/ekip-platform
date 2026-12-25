@@ -964,6 +964,7 @@ export default function Ask() {
                       ) : (
                         <AnswerResult
                           result={entry.mixedResult.documents}
+                          question={entry.query}
                           selectedSourceId={activeCitation?.source?.id}
                           onSelectSource={openSourceVerification}
                           onPreview={(documentId, filename, page, versionNumber) => {
@@ -994,6 +995,7 @@ export default function Ask() {
                   ) : (
                     <AnswerResult
                       result={entry.result}
+                      question={entry.query}
                       historyId={entry.id}
                       showSteps={bootstrap?.preferences.showReasoningSteps !== false}
                       onRegenerate={!activeConversation?.shared && !pending

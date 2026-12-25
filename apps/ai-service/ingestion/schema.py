@@ -21,6 +21,7 @@ class FileType(str, Enum):
     TXT = "txt"
     PPTX = "pptx"
     MARKDOWN = "md"
+    IMAGE = "image"
 
 
 class ExtractedTable(BaseModel):

@@ -318,6 +318,7 @@ model TeamAssistant {
   model        String
   workspace    Workspace             @relation(fields: [workspace_id], references: [id], onDelete: Cascade)
   sources      TeamAssistantSource[]
+  conversations AiConversation[]
 
   @@unique([workspace_id, name])
 }
@@ -584,6 +585,7 @@ model AiConversation {
   parent_conversation_id String?
   branched_from_turn_id  String?
   project_id String?
+  assistant_id String?
   pinned Boolean @default(false)
   created_at   DateTime @default(now())
   updated_at   DateTime @default(now())
@@ -592,8 +594,10 @@ model AiConversation {
   branches     AiConversation[] @relation("ConversationBranches")
   shares       AiConversationShare[]
   project ChatProject? @relation(fields: [project_id], references: [id], onDelete: SetNull)
+  assistant TeamAssistant? @relation(fields: [assistant_id], references: [id], onDelete: SetNull)
 
   @@index([user_id, updated_at])
+  @@index([user_id, assistant_id, updated_at])
   @@index([parent_conversation_id])
   @@index([project_id])
 }

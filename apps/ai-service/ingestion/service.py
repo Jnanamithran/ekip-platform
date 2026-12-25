@@ -5,9 +5,14 @@ to the correct parser. This is the only function the rest of the
 pipeline (chunking, embeddings) should import from ingestion.
 """
 
+import re
 from .detector import detect_file_type, UnsupportedFileTypeError
 from .schema import IngestResult, FileType
 from .sanitization import omit_model_directions
+
+_FILENAME_VERSION = re.compile(
+    r"(?<![a-z0-9])(?:version|rev|v)\s*[._-]?\s*(\d+(?:\.\d+)*)(?![a-z0-9])", re.I
+)
 
 
 def ingest_document(file_path: str, filename: str) -> IngestResult:
@@ -19,6 +24,16 @@ def ingest_document(file_path: str, filename: str) -> IngestResult:
         ValueError / parser-specific exceptions: file is corrupted or unreadable.
     """
     file_type = detect_file_type(file_path)
+    if file_type == FileType.IMAGE:
+        from .schema import PageContent
+
+        return IngestResult(
+            filename=filename,
+            file_type=FileType.IMAGE,
+            pages=[PageContent(page_num=1, text="", routing_method="visual")],
+            has_visual_pages=True,
+            is_scanned_or_empty=True,
+        )
     if file_type == FileType.PDF:
         from .parsers.pdf_parser import parse_pdf
 
@@ -61,4 +76,11 @@ def ingest_document(file_path: str, filename: str) -> IngestResult:
             result.warning, "Model-directed instructions were omitted from searchable text.",
         )))
         result.is_scanned_or_empty |= not any(page.text.strip() for page in result.pages)
+    if not result.document_version:
+        version_match = _FILENAME_VERSION.search(filename)
+        if version_match:
+            parts = version_match.group(1).split(".")
+            while len(parts) > 1 and parts[-1] == "0":
+                parts.pop()
+            result.document_version = ".".join(parts)
     return result
