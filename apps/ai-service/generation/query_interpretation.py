@@ -5,7 +5,7 @@ from difflib import SequenceMatcher
 
 
 _QUOTED_VALUES = re.compile(r"""(?:"[^"]*"|'[^']*'|`[^`]*`)""")
-_NUMERIC_VALUES = re.compile(r"(?<![\w.])-?\d+(?:[.,]\d+)*(?:%|[A-Za-z]+)?(?![\w.])")
+_NUMERIC_VALUES = re.compile(r"(?<![\w.])-?\d++(?:[.,]\d++)*+(?:%|[A-Za-z]++)?(?![\w.])")
 _IDENTIFIERS = re.compile(
     r"\b(?:[A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+|"
     r"(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9][A-Za-z0-9_-]*|"

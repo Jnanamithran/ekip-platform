@@ -5,6 +5,7 @@ import pytest
 
 from citations.extractor import extract_citations
 from generation import generator
+from generation.query_interpretation import preserves_query_values
 from retrieval.schema import RetrievedChunk
 
 
@@ -133,6 +134,14 @@ def test_rewrite_query_details_returns_only_a_close_typo_correction(monkeypatch)
     assert search_query == "What are the docs I have access to"
     assert interpreted == "What are the docs I have access to?"
     assert "interpreted_question" in client.request["messages"][0]["content"]
+
+
+def test_query_value_validation_handles_long_comma_separated_numbers():
+    number = ",".join(["0"] * 2000)
+    question = f"What is the account code {number}?"
+    changed = f"What is the account code {number[:-1]}?"
+
+    assert not preserves_query_values(question, changed)
 
 
 @pytest.mark.parametrize("content", ["not json", json.dumps({"query": ""})])
