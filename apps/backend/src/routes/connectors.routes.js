@@ -196,27 +196,6 @@ router.patch('/:id', async (req, res, next) => {
 
 router.delete('/:id', async (req, res, next) => {
   try {
-    const where = { ...scope(req.user), id: req.params.id };
-    const existing = await prisma.connectorSource.findFirst({ where, select: { id: true, kind: true } });
-    if (!existing) return res.status(404).json({ error: 'Connector not found' });
-    await prisma.$transaction(async (db) => {
-      if (existing.kind === 'drive') {
-        await db.document.updateMany({
-          where: { source_acl_source_id: existing.id, source_acl_expires_at: { not: null } },
-          data: { source_acl_expires_at: null, access_version: { increment: 1 } },
-        });
-      }
-      await db.connectorSource.delete({ where: { id: existing.id } });
-    });
-    await audit.log(req, 'delete', { type: 'connector', id: existing.id });
-    return res.status(204).end();
-  } catch (error) {
-    return next(error);
-  }
-});
-
-router.delete('/:id', async (req, res, next) => {
-  try {
     const result = await deleteConnector(prisma, req, req.params.id);
     if (result.status === 404) return res.status(404).json({ error: 'Connector not found' });
     if (result.status === 409) return res.status(409).json({ error: 'Connector sync is running. Try again after it finishes.' });
