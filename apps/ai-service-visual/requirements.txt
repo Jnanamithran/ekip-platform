@@ -9,17 +9,17 @@ bitsandbytes
 qwen-vl-utils
 
 # --- API ---
-fastapi==0.146.0
-uvicorn==0.54.0
-httpx==0.27.0
+fastapi==0.168.4
+uvicorn==0.58.0
+httpx==0.29.0
 # Needed by Starlette/FastAPI for routes using Form(...) / File(...).
 # Without it, importing the app raises:
 #   RuntimeError: Form data requires "python-multipart" to be installed
-python-multipart==0.0.31
+python-multipart==0.0.37
 
 # --- Documents / vector store ---
 pymupdf==1.28.2
-qdrant-client==1.19.1
+qdrant-client==1.21.0
 Pillow==13.0.0
 psutil>=5.9,<8.0
 # torch + torchvision installed separately with CUDA build:

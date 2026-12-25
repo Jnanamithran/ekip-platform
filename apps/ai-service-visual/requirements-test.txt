@@ -1,7 +1,7 @@
-fastapi==0.146.0
+fastapi==0.168.4
 httpx
 Pillow==13.0.0
 pymupdf==1.28.2
 pytest
-python-multipart==0.0.31
-qdrant-client==1.19.1
+python-multipart==0.0.37
+qdrant-client==1.21.0
