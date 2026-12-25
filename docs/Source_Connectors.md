@@ -59,6 +59,10 @@ and read credentials, and choose the destination department and EKIP roles.
 Select a schedule and approve publication of the copies to those roles.
 Creating a schedule requires workspace management, upload, and delete permissions.
 Use **Configured** to review sync status, pause or resume a source, or replace its credentials as the source owner.
+The **Google Drive** permissions in Role Management apply only to direct Drive
+connection and import actions. The providers below are configured through the
+workspace-level Source Connectors catalog; their copies are granted to the EKIP
+roles selected for each source.
 
 | Provider | Source and credentials | Indexed content |
 | --- | --- | --- |

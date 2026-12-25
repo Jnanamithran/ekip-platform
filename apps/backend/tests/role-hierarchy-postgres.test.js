@@ -131,15 +131,18 @@ integration('organization role hierarchy over the HTTP API', () => {
     }
   });
 
-  test('backfills testing grants according to the previous access rules', async () => {
+  test('backfills current testing grants from the historical migrations', async () => {
     const client = new Client({ connectionString: process.env.EKIP_ROLE_HIERARCHY_TEST_DSN });
-    const migration = readFileSync(join(__dirname,
+    const grantsMigration = readFileSync(join(__dirname,
       '../src/prisma/migrations/20261219000000_add_testing_tool_permissions/migration.sql'), 'utf8');
+    const removalMigration = readFileSync(join(__dirname,
+      '../src/prisma/migrations/20261231000000_remove_rag_playground/migration.sql'), 'utf8');
     try {
       await client.connect();
       await client.query('SET search_path TO pg_temp');
       await client.query(`
         CREATE TEMP TABLE "OrganizationRole" (id text PRIMARY KEY, permissions text[], is_owner boolean);
+        CREATE TEMP TABLE "RetrievalTrace" (id text PRIMARY KEY);
         INSERT INTO "OrganizationRole" VALUES
           ('owner', ARRAY['audit:view'], true),
           ('roles', ARRAY['documents:search', 'roles:manage'], false),
@@ -147,8 +150,9 @@ integration('organization role hierarchy over the HTTP API', () => {
           ('manager', ARRAY['roles:manage', 'users:manage'], false),
           ('reader', ARRAY['documents:search'], false);
       `);
-      await client.query(migration);
-      await client.query(migration);
+      await client.query(grantsMigration);
+      await client.query(grantsMigration);
+      await client.query(removalMigration);
       const { rows } = await client.query('SELECT id, permissions FROM "OrganizationRole"');
       expect(Object.fromEntries(rows.map(({ id, permissions }) => [id, permissions]))).toEqual({
         owner: ['audit:view', 'permissions:simulate_roles', 'permissions:simulate_users'],

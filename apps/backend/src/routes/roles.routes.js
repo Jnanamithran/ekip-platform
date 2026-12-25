@@ -16,7 +16,7 @@ const router = express.Router();
 router.use(authenticate);
 router.get(
   '/',
-  requireAnyPermission('roles:manage', 'documents:manage_access', 'users:manage'),
+  requireAnyPermission('roles:manage', 'documents:manage_access', 'users:manage', 'workspace:manage'),
   listRoles
 );
 router.post('/', createRole);

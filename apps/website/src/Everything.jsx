@@ -5,7 +5,7 @@ const TABS=[
 ['Ask',MessageSquare,'#e11d48','Cited answers|Claim verification|Conflict detection|Follow-up rewriting|Saved and branched chats|Shared conversations|Prompt Library|Team Assistants|Command palette|Answer ratings|Answer history|Natural-language SQL|Auto routing|Compare documents|Spreadsheet Query|Bounded research|Time-scoped retrieval'],
 ['Documents',FileText,'#ea580c','PDF, DOCX, XLSX, TXT|OCR for scanned pages|Table extraction|Editions and Supersedes|Duplicate detection|Department folders|Background indexing|PDF highlights|Visual search (GPU)|Document approval|Knowledge Health'],
 ['Connect',Plug,'#059669','Local folders|GitHub|Google Drive|Jira|Confluence|Notion|Slack|SharePoint|Dropbox|Scheduled sync|Scoped public API'],
-['Admin',Users,'#7c3aed','Users and departments|Ranked custom roles|Model Registry|Search Settings|Usage analytics|Knowledge Gaps|Evaluation Candidates|RAG Playground|Permission Simulator|Document Access Audit|Onboarding tour'],
+['Admin',Users,'#7c3aed','Users and departments|Ranked custom roles|Model Registry|Usage analytics|Knowledge Gaps|Evaluation Candidates|Permission Simulator|Document Access Audit|Onboarding tour'],
 ['Security',Shield,'#0d9488','Role checks before retrieval|Recheck before release|Two-factor (TOTP)|SSO and SCIM|Login lockout|Rate limiting|Hidden-text removal|Prompt-injection filtering|Append-only audit log|Access requests|Personal-data masking'],
 ['Operations',Server,'#c026d3','Docker Compose|CPU-only option|Database migrations|CI and evaluation harness|Backups|Offline deployment']]
 export default function Everything(){const [k,set]=useState(0),[,,c,list]=TABS[k]

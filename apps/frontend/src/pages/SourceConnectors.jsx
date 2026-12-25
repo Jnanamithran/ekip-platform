@@ -65,8 +65,10 @@ function SourceForm({ kind, departments, roles, user, busy, error, blocked, subm
   const [extraRoles, setExtraRoles] = useState([]);
   const provider = providers[kind];
   const departmentId = departments.some(({ id }) => id === department) ? department : departments[0]?.id || "";
-  const eligible = roles.filter((role) => role.id !== user.role_id && !role.scope_review_required &&
-    (role.scope !== "department" || role.department_id === departmentId));
+  const eligible = hasPermission(user, "documents:manage_access")
+    ? roles.filter((role) => role.id !== user.role_id && !role.scope_review_required &&
+      (role.scope !== "department" || role.department_id === departmentId))
+    : [];
 
   async function save(event) {
     event.preventDefault();
@@ -265,7 +267,8 @@ export default function SourceConnectors() {
     let active = true;
     getDepartments().then((data) => { if (active) setDepartments(data.departments ?? []); })
       .catch((failure) => { if (active) setSetupError(failure.message); });
-    getOrganizationRoles().then((data) => { if (active) setRoles(data.roles ?? []); }).catch(() => {});
+    getOrganizationRoles().then((data) => { if (active) setRoles(data.roles ?? []); })
+      .catch((failure) => { if (active) setSetupError(failure.message); });
     return () => { active = false; };
   }, [canCreate]);
 
@@ -378,7 +381,7 @@ export default function SourceConnectors() {
         <Modal title={`Add ${providers[setup].name}`} className="max-w-2xl" busy={busy}
           onClose={() => { setSetup(null); setActionError(""); }}>
           <SourceForm kind={setup} departments={departments} roles={roles} user={user} busy={busy}
-            error={actionError || setupError} blocked={disabledReason(setup)} submit={submit} onSave={() => {
+            error={actionError} blocked={disabledReason(setup) || setupError} submit={submit} onSave={() => {
               setSetup(null);
               setQuery("");
               setNotice("Connector scheduled.");

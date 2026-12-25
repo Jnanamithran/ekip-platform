@@ -80,7 +80,7 @@ The reference stack uses Node.js 22, Python 3.11, PostgreSQL image `16.16-alpine
 | Conversation | Saved chats, branching, shared conversations, recaps, project defaults, personal instructions, Prompt Library, scoped Team Assistants, and a command palette |
 | Structured data | Natural-language queries over authorized connected PostgreSQL. A separate Spreadsheet Query tool executes restricted read-only SQL over retained CSV/XLSX files. Extract-table and Compare cover other document workflows |
 | Administration | Owner and ranked roles, departments, workspace settings, models/providers, registration of data sources, query history, analytics, knowledge gaps, feedback/evaluation candidates, and audit |
-| Debugging | RAG Playground shows selected retrieval stages, timings, prompt and citations under intersected access. Permission Simulator checks eligibility without generating an answer |
+| Debugging | Permission Simulator checks document eligibility and matching passages without generating an answer |
 | Integrations | Nine source connector types, optional Drive OAuth, scoped Public Ask API keys, SSO and SCIM, and policy-gated external generation providers |
 | Operations | Docker Compose, native Windows development, persistent storage, backup/restore and air-gapped tooling, evaluation harnesses, and protected metrics |
 | UI and website | Permission-aware routes, onboarding, themes, an interactive public citation example, and written installation and operations documentation with browser-side search |
@@ -425,10 +425,10 @@ Express defaults include 30 Ask requests, 4 requests matching the bulk-extractio
 - **Personal data masking.** A viewer without `documents:view_pii` can receive masked answer text, excerpts, and diagnostics. Common identifiers and configured exact terms are covered. Raw PDFs and page images cannot be safely masked with the same text patterns, so restricted viewers receive safer text previews when available. The detector is heuristic and needs a separate privacy review for regulated workloads. [Viewer masking](Viewer_PII_Masking.md)
 - **Prompt and output handling.** Evidence is treated as untrusted data, supported hidden content and recognizable model-directed spans are removed, and prompts require grounding. There is no general-purpose action executor in Ask. SQL and connector operations have explicit validation and authorization layers.
 - **Auditing.** The application records relevant access, authentication, administration, and answer events. PostgreSQL migrations enforce append-only behavior for the audit table. CSV exports guard against spreadsheet formulas. Operational metrics use aggregate labels rather than exposing request text, credentials, or document identifiers through those endpoints.
-- **Monitoring and feedback.** Knowledge Gaps groups unanswered questions by normalized wording. Knowledge Health surfaces stale editions, duplicate groups, and recorded conflicts. Users can opt in to evaluation feedback, and an authorized reviewer can export sanitized regression candidates. Playground trace retention defaults to 30 days.
+- **Monitoring and feedback.** Analytics reports seven-day question activity, unanswered rates, average latency, and repeated questions. Knowledge Gaps groups unanswered questions by normalized wording. Knowledge Health surfaces stale editions, duplicate groups, and recorded conflicts. Users can opt in to evaluation feedback, and an authorized reviewer can export sanitized regression candidates.
 - **Current document verification.** Authorized reviewers record a review date and applicable edition for documents or answers. Replacement, expiry, or changed access can invalidate the ability to rely on a previous verification. Automated citation checks and human verification serve different purposes.
 
-[Audit utility](../apps/backend/src/utils/audit.js) · [Knowledge and verification routes](../apps/backend/src/routes/knowledge.routes.js) · [Knowledge Gaps](../apps/backend/src/controllers/admin.controller.js) · [Evaluation feedback](../apps/backend/src/controllers/evaluationFeedback.controller.js) · [Trace retention](../apps/backend/src/services/retrievalTraceRetention.js)
+[Audit utility](../apps/backend/src/utils/audit.js) · [Knowledge and verification routes](../apps/backend/src/routes/knowledge.routes.js) · [Knowledge Gaps](../apps/backend/src/controllers/admin.controller.js) · [Evaluation feedback](../apps/backend/src/controllers/evaluationFeedback.controller.js)
 
 ## 11. Connectors and synchronization
 
@@ -495,7 +495,7 @@ docker compose --profile ai up --build -d frontend ai-service ai-service-visual
 | `RERANKER_MODEL`, `RERANKER_REWRITE_SCORE`, `RERANKER_MIN_SCORE` | Cross-encoder selection and score policy. Set both calibrated thresholds for a custom model |
 | `VISUAL_DEVICE`, `VISUAL_MIN_SCORE`, `PDF_SCANNED_PAGE_RATIO_THRESHOLD` | Optional image pipeline device, relevance floor, and scanned-document classification |
 | `VISUAL_PROFILE`, `VISUAL_QUANTIZE_4BIT`, `VISUAL_KEEP_LOADED`, `QWEN_MODEL` | Visual Qwen checkpoint, precision, and residency. Capture these settings alongside device and model revision when reporting visual benchmarks |
-| `DOCUMENT_INGEST_WORKERS`, `OLLAMA_QUEUE_DEPTH`, `RETRIEVAL_TRACE_RETENTION_DAYS` | Ingest concurrency, waiting inference capacity, and trace retention |
+| `DOCUMENT_INGEST_WORKERS`, `OLLAMA_QUEUE_DEPTH` | Ingest concurrency and waiting inference capacity |
 | `EKIP_LOCAL_MODEL_ORIGINS`, `EKIP_EXTERNAL_MODEL_ORIGINS`, `SQL_SOURCE_ALLOWED_HOSTS`, `SQL_SOURCE_REQUIRE_TLS` | Explicit permitted network destinations and database transport policy. The operator remains responsible for service networks |
 | `EKIP_OFFLINE` and offline Compose assets | Disable or isolate supported online paths using the bundled profile and preloaded weights and resources |
 
@@ -510,7 +510,7 @@ The named volumes preserve PostgreSQL, Qdrant, Ollama weights, retained document
 | Indexing failed on PDF | Check per-page text, OCR, or visual route, supported format, visible text, OCR resources, and optional visual availability |
 | Model unavailable | Inspect `ollama list` and configured tags. Confirm the text service reaches the inference gateway, and distinguish queue-full `429` from upstream model failures |
 | Live Ollama pull cannot connect | Check the backend's direct Ollama connection and the running Ollama service. Use the Compose CLI with the base configuration and verify the installed tag in the same Ollama instance that serves inference |
-| No citation or suspicious answer | Verify role and scope, file status, edition, and related passages. Use RAG Playground and inspect warning sentences against the source excerpt |
+| No citation or suspicious answer | Verify role and scope, file status, edition, and related passages. Open the cited source and compare each warning sentence with its excerpt |
 | SQL failure | Check the selected authorized source, granted schema, read-only credentials, host/TLS setup, SQL model, and timeout |
 | Drive sync stale | Check owner account, connector permissions, source status and last complete scan, and reader identity/linking where scheduled ACL mirror applies |
 | Search latency rises | Separate request time, queue wait, text pipeline time, score drift, no-answer share, and pending ingestion. Scrape each replica independently |
@@ -542,7 +542,7 @@ Backend `/ops/metrics` is the existing protected JSON snapshot. Prometheus `/met
 | Upload and processing | Documents at `/app/upload` → `POST /ai/ingest` | Backend durable job, protected `POST /ingest` on text AI, and optional `POST /visual/ingest` |
 | Citation preview and history | `GET /ai/history`, `GET /ai/documents/:id/preview`, `GET /ai/documents/:id/page-image/:page_num` | Current grant and edition checks. Answer copy and citation-access operations have separate checks |
 | Compare and Spreadsheet Query | `/app/compare`, `/app/spreadsheet-query` | `POST /ai/compare` and `POST /ai/documents/:id/spreadsheet-query` call the corresponding AI operations |
-| Playground and simulator | `/app/playground`, `/app/permission-simulator` | Checked routes at `/ai/playground` and `/ai/permission-simulator`. Playground saves replayable retrieval traces subject to current access |
+| Permission Simulator | `/app/permission-simulator` | Checks document eligibility and matching text under the caller's current access |
 | Source connectors | `/app/source-connectors` and `/app/integrations` | `/connectors` configuration, Drive authorization and import actions at `/integrations`, background sync |
 | Model Registry | `/app/admin?tab=models` | `GET /api/model-registry` shows workspace providers and models. `POST /api/model-registry/providers/:id/probe` discovers models and optionally pulls a tag for a local Ollama provider. `POST /api/model-registry/ollama/pull` is the direct live-progress relay. Registry routes require `workspace:manage` |
 | Public Ask | `POST /v1/ask` with a scoped bearer key | Live document Ask. Up to 2,000 question characters. Public API keys are valid for their documented limited surface |
@@ -560,7 +560,7 @@ The direct Ollama pull relay accepts a JSON body with `model`. It converts Ollam
 | Tenancy | `Organization`, `Workspace`, `Department`, `OrganizationRole`, `User`, `UserAuthorizedDepartment`. Store identity, scope and grant relationships for application decisions |
 | Documents | `Document`, `DocumentVersion`, `DocumentFolder`, `DocumentRoleAccess` and folder grants. Store logical document identity, edition, parent folder, access revision, active index version and publication metadata |
 | Workflows | `DocumentDraft`, `DocumentIngestJob`, `DocumentIndexOperation`, `DocumentIndexCleanup`, `AiRequestProgress`. Track transient work in durable state where recovery is needed |
-| Ask and feedback | `AiConversation`, `AiAnswerHistory`, `AiConversationShare`, `AiEvaluationFeedback`, `RetrievalTrace`, `SavedPrompt`, `ChatProject`, `TeamAssistant` and source links. Store history and scoped evidence, defaults, or feedback |
+| Ask and feedback | `AiConversation`, `AiAnswerHistory`, `AiConversationShare`, `AiEvaluationFeedback`, `SavedPrompt`, `ChatProject`, `TeamAssistant` and source links. Store history and scoped evidence, defaults, or feedback |
 | Source and model configuration | `DataSource` and table/column/row policy models, `ConnectorSource`, `ConnectorFile`, `IntegrationToken`, `ModelProvider`, `ModelConfig`, `ModelUsage`, `ModelEvaluation` |
 | Federation and governance | `RefreshToken`, `PublicApiKey`, `FederatedIdentity`, `SsoExchange`, `AuditLog`, `DocumentAccessRequest`, subscriptions and knowledge pages |
 

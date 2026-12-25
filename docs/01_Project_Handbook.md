@@ -15,7 +15,7 @@ before configuring it for organizational data.
 
 | Path | Responsibility |
 | --- | --- |
-| `apps/frontend` | React 19/Vite user interface (Ask with streaming answers, Prompt Library, Compare documents, RAG Playground, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, Admin Console) |
+| `apps/frontend` | React 19/Vite user interface (Ask with streaming answers, Prompt Library, Compare documents, Permission Simulator, Documents, Knowledge Gaps, Evaluation Candidates, Admin Console) |
 | `apps/backend` | Express APIs, authentication, RBAC, 28 Prisma models, durable job/ACL workers, conversations, traces, integrations |
 | `apps/ai-service` | Text document ingestion, sanitization, structure-aware chunking, RAG, claim verification, comparison, query routing, citations, and NL-to-SQL API |
 | `apps/ai-service-visual` | Optional scanned-page indexing and visual Q&A |
@@ -44,9 +44,7 @@ before configuring it for organizational data.
 - Review workspace settings, users, departments, ranked custom roles, query and
   retrieval analytics, **Knowledge Gaps**, **Evaluation Candidates**,
   append-only audit logs, and Google Drive integrations according to permission.
-- Debug retrieval/ranking pipelines and saved retrieval traces in **RAG
-  Playground**, and test document eligibility without LLM calls in **Permission
-  Simulator**.
+- Test document eligibility without LLM calls in **Permission Simulator**.
 - Import supported Google Drive files through the authorized integration flow.
 
 Organizations can define custom roles that apply organization-wide or to one

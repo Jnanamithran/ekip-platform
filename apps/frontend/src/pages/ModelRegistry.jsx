@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { apiFetch, getOrganizationRoles } from "../lib/apiClient";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
@@ -31,7 +31,13 @@ function Roles({ selected, roles, onChange }) {
   </fieldset>;
 }
 
-function Editor({ editing, providers, roles, discovered, busy, error, onClose, save }) {
+function RoleAvailability({ loading, error, onRetry }) {
+  if (loading) return <p className="text-xs text-muted" role="status">Loading available roles…</p>;
+  if (!error) return null;
+  return <StatusBanner tone="error" message={"Could not load available roles: " + error} onRetry={onRetry} />;
+}
+
+function Editor({ editing, providers, roles, rolesLoading, rolesError, retryRoles, discovered, busy, error, onClose, save }) {
   const { kind, row = {} } = editing;
   const model = kind === "models";
   const [draft, setDraft] = useState(model
@@ -47,6 +53,7 @@ function Editor({ editing, providers, roles, discovered, busy, error, onClose, s
     <Modal title={(row.id ? "Edit " : "Add ") + (model ? "model" : "provider")} onClose={onClose} busy={busy}>
       <form className="space-y-3" onSubmit={(event) => {
         event.preventDefault();
+        if (model && (rolesLoading || rolesError)) return;
         save(root + "/" + kind + (row.id ? "/" + row.id : ""), row.id ? "PUT" : "POST", draft);
       }}>
         {model ? <>
@@ -72,8 +79,10 @@ function Editor({ editing, providers, roles, discovered, busy, error, onClose, s
             {Object.entries(flags).map(([key, label]) => <Checkbox key={key} label={label} checked={Boolean(draft[key])}
               change={(value) => update(key, value)} />)}
           </div>
+          <RoleAvailability loading={rolesLoading} error={rolesError} onRetry={retryRoles} />
           <Roles selected={draft.allowed_role_ids} roles={roles} onChange={(value) => update("allowed_role_ids", value)} />
-          {!draft.allowed_role_ids.length && <p className="text-xs text-secondary">An empty role list allows every workspace role.</p>}
+          {!rolesLoading && !rolesError && !draft.allowed_role_ids.length &&
+            <p className="text-xs text-secondary">An empty role list allows every workspace role.</p>}
         </> : <>
           {field("name", "Name", "text", true)}
           <Select label="Provider type" value={draft.type} onChange={(event) => update("type", event.target.value)}>
@@ -89,18 +98,19 @@ function Editor({ editing, providers, roles, discovered, busy, error, onClose, s
           <Checkbox label="Enable provider" checked={draft.is_enabled} change={(value) => update("is_enabled", value)} />
         </>}
         {error && <StatusBanner tone="error" message={error} />}
-        <Button type="submit" disabled={busy || (model && !draft.provider_id)}>Save</Button>
+        <Button type="submit" disabled={busy || (model && (!draft.provider_id || rolesLoading || Boolean(rolesError)))}>Save</Button>
       </form>
     </Modal>
   );
 }
 
-function SearchSettings({ initial, roles, save, busy }) {
+function SearchSettings({ initial, roles, rolesLoading, rolesError, retryRoles, save, busy }) {
   const [draft, setDraft] = useState(initial);
   const update = (key, value) => setDraft((current) => ({ ...current, [key]: value }));
   return (
     <form className="space-y-3" onSubmit={(event) => {
       event.preventDefault();
+      if (rolesLoading || rolesError) return;
       save(root + "/web-search", "PUT", draft, false);
     }}>
       <Checkbox label="Enable Web Search" checked={draft.is_enabled} change={(value) => update("is_enabled", value)} />
@@ -115,8 +125,9 @@ function SearchSettings({ initial, roles, save, busy }) {
         onChange={(event) => update("safe_domains", split(event.target.value))} />
       <Input label="Blocked domains, comma separated" defaultValue={draft.blocked_domains.join(", ")}
         onChange={(event) => update("blocked_domains", split(event.target.value))} />
+      <RoleAvailability loading={rolesLoading} error={rolesError} onRetry={retryRoles} />
       <Roles selected={draft.allowed_role_ids} roles={roles} onChange={(value) => update("allowed_role_ids", value)} />
-      <Button type="submit" disabled={busy}>Save search policy</Button>
+      <Button type="submit" disabled={busy || rolesLoading || Boolean(rolesError)}>Save search policy</Button>
     </form>
   );
 }
@@ -124,6 +135,8 @@ function SearchSettings({ initial, roles, save, busy }) {
 export default function ModelRegistry() {
   const [data, setData] = useState(null);
   const [roles, setRoles] = useState([]);
+  const [rolesLoading, setRolesLoading] = useState(true);
+  const [rolesError, setRolesError] = useState("");
   const [editing, setEditing] = useState(null);
   const [remove, setRemove] = useState(null);
   const [pull, setPull] = useState(null);
@@ -133,10 +146,29 @@ export default function ModelRegistry() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const refresh = () => apiFetch(root).then(setData);
-  useEffect(() => {
-    refresh().catch((failure) => setError(failure.message));
-    getOrganizationRoles().then((data) => setRoles(data.roles || [])).catch(() => {});
+  const loadRoles = useCallback(async () => {
+    try {
+      const result = await getOrganizationRoles();
+      setRoles(result.roles ?? []);
+      setRolesError("");
+    } catch (failure) {
+      setRolesError(failure.message);
+    } finally {
+      setRolesLoading(false);
+    }
   }, []);
+  const retryRoles = useCallback(() => {
+    setRolesLoading(true);
+    setRolesError("");
+    loadRoles();
+  }, [loadRoles]);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      refresh().catch((failure) => setError(failure.message));
+      loadRoles();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [loadRoles]);
 
   async function save(path, method, body, close = true) {
     setError(""); setNotice(""); setBusy(true);
@@ -194,12 +226,14 @@ export default function ModelRegistry() {
         </Card>
         <Card className="space-y-3 p-4">
           <h2 className="font-semibold">Web Search settings</h2>
-          <SearchSettings initial={data.search} roles={roles} save={save} busy={busy} />
+          <SearchSettings initial={data.search} roles={roles} rolesLoading={rolesLoading} rolesError={rolesError}
+            retryRoles={retryRoles} save={save} busy={busy} />
         </Card>
       </>}
       <details className="space-y-3"><summary className="text-sm font-medium">Local inventory and benchmarks</summary><Models /></details>
       {editing && data && <Editor key={editing.kind + (editing.row?.id || "new")} editing={editing}
-        providers={data.providers} roles={roles} busy={busy} discovered={discovered} error={error} onClose={() => setEditing(null)} save={save} />}
+        providers={data.providers} roles={roles} rolesLoading={rolesLoading} rolesError={rolesError} retryRoles={retryRoles}
+        busy={busy} discovered={discovered} error={error} onClose={() => setEditing(null)} save={save} />}
       {remove && <Modal title="Remove configuration?" onClose={() => setRemove(null)} busy={busy}>
         <p className="mb-4 text-sm">{remove.label} will be removed from the workspace registry. Defaults and active selections may change.</p>
         <Button variant="danger" disabled={busy} onClick={() => save(remove.path, "DELETE")}>Remove</Button>

@@ -188,7 +188,7 @@ sum(rate(ekip_ai_ask_duration_seconds_count{outcome=~"answer|not_found|conflict"
 
 Keep root and service `.env` files private and out of version control. Compose
 uses the root `.env` (for required secrets plus optional overrides such as
-`RETRIEVAL_TRACE_RETENTION_DAYS`, `LLM_MODEL`, `LLM_FALLBACK_MODEL`, `LLM_KEEP_ALIVE`, `LLM_THINKING`, `SQL_MODEL`, `CHUNKING_STRATEGY`,
+`LLM_MODEL`, `LLM_FALLBACK_MODEL`, `LLM_KEEP_ALIVE`, `LLM_THINKING`, `SQL_MODEL`, `CHUNKING_STRATEGY`,
 `PARENT_CONTEXT_ENABLED`, `CONTEXTUAL_RETRIEVAL_ENABLED`,
 `EKIP_AI_BIND_ADDRESS`, `EKIP_PUBLIC_BIND_ADDRESS`,
 `SQL_SOURCE_ALLOWED_HOSTS`, `SQL_SOURCE_REQUIRE_TLS`, and `TRUST_PROXY`); local

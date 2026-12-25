@@ -31,10 +31,10 @@ coverage.
 ## Administration and integrations — implemented, continue improving
 
 - [x] Workspace, department, and document-folder administration APIs and UI
-- [x] Ranked role administration (`PATCH /roles/:id/reorder`, new roles placed last) and granular permissions (20 assignable grants + Owner-only `audit:view`), including Playground, Simulator, Data Sources, Evaluations, Team Prompts, and Knowledge Gaps
+- [x] Ranked role administration (`PATCH /roles/:id/reorder`, new roles placed last) and granular permissions (20 assignable grants + Owner-only `audit:view`), including Simulator, Data Sources, Evaluations, Team Prompts, and Knowledge Gaps
 - [x] Searchable department document library with status filters and authorized folder deletion
 - [x] User lifecycle APIs and department-grouped management UI
-- [x] **RAG Playground** (with persisted `RetrievalTrace` history and retention cleanup) and **Permission Simulator** (zero-LLM eligibility check)
+- [x] **Permission Simulator** (zero-LLM eligibility check)
 - [x] Append-only Audit Log UI/CSV export, 7-day Query & Retrieval Analytics, and 90-day clustered **Knowledge Gaps**
 - [x] Workspace settings and external PostgreSQL Data Sources configuration UI
 - [x] Google Drive OAuth and file/folder import into the durable queue
