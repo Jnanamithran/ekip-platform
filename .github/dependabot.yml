@@ -1,28 +1,79 @@
 version: 2
 updates:
+  # Node.js / Express backend, React frontend, website, and root workspace
   - package-ecosystem: "npm"
-    directory: "/" # e.g., change or duplicate entries for /apps/web, /apps/api
+    directories:
+      - "/"
+      - "/apps/backend"
+      - "/apps/frontend"
+      - "/apps/website"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
     groups:
-      npm-minor-and-patch:
+      npm-dev-minor-patch:
+        dependency-type: "development"
         update-types:
           - "minor"
           - "patch"
-    open-pull-requests-limit: 5
+      npm-prod-minor-patch:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
 
+  # Python AI services (FastAPI / RAG / ColPali & Qwen2-VL)
   - package-ecosystem: "pip"
-    directory: "/" # point to where requirements.txt or pyproject.toml lives
+    directories:
+      - "/apps/ai-service"
+      - "/apps/ai-service-visual" # remove if this folder has no requirements.txt / pyproject.toml
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      python-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Service Dockerfiles
+  - package-ecosystem: "docker"
+    directories:
+      - "/apps/backend"
+      - "/apps/frontend"
+      - "/apps/ai-service"
+      # - "/apps/ai-service-visual" # uncomment if it has its own Dockerfile
+      # - "/"                       # uncomment if there is a root Dockerfile
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(docker)"
 
-  - package-ecosystem: "docker"
-    directory: "/" # point to where your Dockerfile(s) live
+  # Root docker-compose.yml base image tags
+  # Note: Dependabot looks for standard compose filenames (e.g., docker-compose.yml / compose.yaml);
+  # non-standard filenames like cpu.yml or dev.yml are typically not auto-detected.
+  - package-ecosystem: "docker-compose"
+    directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(compose)"
 
+  # GitHub Actions workflows (keeps actions/checkout, codeql-action, etc. current)
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
