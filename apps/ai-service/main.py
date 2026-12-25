@@ -1944,7 +1944,13 @@ async def ingest(
                         **({'warning': page.routing_warning} if page.routing_warning else {}),
                         **({'error': failed.get('reason', 'Visual indexing failed')} if failed else {}),
                     })
-            routing_summary = None
+            routing_record = '; '.join(
+                f"{item['page_num']}={item['route']}/{item['status']}"
+                + (f"({item['error']})" if item.get('error') else '')
+                + (f"[{item['warning']}]" if item.get('warning') else '')
+                for item in page_routing
+            )
+            routing_summary = f'Page routing: {routing_record}.' if routing_record else None
             warning = ' '.join(filter(None, (
                 visual_warning, ingest_result.warning, routing_summary,
             ))) or None
