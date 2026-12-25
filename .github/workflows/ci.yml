@@ -14,7 +14,7 @@ jobs:
     name: npm Dependency Audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -25,7 +25,7 @@ jobs:
     name: AI Service — Lint + Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -66,7 +66,7 @@ jobs:
           - 5432/tcp
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -96,7 +96,7 @@ jobs:
       run:
         working-directory: apps/backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -114,7 +114,7 @@ jobs:
     name: Backend — Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Node 22
         uses: actions/setup-node@v4
@@ -131,7 +131,7 @@ jobs:
     name: Frontend — Lint + Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Node 22
         uses: actions/setup-node@v4
@@ -162,7 +162,7 @@ jobs:
       JWT_SECRET: compose-ci-jwt-secret-0000000000000000
       TOKEN_ENCRYPTION_KEY: "a1b2c3d4e5f60123a1b2c3d4e5f60123a1b2c3d4e5f60123a1b2c3d4e5f60123"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and start the application against a fresh database
         run: docker compose up --build --wait --wait-timeout 120 backend frontend
       - name: Verify migration replay and HTTP startup
