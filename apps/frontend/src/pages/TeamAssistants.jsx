@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bot, FileText, MessageSquare, Pencil, Plus, Trash2 } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { apiFetch, getDocumentsPage } from "../lib/apiClient";
 import AnswerResult from "../components/citations/AnswerResult";
 import TextPreviewModal from "../components/citations/TextPreviewModal";

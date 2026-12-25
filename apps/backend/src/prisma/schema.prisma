@@ -210,6 +210,9 @@ model Document {
   source_acl_source_id String?
   source_acl_identities String[] @default([])
   source_acl_expires_at DateTime?
+  source_kind   String?
+  source_connector_id String?
+  source_name   String?
   storage_key   String?
   uploaded_by   String
   created_at    DateTime             @default(now())

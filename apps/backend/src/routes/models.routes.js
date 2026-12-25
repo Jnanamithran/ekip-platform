@@ -8,14 +8,28 @@ const audit = require('../utils/audit');
 
 const router = express.Router();
 const prisma = new PrismaClient();
-const ai = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+function aiUrl() {
+  return (process.env.AI_SERVICE_URL || 'http://localhost:8000').replace(/\/$/, '');
+}
+
+const TRANSIENT_CODES = new Set(['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE']);
 
 async function installed() {
-  const result = await axios.get(ai + '/models', {
-    timeout: 5000,
-    headers: { 'x-ekip-service-key': process.env.AI_SERVICE_API_KEY || '' },
-  });
-  return result.data;
+  const url = aiUrl() + '/models';
+  const options = {
+    timeout: 8000,
+    headers: {
+      'x-ekip-service-key': process.env.AI_SERVICE_API_KEY || '',
+      Connection: 'close',
+    },
+  };
+  try {
+    return (await axios.get(url, options)).data;
+  } catch (error) {
+    if (!TRANSIENT_CODES.has(error?.code)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return (await axios.get(url, options)).data;
+  }
 }
 
 router.use(authenticate, requirePermission('workspace:manage'), (req, res, next) => {

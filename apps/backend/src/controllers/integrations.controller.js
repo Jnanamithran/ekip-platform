@@ -466,6 +466,7 @@ async function importFiles(req, res) {
           allowedRoleIds: selection.allowed_role_ids,
           departmentId: selection.department_id,
           folderPath: selection.folder_path,
+          sourceKind: 'drive',
         });
         if (code >= 200 && code < 300) {
           await audit.log(req, 'drive.import', { type: 'document', id: body.document_id });

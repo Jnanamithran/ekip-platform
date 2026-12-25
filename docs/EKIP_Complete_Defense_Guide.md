@@ -723,3 +723,27 @@ The `release/readiness` branch (branched from `main` after PR #601) records the 
 | Operations & HTTPS | Added Caddy `https` Compose profile with separate `{$EKIP_API_DOMAIN:api.localhost}` and `{$EKIP_DOMAIN:localhost}` host blocks, `.env.https.example`, loopback-default `EKIP_PUBLIC_BIND_ADDRESS=127.0.0.1`, owner recovery CLI (`recover-owner.js` with `--reset-mfa`), `backup.sh`/`restore.sh` wrappers delegating to `ops/backup_restore.py` with writer stop/restart semantics, and `.github/workflows/check-migrations.yml` | `d97ce3e`, `edcdd24`, `95db506`, `0b0892d`, `c361625`, `550701f`, `1662634`, `6f30540`, `eb04a58`, `55c616c`, `7479ebb`, `ec6274d` |
 
 **Verified suites on this branch:** backend (`42 passed, 2 skipped`, `291 passed, 26 skipped`), backend lint (`0 errors`), frontend (`16 pass`), frontend lint (`0 errors`), visual service (`70 passed`), and AI service (`471 passed, 14 skipped` + 2 updated `test_ask_endpoint.py` SQL allowlist tests). Full multi-service HTTPS end-to-end backup/wipe/restore walkthrough and live `recover-owner.js --reset-mfa` execution remain manual acceptance steps.
+
+
+---
+
+## Recent Platform Updates (Dec 25–26, 2026)
+
+- **Google Drive Sync & Connector Lifecycle (PR #664):**
+  - `GET /connectors` exposes sanitized `folder_id`, `folder_path`, `department_id`, and `role_ids` for Drive connectors without leaking remote credentials.
+  - Duplicate Drive sync schedules are prevented both in `POST /connectors` (HTTP `409` `DUPLICATE_DRIVE_SCHEDULE`) and at the database level via unique partial index `ConnectorSource_drive_folder_unique` (`20261231100000_unique_drive_connector_folder`).
+  - `PATCH /connectors/:id` supports editing `interval_secs`, `department_id`, and `role_ids` in addition to `enabled`; the duplicate `DELETE /:id` handler shadowing `deleteConnector()` was removed.
+  - `deleteDocumentFolder()` uses `ignoreSourceAcl: true` so expired or orphaned Drive connector folders and their files can be deleted cleanly from the UI.
+  - `ScheduledDriveSync` now uses a full-width table layout, inline Google Drive SVG logo, Edit modal, Delete confirmation explaining document impact, visibility-aware non-overlapping polling, and targets the selected child folder from `Integrations.jsx`.
+- **Team Assistants Session Isolation (PR #664):**
+  - Added nullable `assistant_id`, relation to `TeamAssistant` (`onDelete: SetNull`), and index `@@index([user_id, assistant_id, updated_at])` on `AiConversation` (`20261231110000_ai_conversation_assistant_id`).
+  - `resolveConversation()` persists `assistant_id` on create; `ask()` enforces the saved conversation's `assistant_id` on follow-ups and returns HTTP `409` if the assistant or its authorized documents are unavailable.
+  - `GET /ai/conversations` returns `assistant_id` and `assistant: { id, name }`, supports `?assistant_id=` and `?scope=general`, and excludes empty chats (`answers: { some: {} }`).
+  - Sidebar **Recents** excludes assistant chats (`!assistant_id`), and `TeamAssistants.jsx` stores `?id=...&thread=...` in the URL with per-assistant chat history and **New chat**.
+- **AI Service & Security Hardening (PR #664):**
+  - Restored `routing_summary` in `apps/ai-service/main.py` for mixed PDF routing warnings, and updated `test_unsupported_type_raises` to use `.exe` since image extensions are now supported.
+  - Replaced polynomial trailing-slash regex `.replace(/\/+$/, '')` in `apps/backend/src/routes/ssoAdmin.routes.js` with a linear-time `trimTrailingSlashes()` helper (resolved 2 High CodeQL ReDoS alerts).
+- **Models Dashboard & Document Source Tracking (PR #665):**
+  - `apps/backend/src/routes/models.routes.js` now resolves `AI_SERVICE_URL` dynamically, sends `Connection: close`, uses an `8000ms` timeout, and retries once after `250ms` on transient `ECONNRESET`, `ECONNABORTED`, `ETIMEDOUT`, or `EPIPE` errors.
+  - Added nullable `source_kind`, `source_connector_id`, and `source_name` columns + indexes on `Document` (`20261231120000_document_source_tracking`) with conservative backfill from `ConnectorFile` → `ConnectorSource` and `source_acl_source_id → 'drive'`.
+  - Added `apps/frontend/src/lib/documentDisplayName.js` (`stripHashSuffix`, `sourceLabel`, `displayFolderPath`) with unit tests (`4/4` passing).
