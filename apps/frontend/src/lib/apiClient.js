@@ -629,11 +629,6 @@ export async function getKnowledgeGaps() {
     return apiFetch('/admin/knowledge-gaps');
 }
 
-/** Daily retrieval trace volume, latency, and generation token counts for the last 7 days. */
-export async function getRetrievalAnalytics() {
-    return apiFetch('/admin/analytics/retrieval');
-}
-
 // ---------------------------------------------------------------------------
 // Admin: user management
 // ---------------------------------------------------------------------------

@@ -67,11 +67,6 @@ const PERMISSION_DETAILS = {
     group: "Documents",
     description: "Set role grants on documents and folders, including inherited folder permissions",
   },
-  "playground:run": {
-    label: "Run RAG Playground",
-    group: "Testing tools",
-    description: "Test an answer as an eligible role and review its sources. Requires Search documents.",
-  },
   "permissions:simulate_roles": {
     label: "Simulate role access",
     group: "Testing tools",

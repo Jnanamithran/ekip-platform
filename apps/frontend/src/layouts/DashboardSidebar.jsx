@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity, ArrowLeft, BookOpen, Bot, BriefcaseBusiness, Building2, ClipboardCheck, CloudUpload, Cpu, Database,
-  Ellipsis, FileSearch, FileText, Folder, HeartPulse, History, KeyRound, Lock, LogOut, Menu, MessageSquare,
+  Ellipsis, FileText, Folder, HeartPulse, History, KeyRound, Lock, LogOut, Menu, MessageSquare,
   PanelLeftClose, Pin, Plug, Plus, ScrollText, Search, SearchX, Settings, ShieldCheck, SlidersHorizontal,
   Sparkles, SquarePen, Star, UserRound, Users, Wrench,
 } from "lucide-react";
@@ -45,7 +45,6 @@ const adminIcons = {
   "document-access": Lock,
   "evaluation-candidates": ClipboardCheck,
   documents: Folder,
-  playground: FileSearch,
   simulator: ShieldCheck,
 };
 const actionClass = "flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-subtle";

@@ -1,4 +1,4 @@
-"""Qdrant hybrid retrieval and individual branches for the Playground."""
+"""Qdrant hybrid retrieval and individual retrieval branches."""
 from typing import List
 from qdrant_client import models as qm
 

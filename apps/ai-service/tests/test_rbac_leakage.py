@@ -342,18 +342,12 @@ def test_admin_retrieval_preserves_caller_and_subject_grants_after_role_reorder(
     def overlap(role):
         return {doc_id for doc_id, roles in grants.items() if ROLE_MANAGER in roles and role in roles}
 
-    async def authorize(token, document_ids, *, playground):
-        assert token == "reorder-test-token"
-        assert set(document_ids) == overlap(playground["role_id"])
-        return {doc_id: 1 for doc_id in document_ids}
-
     def answer_from_prompt(*, messages, **kwargs):
         prompt = messages[-1]["content"]
         assert "CANARY_caller-private" not in prompt
         assert "CANARY_subject-private" not in prompt
         return {"message": {"content": "Verification evidence [S1]."}}
 
-    monkeypatch.setattr(main, "authorize_document_context", authorize)
     monkeypatch.setattr(generator, "OLLAMA_CLIENT", SimpleNamespace(chat=answer_from_prompt))
     monkeypatch.setattr(main, "warm_models", AsyncMock())
     with TestClient(main.app, headers={"x-ekip-service-key": service_key}) as client:
@@ -364,10 +358,7 @@ def test_admin_retrieval_preserves_caller_and_subject_grants_after_role_reorder(
                 "caller_rbac": scope(ROLE_MANAGER), "token": "reorder-test-token",
             }
             simulator = client.post("/permission-simulator/retrieve", json=body)
-            playground = client.post("/playground", json=body)
-            assert simulator.status_code == playground.status_code == 200
+            assert simulator.status_code == 200
             assert {row["document_id"] for row in simulator.json()["chunks"]} == overlap(role)
-            assert set(playground.json()["context_document_versions"]) == overlap(role)
             for doc_id in grants.keys() - overlap(role):
                 assert f"CANARY_{doc_id}" not in simulator.text
-                assert f"CANARY_{doc_id}" not in playground.text

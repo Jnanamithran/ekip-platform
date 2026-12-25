@@ -2,7 +2,6 @@ const express = require('express');
 const router = express.Router();
 const multer = require('multer');
 const aiController = require('../controllers/ai.controller');
-const playground = require('../controllers/playground.controller');
 const permissionSimulator = require('../controllers/permissionSimulator.controller');
 const documentVersions = require('../controllers/documentVersions.controller');
 const documentImpact = require('../controllers/documentImpact.controller');
@@ -14,7 +13,7 @@ const evaluationFeedback = require('../controllers/evaluationFeedback.controller
 const prompts = require('../controllers/prompts.controller');
 const subscriptions = require('../controllers/subscriptions.controller');
 const { listQueryableDataSources } = require('../controllers/dataSource.controller');
-const { PLAYGROUND_RUN, SIMULATE_ROLES, SIMULATE_USERS } = require('../utils/permissions');
+const { SIMULATE_ROLES, SIMULATE_USERS } = require('../utils/permissions');
 const {
   authenticate,
   requirePermission,

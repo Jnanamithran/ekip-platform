@@ -1,7 +1,6 @@
 const app = require('./app');
 const { nextDocumentIngestion, nextDocumentIndexOperation } = require('./controllers/ai.controller');
 const { startDocumentWorker } = require('./services/documentIngestQueue');
-const { startRetrievalTraceRetention } = require('./services/retrievalTraceRetention');
 const { startConnectorWorker } = require('./services/connectorSync');
 
 const PORT = process.env.PORT || 5000;
@@ -16,7 +15,6 @@ app.listen(PORT, () => {
     startDocumentWorker(nextDocumentIngestion, `document-ingest-${worker}`);
   }
   startDocumentWorker(nextDocumentIndexOperation, 'document-index');
-  startRetrievalTraceRetention();
   startConnectorWorker();
 });
 

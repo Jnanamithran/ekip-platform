@@ -48,7 +48,7 @@ Most RAG demos ignore enterprise access control and leak restricted chunks into 
 - **Permission-aware RAG** — Workspace, department, and role permissions are enforced before chunks ever reach the LLM, with a built-in **Permission Simulator** to verify eligibility without LLM calls.
 - **100% local LLM inference** — Run on your own infrastructure with Ollama (no OpenAI API key required), plus optional visual support (`ColPali` + `Qwen2-VL`) for scanned PDFs.
 - **Multi-tenant & audit-ready** — Organization-wide and department-scoped RBAC, SSO/SCIM setup, append-only audit logs, and shareable conversations with live viewer permission checks.
-- **Verifiable answers** — Hybrid search (BM25 + Qdrant), reranking, claim verification, conflict-aware citations with PDF region highlights, and a **RAG Playground** for inspecting traces.
+- **Verifiable answers** — Hybrid search (BM25 + Qdrant), reranking, claim verification, conflict-aware citations with PDF region highlights.
 
 Deploy EKIP on a company server or cloud VM, then share the workspace’s HTTPS sign-in link with employees. See [self-hosting for a company](#self-hosting-for-a-company).
 
@@ -63,7 +63,7 @@ Deploy EKIP on a company server or cloud VM, then share the workspace’s HTTPS 
 | **Natural-language SQL & unified router** | Ask plain-language questions against authorized external PostgreSQL sources with table, column, and row-level policies, read-only execution, charts, and CSV export, or let Ask automatically route across documents and SQL. |
 | **Chat, prompts & comparison** | Manage saved conversation threads, edit and branch from past turns, share conversations with live viewer permission checks, reuse personal or workspace prompts in **Prompt Library**, compare two document editions side by side, and jump via the `Ctrl/Cmd+K` **Command Palette**. |
 | **Workspace & RBAC administration** | Manage users, department document libraries, ranked organization-wide or department-scoped roles, query/retrieval analytics, knowledge gaps, evaluation feedback candidates, and an append-only audit log. |
-| **RAG debugging & simulation** | Inspect retrieval/reranking traces and saved trace history in the **RAG Playground** and test document eligibility without LLM calls in the **Permission Simulator**. |
+| **Access simulation** | Test document eligibility without LLM calls in the **Permission Simulator**. |
 | **Source connectors** | Connect local folders, GitHub, Google Drive, Jira, Confluence, Notion, Slack, SharePoint, and Dropbox via **Source Connectors** with department and role access rules. |
 | **Scanned PDFs** | Add the optional visual service (`ColPali` + `Qwen2-VL`) to index scanned pages and answer questions about retrieved page images. |
 
@@ -167,7 +167,7 @@ Open **[http://localhost:5173](http://localhost:5173)** when the services are re
 2. **Upload a sample file** in **Documents**. Try a TXT file containing “The library is open Monday through Friday from 9 a.m. to 5 p.m.”
 3. **Ask a question** in **Ask** once the queued indexing job finishes. Try “When is the library open?”
 4. **Open the citation** to verify the source excerpt, edition label, or retained PDF page preview.
-5. **Inspect access or retrieval** (as an authorized admin) using **RAG Playground** or **Permission Simulator**.
+5. **Inspect access or retrieval** (as an authorized admin) using **Permission Simulator**.
 
 ## Architecture
 
@@ -184,7 +184,7 @@ flowchart LR
 
 | Path | Role | Local port |
 | --- | --- | ---: |
-| [`apps/frontend`](apps/frontend/) | Workspace UI (Ask, Prompt Library, Compare, Documents, Admin, Playground, Simulator) | 5173 |
+| [`apps/frontend`](apps/frontend/) | Workspace UI (Ask, Prompt Library, Compare, Documents, Admin, Simulator) | 5173 |
 | [`apps/backend`](apps/backend/) | Authentication, RBAC, durable ingestion/ACL workers, and APIs | 5000 |
 | [`apps/ai-service`](apps/ai-service/) | Ingestion, sanitization, hybrid retrieval, citations, comparison, routing, and NL-to-SQL | 8000 |
 | [`apps/ai-service-visual`](apps/ai-service-visual/) | Optional scanned-page embeddings and visual Q&A | 8001 |

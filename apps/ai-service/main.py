@@ -41,7 +41,6 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, StringC
 from retrieval.schema import IndexScope, RBACContext, RetrievedChunk
 from retrieval.temporal import historical_scope, requested_date
 from retrieval.rbac_filter import fetch_authorized_chunks
-from retrieval.playground import PlaygroundSettings, run_playground
 from retrieval.metrics import observe_ask, prometheus_metrics
 from retrieval.service import hybrid_retrieve
 from retrieval.ask import Plan, best_five, make_plan, pack_context, query_vectors, resolve_version_filter, search
@@ -333,15 +332,6 @@ class RouteResponse(BaseModel):
     route: Literal['documents', 'sql', 'both']
 
 
-class PlaygroundRequest(BaseModel):
-    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
-    token: str = Field(min_length=1)
-    rbac: RBACContext
-    caller_rbac: RBACContext
-    settings: PlaygroundSettings = Field(default_factory=PlaygroundSettings)
-    versioned_search: bool = False
-
-
 class PermissionRetrievalRequest(BaseModel):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     rbac: RBACContext
@@ -505,7 +495,7 @@ async def report_progress(token: str, endpoint: str, **details):
 
 
 async def authorize_document_context(
-    token: str, document_ids: list[str], *, playground: dict | None = None,
+    token: str, document_ids: list[str],
 ) -> dict[str, int]:
     if not document_ids:
         return {}
@@ -513,9 +503,6 @@ async def authorize_document_context(
     endpoint = '/ai/authorize-context'
     payload = {'document_ids': document_ids}
     headers = {'Authorization': f'Bearer {token}', 'x-ekip-service-key': AI_SERVICE_API_KEY}
-    if playground is not None:
-        endpoint = '/ai/playground/authorize-context'
-        payload.update(playground)
     async with backend_connection() as client:
         response = await client.post(
             f'{backend_url}{endpoint}', json=payload, headers=headers,
@@ -547,35 +534,6 @@ async def load_index_scope(token: str, *, for_selection: bool = False) -> IndexS
         return IndexScope.model_validate(response.json())
     except (httpx.HTTPError, ValueError) as error:
         raise HTTPException(503, 'Active document versions are unavailable') from error
-
-
-@app.post('/playground')
-async def playground(req: PlaygroundRequest, _service_key: None = Depends(require_backend_service_key)):
-    caller, role = req.caller_rbac, req.rbac
-    if (
-        (role.org_id, role.workspace_id) != (caller.org_id, caller.workspace_id)
-        or (role.is_owner and not caller.is_owner)
-        or (not role.is_owner and role.department_ids != [role.department_id])
-        or role.allowed_role_ids != [role.role_id]
-    ):
-        raise HTTPException(403, 'Invalid playground access scope')
-
-    selection = {'role_id': role.role_id, 'department_id': None if role.is_owner else role.department_id}
-    if req.versioned_search:
-        role = role.model_copy(update={'index_scope': await load_index_scope(req.token, for_selection=True)})
-
-    async def authorize(document_ids):
-        try:
-            documents = await authorize_document_context(req.token, document_ids, playground=selection)
-            return role.index_scope.current(documents) if role.index_scope else documents
-        except httpx.HTTPStatusError as error:
-            if error.response.status_code in (401, 403, 404):
-                raise HTTPException(403, 'Playground access changed while the query was running') from error
-            raise HTTPException(502, 'Could not verify playground document access') from error
-        except (httpx.RequestError, ValueError) as error:
-            raise HTTPException(502, 'Could not verify playground document access') from error
-
-    return await run_playground(req.query, role, caller, req.settings, authorize)
 
 
 @app.post('/permission-simulator/retrieve')
