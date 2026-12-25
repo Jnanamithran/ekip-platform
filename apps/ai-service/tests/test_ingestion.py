@@ -48,11 +48,11 @@ def test_scanned_pdf_flagged(tmp_path, monkeypatch):
 
 
 def test_unsupported_type_raises(tmp_path):
-    jpg_path = str(tmp_path / "test.jpg")
-    with open(jpg_path, "wb") as f:
-        f.write(b"fake image data")
+    exe_path = str(tmp_path / "test.exe")
+    with open(exe_path, "wb") as f:
+        f.write(b"fake binary data")
     with pytest.raises(UnsupportedFileTypeError):
-        ingest_document(jpg_path, "test.jpg")
+        ingest_document(exe_path, "test.exe")
 
 
 def test_magic_byte_mismatch_raises(tmp_path):

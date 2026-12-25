@@ -172,7 +172,7 @@ function ProviderCard({ provider, count, disabledReason, onSelect }) {
   );
 }
 
-function ConfiguredConnector({ source, offline, busy, onToggle, onRotate, onDelete }) {
+function ConfiguredConnector({ source, offline, busy, onToggle, onSyncNow, onRotate, onDelete }) {
   const provider = providers[source.kind];
   const Icon = provider?.icon || FileText;
   const unavailable = offline && source.kind !== "folder";
@@ -212,6 +212,9 @@ function ConfiguredConnector({ source, offline, busy, onToggle, onRotate, onDele
       </dl>
       {source.last_error && <p className="mb-3 break-words text-sm text-danger">{source.last_error}</p>}
       <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="secondary" disabled={busy || unavailable || !onSyncNow} onClick={onSyncNow}>
+          Sync now
+        </Button>
         <Button type="button" size="sm" variant="secondary" disabled={busy || unavailable} onClick={onToggle}>
           {source.enabled ? "Pause" : "Resume"}
         </Button>
@@ -244,22 +247,24 @@ export default function SourceConnectors() {
   const canCreate = canUpload && hasPermission(user, "documents:delete");
   const canOpenDrive = ["drive:connect", "drive:import"].some((permission) => hasPermission(user, permission));
 
-  const refresh = useCallback((signal) => {
+  const refresh = useCallback((isActive) => {
     const read = ++latestReport.current;
-    return apiFetch("/connectors", { signal }).then((data) => {
-      if (signal?.aborted || read !== latestReport.current) return;
+    return apiFetch("/connectors").then((data) => {
+      if (isActive && !isActive()) return;
+      if (read !== latestReport.current) return;
       setReport(data);
       setLoadError("");
     }).catch((failure) => {
-      if (!signal?.aborted && read === latestReport.current) setLoadError(failure.message);
+      if ((!isActive || isActive()) && read === latestReport.current) setLoadError(failure.message);
     });
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    refresh(controller.signal);
-    const timer = setInterval(() => refresh(controller.signal), 20000);
-    return () => { controller.abort(); clearInterval(timer); };
+    let active = true;
+    const isActive = () => active;
+    refresh(isActive);
+    const timer = setInterval(() => refresh(isActive), 20000);
+    return () => { active = false; clearInterval(timer); };
   }, [refresh]);
 
   useEffect(() => {
@@ -360,7 +365,7 @@ export default function SourceConnectors() {
         </div>
       ) : (
         <div className="space-y-3">
-          {!report && !loadError && <p className="text-sm text-muted" role="status">Loading configured connectors?</p>}
+          {!report && !loadError && <p className="text-sm text-muted" role="status">Loading configured connectors…</p>}
           {report && !shown.length && (
             <Card className="space-y-3 p-5">
               <p className="text-sm text-secondary">{needle ? "No configured connectors match your search." : "No connectors configured yet."}</p>
@@ -371,9 +376,30 @@ export default function SourceConnectors() {
           {shown.map((source) => (
             <ConfiguredConnector key={source.id} source={source} offline={report.offline} busy={busy}
               onToggle={() => submit(connectorPath(source), "PATCH", { enabled: !source.enabled })}
+              onSyncNow={async () => {
+                if (await submit(connectorPath(source), "PATCH", { enabled: true })) {
+                  setNotice(`${source.name} sync queued.`);
+                }
+              }}
               onRotate={() => { setActionError(""); setRotate(source); }}
               onDelete={() => removeConnector(source)} />
           ))}
+          <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
+            <div>
+              <h2 className="text-sm font-semibold text-content">Latest fetched documents</h2>
+              <p className="mt-1 text-xs text-secondary">
+                See newly synced and auto-fetched files, indexing progress, and Google Drive sync status.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link to="/app/integrations" className="inline-flex min-h-9 items-center rounded-md border border-line px-3 text-sm text-content hover:bg-subtle">
+                Google Drive sync
+              </Link>
+              <Link to="/app/upload" className="inline-flex min-h-9 items-center rounded-md border border-line px-3 text-sm text-content hover:bg-subtle">
+                View documents
+              </Link>
+            </div>
+          </Card>
         </div>
       )}
 

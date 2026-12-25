@@ -18,8 +18,11 @@ class Intent:
 
 
 def resolve_version_filter(query):
-    numbers = {int(match[1].split(".")[0]) for match in VERSION.finditer(query)}
-    pair = re.search(r"\bversions?\s+(\d+)\s*(?:and|vs\.?|to|&|,)\s*(\d+)\b", query, re.I)
+    # Ignore version tokens embedded inside explicit filenames (e.g. expenses_v1.csv)
+    # so documents indexed without version_num metadata are never excluded.
+    scrubbed = re.sub(r"\b[\w.-]+\.(?:csv|xlsx|pdf|docx|pptx|txt|md|markdown)\b", "", query, flags=re.I)
+    numbers = {int(match[1].split(".")[0]) for match in VERSION.finditer(scrubbed)}
+    pair = re.search(r"\bversions?\s+(\d+)\s*(?:and|vs\.?|to|&|,)\s*(\d+)\b", scrubbed, re.I)
     if pair:
         numbers.update(map(int, pair.groups()))
     diff = re.search(r"\b(?:compare|comparison|diff|differences?|changes?|changed|versus|vs)\b", query, re.I)

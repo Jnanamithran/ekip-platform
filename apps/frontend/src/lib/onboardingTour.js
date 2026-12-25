@@ -46,7 +46,7 @@ export function onboardingStepsForUser(user, canAccessAdmin) {
   if (canSearchDocuments) {
     steps.push({
       target: '[data-tour="assistants"]',
-      title: "Explore Assistants",
+      title: "Team Assistants",
       body: "Use specialized team assistants scoped to indexed documents.",
       placement: "right",
     });

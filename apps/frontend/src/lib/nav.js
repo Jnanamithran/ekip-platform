@@ -37,6 +37,14 @@ export const ADMIN_TABS = [
     permissions: ["workspace:manage"],
   },
   {
+    id: "sso",
+    label: "SSO & SCIM",
+    path: "/app/admin?tab=sso",
+    group: "User Management",
+    ownerOnly: true,
+    permissions: ["workspace:manage"],
+  },
+  {
     id: "analytics",
     label: "Usage Statistics",
     path: "/app/analytics",
@@ -272,6 +280,7 @@ export function hasPermission(user, permission) {
 }
 
 export function itemPermitted(user, item) {
+  if (item.ownerOnly && !user?.is_owner) return false;
   const allowed = (permission) => hasPermission(user, permission);
   if (item.requiredPermissions && !item.requiredPermissions.every(allowed)) return false;
   if (!item.permissions?.length) return true;

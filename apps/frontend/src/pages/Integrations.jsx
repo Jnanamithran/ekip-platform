@@ -439,9 +439,9 @@ export default function Integrations() {
   }
 
   return (
-    <PageTransition className="page-stack max-w-3xl">
+    <PageTransition className="page-stack max-w-6xl">
       <div className="page-heading">
-        <h1 className="text-2xl font-semibold tracking-tight text-content">Integrations</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-content">Google Drive</h1>
         <p className="text-sm text-muted">
           Connect Google Drive and import documents directly into your workspace departments with per-file access control.
         </p>
@@ -458,10 +458,6 @@ export default function Integrations() {
       {error && (
         <StatusBanner tone="error" message={error} onDismiss={() => setError("")} />
       )}
-
-      {canManageSync && <ScheduledDriveSync connected={connected} canSchedule={canSchedule}
-        folder={folderStack.at(-1)} departmentId={selectedDepartmentId} roleId={user.role_id}
-        identityVerified={identityVerified} roleOptions={getRolesForDepartment(selectedDepartmentId)} />}
 
       <Card className="p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
@@ -756,6 +752,29 @@ export default function Integrations() {
           ))}
         </Card>
       )}
+
+      {canManageSync && (() => {
+        const selectedFolder = selectedFolderIds.length === 1
+          ? driveFolders.find((f) => f.id === selectedFolderIds[0])
+          : null;
+        const targetFolder = selectedFolder || folderStack.at(-1);
+        const targetFolderPath = selectedFolder
+          ? [...folderStack.map((f) => f.name), selectedFolder.name].join(" / ")
+          : folderStack.map((f) => f.name).join(" / ");
+        const targetDepartmentId = (selectedFolder && itemDepartments[selectedFolder.id]) || selectedDepartmentId;
+        return (
+          <ScheduledDriveSync
+            connected={connected}
+            canSchedule={canSchedule}
+            folder={targetFolder}
+            folderPath={targetFolderPath}
+            departmentId={targetDepartmentId}
+            roleId={user.role_id}
+            identityVerified={identityVerified}
+            roleOptions={getRolesForDepartment(targetDepartmentId)}
+          />
+        );
+      })()}
 
       {/* Create Department Modal */}
       {showCreateDeptModal && (

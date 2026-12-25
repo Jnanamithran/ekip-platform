@@ -22,6 +22,14 @@ SUPPORTED_EXTENSIONS = {
     ".pptx": FileType.PPTX,
     ".md": FileType.MARKDOWN,
     ".markdown": FileType.MARKDOWN,
+    ".png": FileType.IMAGE,
+    ".jpg": FileType.IMAGE,
+    ".jpeg": FileType.IMAGE,
+    ".webp": FileType.IMAGE,
+    ".gif": FileType.IMAGE,
+    ".bmp": FileType.IMAGE,
+    ".tiff": FileType.IMAGE,
+    ".tif": FileType.IMAGE,
 }
 
 

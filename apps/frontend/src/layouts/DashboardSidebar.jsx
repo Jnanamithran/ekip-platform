@@ -194,7 +194,7 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
       </div>
     );
   }
-  const recents = threads.filter(({ project_id }) => !projects.some(({ id }) => id === project_id));
+  const recents = threads.filter(({ project_id, assistant_id }) => !assistant_id && !projects.some(({ id }) => id === project_id));
   const menuItems = menu?.thread ? [
     { label: menu.thread.pinned ? "Unpin" : "Pin", run: () => place(menu.thread, { pinned: !menu.thread.pinned }) },
     { label: "Rename", run: () => setAction({ type: "rename", conversation: menu.thread }) },
@@ -251,7 +251,7 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
         </> : canChat && <>
           {entry("New Session", SquarePen, () => create(), "new-session")}
           {entry("Search Chats", Search, () => window.dispatchEvent(new Event("ekip:command-palette")), "search-chats")}
-          {canAssistants && entry("Explore Assistants", Sparkles, () => go("/app/assistants"), "assistants")}
+          {canAssistants && entry("Team Assistants", Sparkles, () => go("/app/assistants"), "assistants")}
           {collapsed ? entry("New Project", Folder, () => setEdit({})) : <>
             <div className="mt-4 flex items-center justify-between px-2 text-xs font-medium text-secondary">
               <h2>Projects</h2>

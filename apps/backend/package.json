@@ -2,7 +2,7 @@
   "name": "ekip-backend",
   "version": "0.1.0",
   "scripts": {
-    "dev": "nodemon src/index.js",
+    "dev": "nodemon --ignore uploads src/index.js",
     "start": "node src/index.js",
     "test": "jest",
     "lint": "oxlint src tests",

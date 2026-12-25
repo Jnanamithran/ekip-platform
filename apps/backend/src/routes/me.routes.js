@@ -23,7 +23,7 @@ const adminTourIds = new Set([
   'permission-simulator', 'settings', 'models', 'search-settings', 'document-processing', 'users',
   'departments', 'roles', 'api-keys', 'analytics', 'query-history', 'knowledge-gaps',
   'knowledge-health', 'audit', 'document-access', 'evaluation-candidates', 'document-sets',
-  'slack-bots', 'actions', 'token-rate-limits', 'agents',
+  'slack-bots', 'actions', 'token-rate-limits', 'agents', 'sso',
 ]);
 const idFor = ({ user_id, workspace_id }) => ({ user_id, workspace_id });
 const preferencesFor = (row) => ({

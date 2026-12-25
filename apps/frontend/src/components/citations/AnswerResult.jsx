@@ -21,6 +21,8 @@ import CitationTab from "./CitationTab";
 import VerificationControl from "../documents/VerificationControl";
 import { apiFetch, rateAnswer, submitEvaluationFeedback } from "../../lib/apiClient";
 import { parseAnswerInline, parseAnswerMarkdown } from "../../lib/answerMarkdown";
+import { extractChartFromAnswer, wantsChart } from "../../lib/documentChart";
+import SqlChart from "../results/SqlChart";
 
 const CLAIM_META = {
   supported: { label: "Claim supported", tone: "success", icon: CheckCircle2 },
@@ -30,6 +32,7 @@ const CLAIM_META = {
 
 export default function AnswerResult({
   result,
+  question,
   historyId,
   rating,
   selectedSourceId,
@@ -111,6 +114,10 @@ export default function AnswerResult({
     return parseAnswerInline(text).map((part, index) => {
       const key = `${keyPrefix}-${index}`;
       if (part.type === "strong") return <strong key={key}>{part.text}</strong>;
+      if (part.type === "em") return <em key={key}>{part.text}</em>;
+      if (part.type === "code") {
+        return <code key={key} className="rounded bg-rail px-1.5 py-0.5 font-mono text-[0.9em] text-content">{part.text}</code>;
+      }
       if (part.type !== "citation") return part.text;
 
       const num = Number(part.text.match(/\d+/)?.[0]);
@@ -124,14 +131,14 @@ export default function AnswerResult({
           type="button"
           title={`Verify source ${num}: ${matched.filename}`}
           onClick={() => {
-            if (onSelectSource) {
-              onSelectSource(matched, num, sources);
-            } else if (onVisualPreview && matched.type === "visual") {
+            if (onVisualPreview && matched.type === "visual") {
               onVisualPreview(matched);
             } else if (onPreview && matched.document_id) {
               onPreview(matched.document_id, matched.filename, matched.page, matched.version_number);
             } else if (onTextPreview && matched.excerpt) {
               onTextPreview(matched.filename, matched.page, matched.excerpt);
+            } else if (onSelectSource) {
+              onSelectSource(matched, num, sources);
             }
           }}
           className="source-label mx-0.5 cursor-pointer"
@@ -140,6 +147,19 @@ export default function AnswerResult({
         </button>
       );
     });
+  }
+
+  function downloadAnswer(ext) {
+    const content = ext === "md" && effectiveQuestion
+      ? `# ${effectiveQuestion}\n\n${answer}`
+      : answer;
+    const blob = new Blob([content], { type: ext === "md" ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `ekip-answer.${ext}`;
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   async function copy() {
@@ -154,6 +174,10 @@ export default function AnswerResult({
 
   const claimInfo = result.claim_status ? CLAIM_META[result.claim_status] : null;
   const ClaimIcon = claimInfo?.icon;
+  const effectiveQuestion = question || result.question || "";
+  const documentChart = !result.sql && wantsChart(effectiveQuestion)
+    ? extractChartFromAnswer(answer, effectiveQuestion)
+    : null;
 
   return (
     <article className={result.conflict || result.sql || result.has_answer === false
@@ -190,7 +214,11 @@ export default function AnswerResult({
 
       {answer && (
         <div className="prose-response max-w-[68ch] space-y-2 wrap-anywhere text-content">
-          {parseAnswerMarkdown(answer).map((block, blockIndex) => block.type === "list" ? (
+          {parseAnswerMarkdown(answer).map((block, blockIndex) => block.type === "heading" ? (
+            <h3 className="pt-2 text-base font-semibold text-content" key={`heading-${blockIndex}`}>
+              {renderInlineAnswer(block.text, `h-${blockIndex}`)}
+            </h3>
+          ) : block.type === "list" ? (
             <ul className="list-disc space-y-1 pl-5" key={`list-${blockIndex}`}>
               {block.items.map((item, itemIndex) => (
                 <li key={`item-${itemIndex}`}>{renderInlineAnswer(item, `${blockIndex}-${itemIndex}`)}</li>
@@ -202,6 +230,12 @@ export default function AnswerResult({
         </div>
       )}
 
+      {documentChart && (
+        <div className="mt-4 max-w-[68ch]">
+          <SqlChart chart={documentChart} />
+        </div>
+      )}
+
       {result.unsupported_sentences?.length > 0 && (
         <StatusBanner
           tone="warning"
@@ -210,7 +244,7 @@ export default function AnswerResult({
         >
           <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-secondary">
             {result.unsupported_sentences.map((sentence, index) => (
-              <li key={`${index}-${sentence}`}>{sentence}</li>
+              <li key={`${index}-${sentence}`}>{renderInlineAnswer(sentence, `warn-${index}`)}</li>
             ))}
           </ul>
         </StatusBanner>
@@ -244,6 +278,20 @@ export default function AnswerResult({
               </pre>
             </div>
           )}
+        </div>
+      )}
+
+      {answer && answer.length >= 1500 && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-rail px-3 py-2 text-xs text-secondary">
+          <span>This is a long answer — want to save it as a file?</span>
+          <div className="flex items-center gap-1.5">
+            <Button type="button" size="sm" variant="secondary" onClick={() => downloadAnswer("md")}>
+              Download .md
+            </Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => downloadAnswer("txt")}>
+              Download .txt
+            </Button>
+          </div>
         </div>
       )}
 

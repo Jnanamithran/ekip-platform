@@ -80,7 +80,7 @@ export default function ComposerControls({ state, update, model, mode, setMode,
           {canSearchDocuments && <ScopeFields value={state.scope} documentsOnly={panel === "attach"} date={panel === "scope"}
             onChange={(value) => update({ scope: value })} />}
           {panel === "attach" && capabilities?.canUploadDocs && <>
-            <input type="file" ref={picker} hidden accept=".pdf,.docx,.xlsx,.csv,.txt,.pptx,.md,.markdown"
+            <input type="file" ref={picker} hidden accept=".pdf,.docx,.xlsx,.csv,.txt,.pptx,.md,.markdown,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tiff,.tif"
               onChange={(event) => { const file = event.target.files[0]; event.target.value = ""; attach(file); }} />
             <Button type="button" variant="secondary" disabled={uploading} onClick={() => picker.current?.click()}>
               {uploading ? "Uploading…" : "Upload file"}

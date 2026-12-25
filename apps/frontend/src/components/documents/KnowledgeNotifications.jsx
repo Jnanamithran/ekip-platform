@@ -17,20 +17,19 @@ export default function KnowledgeNotifications() {
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
-    let controller;
+    let active = true;
+    let requestId = 0;
     function refresh() {
-      controller?.abort();
-      const request = new AbortController();
-      controller = request;
-      apiFetch(endpoint, { signal: request.signal })
+      const id = ++requestId;
+      apiFetch(endpoint)
         .then((data) => {
-          if (!request.signal.aborted) {
+          if (active && id === requestId) {
             setReport(data);
             setError("");
           }
         })
         .catch((failure) => {
-          if (!request.signal.aborted) {
+          if (active && id === requestId) {
             setReport(null);
             setError(failure.message);
           }
@@ -40,7 +39,7 @@ export default function KnowledgeNotifications() {
     const timer = setInterval(refresh, 60000);
     window.addEventListener("knowledge-subscriptions-updated", refresh);
     return () => {
-      controller?.abort();
+      active = false;
       clearInterval(timer);
       window.removeEventListener("knowledge-subscriptions-updated", refresh);
     };

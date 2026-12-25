@@ -131,6 +131,8 @@ export default function Upload() {
           departmentName: doc.department_name || doc.department?.name || "",
           folderPath: doc.folder_path || "",
           createdAt: doc.created_at,
+          uploadedBy: doc.uploaded_by_email || doc.uploader?.email || "",
+          source: doc.source_acl_source_id ? "Google Drive" : "Upload",
           state: doc.status,
           stage: doc.stage,
           allowedRoleIds: doc.allowed_role_ids || [],
@@ -139,7 +141,9 @@ export default function Upload() {
           versionNumber: doc.version_number,
           isIndexed: doc.status === "Indexed",
           retryable: ["Failed", "Timed out"].includes(doc.status) || doc.stage?.startsWith("Re-index failed."),
-          warning: doc.status === "Indexed" && doc.stage !== "Complete" ? doc.stage : null,
+          warning: doc.status === "Indexed" && doc.stage !== "Complete"
+            ? (doc.stage || "").replace(/\s*Page routing:[^.]*\./gi, "").trim() || null
+            : null,
           progress: doc.progress,
         }));
         setUploads((current) => {
@@ -718,7 +722,7 @@ export default function Upload() {
               ref={fileInput}
               type="file"
               multiple
-              accept=".pdf,.docx,.xlsx,.csv,.txt,.pptx,.md,.markdown"
+              accept=".pdf,.docx,.xlsx,.csv,.txt,.pptx,.md,.markdown,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tiff,.tif"
               className="sr-only"
               disabled={readingDrop || uploadingFiles}
               onChange={handleFileInputChange}
@@ -734,7 +738,7 @@ export default function Upload() {
                 </p>
               )}
               <p className="text-xs text-muted">
-                Supports multiple files: PDF, DOCX, XLSX, CSV, TXT, PPTX, Markdown (up to 50 MB each)
+                Supports multiple files: PDF, DOCX, XLSX, CSV, TXT, PPTX, Markdown, Images (PNG, JPG, WEBP, GIF, BMP, TIFF) — up to 50 MB each
               </p>
             </div>
           </label>
@@ -745,7 +749,7 @@ export default function Upload() {
               multiple
               webkitdirectory=""
               directory=""
-              accept=".pdf,.docx,.xlsx,.csv,.txt,.pptx,.md,.markdown"
+              accept=".pdf,.docx,.xlsx,.csv,.txt,.pptx,.md,.markdown,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tiff,.tif"
               className="sr-only"
               disabled={readingDrop || uploadingFiles}
               onChange={handleFileInputChange}

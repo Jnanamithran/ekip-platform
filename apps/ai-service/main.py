@@ -1819,7 +1819,7 @@ async def ingest(
             visual_page_nums = [
                 page.page_num for page in ingest_result.pages
                 if page.routing_method == 'visual'
-            ] if ingest_result.file_type == FileType.PDF else []
+            ] if ingest_result.file_type in (FileType.PDF, FileType.IMAGE) else []
             needs_visual_index = bool(visual_page_nums)
             logger.debug(
                 'Parsed %s pages of %s, visual indexing required: %s',

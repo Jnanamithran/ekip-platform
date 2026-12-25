@@ -19,6 +19,7 @@ function AssistantEditor({ assistant, onSave, onCancel }) {
   const [choices, setChoices] = useState([]);
   const [cursor, setCursor] = useState();
   const [file, setFile] = useState("");
+  const [docSearch, setDocSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -148,6 +149,85 @@ function AssistantEditor({ assistant, onSave, onCancel }) {
             )}
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
+            <input
+              type="search"
+              className="form-control min-w-44 flex-1 text-xs"
+              placeholder="Filter indexed documents…"
+              value={docSearch}
+              onChange={(event) => setDocSearch(event.target.value)}
+            />
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={draft.documents.length >= 30 || !choices.length}
+                onClick={() => {
+                  const needle = docSearch.trim().toLowerCase();
+                  const matching = choices.filter((doc) =>
+                    !needle || (doc.filename || "").toLowerCase().includes(needle)
+                  );
+                  setDraft((current) => {
+                    const seen = new Set(current.documents.map((d) => d.id));
+                    const next = [...current.documents];
+                    for (const doc of matching) {
+                      if (next.length >= 30) break;
+                      if (!seen.has(doc.id)) {
+                        seen.add(doc.id);
+                        next.push(doc);
+                      }
+                    }
+                    return { ...current, documents: next };
+                  });
+                }}
+              >
+                Select all
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={!draft.documents.length}
+                onClick={() => setDraft((current) => ({ ...current, documents: [] }))}
+              >
+                Clear
+              </Button>
+            </div>
+          </div>
+
+          <div className="max-h-48 overflow-y-auto rounded-lg border border-line bg-surface divide-y divide-line">
+            {choices
+              .filter((doc) => !docSearch.trim() || (doc.filename || "").toLowerCase().includes(docSearch.trim().toLowerCase()))
+              .map((doc) => {
+                const checked = draft.documents.some((d) => d.id === doc.id);
+                const disabled = !checked && draft.documents.length >= 30;
+                return (
+                  <label
+                    key={doc.id}
+                    className={`flex cursor-pointer items-center gap-2.5 px-3 py-2 text-xs hover:bg-subtle ${disabled ? "opacity-50" : ""}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={disabled}
+                      onChange={() => {
+                        setDraft((current) => {
+                          if (checked) {
+                            return { ...current, documents: current.documents.filter((d) => d.id !== doc.id) };
+                          }
+                          if (current.documents.length >= 30) return current;
+                          return { ...current, documents: [...current.documents, doc] };
+                        });
+                      }}
+                    />
+                    <span className="min-w-0 flex-1 truncate font-mono text-content">{doc.filename}</span>
+                    {doc.department_name && <span className="shrink-0 text-[11px] text-muted">{doc.department_name}</span>}
+                  </label>
+                );
+              })}
+          </div>
+
           <div className="flex items-center justify-between text-[11px] text-muted">
             <span>Attached sources</span>
             <span className="font-mono tabular-nums">{draft.documents.length} / 30</span>
@@ -200,15 +280,53 @@ function AssistantEditor({ assistant, onSave, onCancel }) {
   );
 }
 
-function AssistantQuestion({ assistant }) {
+function AssistantQuestion({ assistant, threadId, onSelectThread }) {
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [conversations, setConversations] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
   const [excerpt, setExcerpt] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  async function refreshConversations() {
+    try {
+      const data = await apiFetch("/ai/conversations?assistant_id=" + encodeURIComponent(assistant.id));
+      setConversations(data.conversations || []);
+    } catch {
+      // non-fatal
+    }
+  }
+
+  useEffect(() => {
+    refreshConversations();
+  }, [assistant.id]);
+
+  useEffect(() => {
+    if (!threadId) {
+      setMessages([]);
+      return;
+    }
+    let active = true;
+    setLoadingHistory(true);
+    apiFetch("/ai/history?conversation_id=" + encodeURIComponent(threadId))
+      .then((data) => {
+        if (!active) return;
+        setMessages((data.entries || []).map((entry) => ({
+          id: entry.id,
+          query: entry.query,
+          result: entry.result,
+        })));
+      })
+      .catch((failure) => { if (active) setError(failure.message); })
+      .finally(() => { if (active) setLoadingHistory(false); });
+    return () => { active = false; };
+  }, [threadId]);
+
   async function ask(event) {
     event.preventDefault();
+    const submitted = question.trim();
+    if (!submitted) return;
     setBusy(true);
     setError("");
     setExcerpt(null);
@@ -216,13 +334,18 @@ function AssistantQuestion({ assistant }) {
       const response = await apiFetch("/ai/ask", {
         method: "POST",
         body: JSON.stringify({
-          query: question,
+          query: submitted,
           request_id: crypto.randomUUID(),
-          conversation_id: answer?.conversation_id,
+          ...(threadId && { conversation_id: threadId }),
           assistant_id: assistant.id,
         }),
       });
-      setAnswer(response);
+      setMessages((current) => [...current, { id: response.history_id, query: submitted, result: response }]);
+      setQuestion("");
+      if (!threadId && response.conversation_id) {
+        onSelectThread(response.conversation_id);
+      }
+      refreshConversations();
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -231,83 +354,105 @@ function AssistantQuestion({ assistant }) {
   }
 
   return (
-    <div className="space-y-4">
-      <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line bg-rail px-5 py-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-content">
-              <Bot className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="truncate text-sm font-semibold text-content">{assistant.name}</h2>
-              {assistant.instructions && (
-                <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-secondary">
-                  {assistant.instructions}
-                </p>
-              )}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="neutral">{assistant.model === "fallback" ? "Fallback model" : "Default model"}</Badge>
-            <Badge tone="neutral">
-              {assistant.documents?.length || 0} {assistant.documents?.length === 1 ? "source" : "sources"}
-            </Badge>
-          </div>
+    <div className="grid gap-4 lg:grid-cols-[16rem_1fr]">
+      <Card className="flex flex-col gap-2 p-3">
+        <Button size="sm" variant="secondary" onClick={() => onSelectThread("")}>
+          <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          New chat
+        </Button>
+        <div className="mt-1 space-y-1">
+          <p className="px-2 text-[11px] font-medium uppercase tracking-wide text-muted">Chat history</p>
+          {conversations.length === 0 ? (
+            <p className="px-2 py-2 text-xs text-muted">No chats yet.</p>
+          ) : (
+            conversations.map((conv) => (
+              <button
+                key={conv.id}
+                type="button"
+                onClick={() => onSelectThread(conv.id)}
+                className={`block w-full truncate rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+                  conv.id === threadId ? "bg-subtle font-medium text-content" : "text-secondary hover:bg-subtle/60"
+                }`}
+              >
+                {conv.title || "Untitled chat"}
+              </button>
+            ))
+          )}
         </div>
-        <form className="space-y-3 p-5" onSubmit={ask}>
-          <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
-            Ask {assistant.name}
-            <textarea
-              className="form-control min-h-24 w-full resize-y"
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              maxLength={2000}
-              required
-              rows={3}
-              placeholder="Ask a question grounded in this assistant's documents…"
-            />
-          </label>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] text-muted">
-              Answers stay strictly within your document access scope.
-            </span>
-            <Button type="submit" disabled={busy || !question.trim()}>
-              <MessageSquare className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              {busy ? "Searching…" : "Ask assistant"}
-            </Button>
-          </div>
-        </form>
       </Card>
 
-      {error && <StatusBanner tone="error" message={error} />}
-
-      {answer && (
-        <div className="space-y-3">
-          <AnswerResult
-            key={answer.history_id}
-            result={answer}
-            historyId={answer.history_id}
-            onSelectSource={(source) => setExcerpt(source)}
-          />
-          <div className="flex justify-end">
-            <Link
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-content underline decoration-line underline-offset-4 hover:decoration-content"
-              to={"/app/ask?thread=" + encodeURIComponent(answer.conversation_id)}
-            >
-              Open conversation
-            </Link>
+      <div className="min-w-0 space-y-4">
+        <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line bg-rail px-5 py-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-content">
+                <Bot className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-semibold text-content">{assistant.name}</h2>
+                {assistant.instructions && (
+                  <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-secondary">
+                    {assistant.instructions}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge tone="neutral">{assistant.model === "fallback" ? "Fallback model" : "Default model"}</Badge>
+              <Badge tone="neutral">
+                {assistant.documents?.length || 0} {assistant.documents?.length === 1 ? "source" : "sources"}
+              </Badge>
+            </div>
           </div>
-        </div>
-      )}
+          <form className="space-y-3 p-5" onSubmit={ask}>
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-secondary">
+              Ask {assistant.name}
+              <textarea
+                className="form-control min-h-24 w-full resize-y"
+                value={question}
+                onChange={(event) => setQuestion(event.target.value)}
+                maxLength={2000}
+                required
+                rows={3}
+                placeholder="Ask a question grounded in this assistant's documents…"
+              />
+            </label>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[11px] text-muted">
+                Answers stay strictly within your document access scope.
+              </span>
+              <Button type="submit" disabled={busy || !question.trim()}>
+                <MessageSquare className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                {busy ? "Searching…" : "Ask assistant"}
+              </Button>
+            </div>
+          </form>
+        </Card>
 
-      {excerpt && (
-        <TextPreviewModal
-          filename={excerpt.filename}
-          page={excerpt.page}
-          excerpt={excerpt.excerpt}
-          onClose={() => setExcerpt(null)}
-        />
-      )}
+        {error && <StatusBanner tone="error" message={error} />}
+        {loadingHistory && <p className="text-xs text-muted" role="status">Loading conversation…</p>}
+
+        {messages.map((turn) => (
+          <div key={turn.id} className="space-y-2">
+            <p className="rounded-lg border border-line bg-rail px-4 py-2 text-sm text-content">{turn.query}</p>
+            <AnswerResult
+              result={turn.result}
+              question={turn.query}
+              historyId={turn.id}
+              onSelectSource={(source) => setExcerpt(source)}
+            />
+          </div>
+        ))}
+
+        {excerpt && (
+          <TextPreviewModal
+            filename={excerpt.filename}
+            page={excerpt.page}
+            excerpt={excerpt.excerpt}
+            onClose={() => setExcerpt(null)}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -429,7 +574,16 @@ export default function TeamAssistants() {
           }}
         />
       ) : assistant ? (
-        <AssistantQuestion key={assistant.id} assistant={assistant} />
+        <AssistantQuestion
+          key={assistant.id}
+          assistant={assistant}
+          threadId={searchParams.get("thread") || ""}
+          onSelectThread={(thread) => {
+            const next = { id: assistant.id };
+            if (thread) next.thread = thread;
+            setSearchParams(next);
+          }}
+        />
       ) : library && library.assistants.length ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {library.assistants.map((item) => (
