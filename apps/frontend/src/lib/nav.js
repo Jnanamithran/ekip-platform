@@ -184,7 +184,6 @@ const NAV_ITEMS = [
       "documents:reindex",
       "documents:manage_access",
       "documents:delete",
-      "playground:run",
       "permissions:simulate_users",
       "permissions:simulate_roles",
       "drive:connect",

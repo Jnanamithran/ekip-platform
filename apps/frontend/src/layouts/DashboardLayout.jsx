@@ -17,7 +17,6 @@ const ROUTE_TITLES = {
   "/app/compare": "Compare",
   "/app/data-sources": "Data Sources",
   "/app/integrations": "Google Drive",
-  "/app/playground": "RAG Playground",
   "/app/permission-simulator": "Permission Simulator",
   "/app/settings": "Settings",
   "/app/account": "Account & Preferences",

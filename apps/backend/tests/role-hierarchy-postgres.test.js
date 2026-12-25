@@ -37,7 +37,7 @@ integration('organization role hierarchy over the HTTP API', () => {
       const department = await tx.department.create({ data: { workspace_id: workspace.id, name: 'Ops' } });
       const managerPermissions = [
         'roles:manage', 'users:manage', 'documents:search',
-        'playground:run', 'permissions:simulate_roles', 'permissions:simulate_users',
+        'permissions:simulate_roles', 'permissions:simulate_users',
       ];
       const roles = {};
       for (const [position, name, permissions] of [
@@ -151,8 +151,8 @@ integration('organization role hierarchy over the HTTP API', () => {
       await client.query(migration);
       const { rows } = await client.query('SELECT id, permissions FROM "OrganizationRole"');
       expect(Object.fromEntries(rows.map(({ id, permissions }) => [id, permissions]))).toEqual({
-        owner: ['audit:view', 'permissions:simulate_roles', 'permissions:simulate_users', 'playground:run'],
-        roles: ['documents:search', 'roles:manage', 'permissions:simulate_roles', 'playground:run'],
+        owner: ['audit:view', 'permissions:simulate_roles', 'permissions:simulate_users'],
+        roles: ['documents:search', 'roles:manage', 'permissions:simulate_roles'],
         users: ['documents:search', 'users:manage', 'permissions:simulate_users'],
         manager: ['roles:manage', 'users:manage'],
         reader: ['documents:search'],
@@ -164,11 +164,10 @@ integration('organization role hierarchy over the HTTP API', () => {
 
   test('allows an Owner to delegate testing tools without granting management', async () => {
     const owner = org.users.owner;
-    const permissions = ['documents:search', 'playground:run', 'permissions:simulate_roles'];
+    const permissions = ['documents:search', 'permissions:simulate_roles'];
     const { body } = await call('get', '/roles', owner).expect(200);
     expect(body.permissions).toEqual(expect.arrayContaining([...permissions, 'permissions:simulate_users']));
     await call('patch', rolePath('Administrator'), owner).send({ permissions }).expect(200);
-    await call('get', '/ai/playground/options').expect(404);
     const options = await call('get', '/ai/permission-simulator/options').expect(200);
     expect(options.body).toMatchObject({ can_simulate_roles: true, can_simulate_users: false, users: [] });
     await call('patch', rolePath('Junior')).send({ name: 'Changed' }).expect(403);
@@ -321,7 +320,6 @@ integration('organization role hierarchy over the HTTP API', () => {
   });
 
   test('filters tool options and returns 403 to direct requests at or above the actor rank', async () => {
-    await call('get', '/ai/playground/options').expect(404);
     const simulator = await call('get', '/ai/permission-simulator/options').expect(200);
     expect(simulator.body.roles.map(({ id }) => id).sort()).toEqual([
       org.roles.Default.id, org.roles.Junior.id, org.roles.Reader.id,
@@ -329,10 +327,6 @@ integration('organization role hierarchy over the HTTP API', () => {
     expect(simulator.body.users.map(({ id }) => id).sort()).toEqual([org.users.junior.id, org.users.reader.id].sort());
     for (const name of ['Administrator', 'Lead']) {
       const selection = selectRole(name);
-      await call('post', '/ai/playground').send({ ...selection, query: 'restricted' }).expect(404);
-      await call('post', '/ai/playground/authorize-context')
-        .set('x-ekip-service-key', process.env.AI_SERVICE_API_KEY)
-        .send({ ...selection, document_ids: [] }).expect(404);
       await call('post', '/ai/permission-simulator')
         .send({ selection: { kind: 'role', ...selection }, query: 'restricted' }).expect(403);
     }
@@ -341,7 +335,6 @@ integration('organization role hierarchy over the HTTP API', () => {
         .send({ selection: { kind: 'user', user_id: org.users[name].id }, query: 'restricted' }).expect(403);
     }
     expect(axios.post).not.toHaveBeenCalled();
-    await call('get', '/ai/playground/options', org.users.owner).expect(404);
   });
 
   test.each(['permission-simulator'])('withholds %s results if a reorder invalidates the selection', async (tool) => {
@@ -381,9 +374,5 @@ integration('organization role hierarchy over the HTTP API', () => {
     expect(result.body.documents.map(({ id }) => id)).toEqual([shared.id]);
     expect(result.body.chunks.map(({ text }) => text)).toEqual(['Shared chunk']);
     expect(result.text).not.toContain('Restricted chunk');
-    await call('post', '/ai/playground/authorize-context')
-      .set('x-ekip-service-key', process.env.AI_SERVICE_API_KEY)
-      .send({ ...selection, document_ids: [shared.id, restricted.id] })
-      .expect(404);
   });
 });

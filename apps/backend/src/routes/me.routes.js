@@ -11,7 +11,7 @@ const router = Router();
 const adminPermissions = ['users:manage', 'roles:manage', 'departments:manage', 'workspace:manage',
   'data_sources:manage', 'documents:manage_access', 'documents:delete', 'documents:reindex',
   'analytics:view', 'knowledge_gaps:view', 'evaluations:manage', 'audit:view',
-  'playground:run', 'permissions:simulate_users', 'permissions:simulate_roles', 'drive:connect', 'drive:import'];
+  'permissions:simulate_users', 'permissions:simulate_roles', 'drive:connect', 'drive:import'];
 const preferenceKeys = {
   theme: 'theme', defaultModelId: 'default_model_id', personalInstructions: 'personal_instructions',
   showReasoningSteps: 'show_reasoning_steps', autoScroll: 'auto_scroll',

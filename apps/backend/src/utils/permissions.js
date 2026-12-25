@@ -1,4 +1,3 @@
-const PLAYGROUND_RUN = 'playground:run';
 const SIMULATE_ROLES = 'permissions:simulate_roles';
 const SIMULATE_USERS = 'permissions:simulate_users';
 
@@ -11,7 +10,6 @@ const PERMISSIONS = Object.freeze([
   'documents:reindex',
   'documents:manage_access',
   'documents:view_pii',
-  PLAYGROUND_RUN,
   SIMULATE_ROLES,
   SIMULATE_USERS,
   'evaluations:manage',
@@ -29,4 +27,4 @@ const PERMISSIONS = Object.freeze([
 // PERMISSIONS is the allowlist for custom roles. Audit access is reserved for owners.
 const OWNER_PERMISSIONS = Object.freeze([...PERMISSIONS, 'audit:view']);
 
-module.exports = { PERMISSIONS, OWNER_PERMISSIONS, PLAYGROUND_RUN, SIMULATE_ROLES, SIMULATE_USERS };
+module.exports = { PERMISSIONS, OWNER_PERMISSIONS, SIMULATE_ROLES, SIMULATE_USERS };
