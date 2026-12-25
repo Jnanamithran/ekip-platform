@@ -180,14 +180,14 @@ services:
   qdrant:
     profiles:
       - ai
-    image: qdrant/qdrant:v1.20.0
+    image: qdrant/qdrant:v1.21.0
     volumes:
       - qdrant_data:/qdrant/storage
     networks:
       - ekip-net
 
   postgres:
-    image: postgres:16.16-alpine
+    image: postgres:19.0-alpine
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the project root .env file}
@@ -219,7 +219,7 @@ services:
   ollama:
     profiles:
       - ai
-    image: ollama/ollama:0.40.24
+    image: ollama/ollama:0.40.25
     environment:
       - OLLAMA_NUM_PARALLEL=1
       - OLLAMA_MAX_LOADED_MODELS=1
