@@ -1,6 +1,6 @@
 fastapi==0.111.0
 uvicorn[standard]==0.29.0
-sentence-transformers==5.6.0
+sentence-transformers==6.3.0
 qdrant-client==1.19.1
 fastembed==0.7.3
 tiktoken==0.11.0
