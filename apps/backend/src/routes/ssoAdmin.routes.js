@@ -14,11 +14,17 @@ function requireOwner(req, res, next) {
   return next();
 }
 
+function trimTrailingSlashes(value) {
+  let result = String(value || '');
+  while (result.endsWith('/')) result = result.slice(0, -1);
+  return result;
+}
+
 router.use(requireOwner);
 
 router.get('/', async (req, res, next) => {
   try {
-    const backendUrl = (process.env.SSO_BACKEND_URL || process.env.BACKEND_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+    const backendUrl = trimTrailingSlashes(process.env.SSO_BACKEND_URL || process.env.BACKEND_URL || `${req.protocol}://${req.get('host')}`);
     let parsed = {};
     try {
       parsed = JSON.parse(process.env.EKIP_SSO_CONNECTIONS || '{}');
@@ -82,7 +88,7 @@ router.post('/generate', async (req, res) => {
   const prefix = code.toUpperCase().replace(/[^A-Z0-9]/g, '_');
   const scimTokenEnv = `${prefix}_SCIM_TOKEN`;
   const scimToken = randomBytes(32).toString('hex');
-  const backendUrl = (process.env.SSO_BACKEND_URL || process.env.BACKEND_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  const backendUrl = trimTrailingSlashes(process.env.SSO_BACKEND_URL || process.env.BACKEND_URL || `${req.protocol}://${req.get('host')}`);
 
   const entry = {
     protocol,
