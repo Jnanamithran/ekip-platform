@@ -216,12 +216,16 @@ docker compose logs --tail 100 migrate backend ai-service</code></pre>
             <li><strong>An upload stays pending.</strong> Inspect the document’s processing status and the AI service logs. Confirm the backend and AI service share the same service key and that the first model download has completed.</li>
             <li><strong>A question returns no source.</strong> Check that the document is indexed, the search scope includes it, and the current account can open it. For a scanned PDF, check the OCR or visual service configuration.</li>
             <li><strong>A connector is out of date.</strong> Check its last successful scan, credentials, source access, and destination grants. Review the status of the imported document before retrying.</li>
+            <li><strong>Slow answers on 6 GB VRAM GPUs.</strong> Keep <code>VISUAL_KEEP_LOADED=false</code> in <code>apps/ai-service-visual/.env</code>. Keeping ColPali resident alongside Ollama <code>qwen3.5:4b</code> spills GPU layers to system RAM and slows generation significantly. Keep <code>qwen3.5:4b</code> for SQL accuracy rather than downgrading to a 3B model.</li>
+            <li><strong>Version comparison questions.</strong> You can ask naturally (for example, <em>“What changed in investor-update_v3.pdf?”</em> or <em>“Compare investor-update_v2.pdf and investor-update_v3.pdf”</em>); EKIP resolves both the previous and named editions and cites passages from each.</li>
+            <li><strong>Interrupted “Generating answer…” card.</strong> If the browser reloads or the backend restarts mid-stream, any placeholder older than 3 minutes automatically surfaces as a retryable error instead of spinning indefinitely.</li>
           </ul>
         </section>
 
         <section id="reference">
           <h2>Reference</h2>
           <ul>
+            <li><a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/EKIP_Complete_Defense_Guide.md">Complete A-to-Z technical and project defense guide</a></li>
             <li><a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/01_Project_Handbook.md">Project handbook and repository map</a></li>
             <li><a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/05_System_Architecture.md">System architecture and service boundaries</a></li>
             <li><a href="https://github.com/Jnanamithran/ekip-platform/blob/main/docs/06_Backend_Handbook.md">Backend API and configuration</a></li>
