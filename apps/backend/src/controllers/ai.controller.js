@@ -702,6 +702,8 @@ async function compareFiles(req, res) {
 async function ask(req, res) {
   const started = performance.now();
   let auditEntry;
+  let placeholderHistory = null;
+  let historyFinalized = false;
   const streaming = req.get?.('accept') === 'text/event-stream';
   const redactPersonalData = !canViewPersonalData(req.user);
   const controller = new AbortController();
@@ -924,8 +926,6 @@ async function ask(req, res) {
     const contextWithinScope = (ids) => ids.every((id) =>
       (!assistantDocumentIds || assistantDocumentIds.has(id)) && (!scopedDocuments || scopedDocuments.has(id)));
 
-    let placeholderHistory = null;
-    let historyFinalized = false;
     if (typeof prisma.aiAnswerHistory.update === 'function') {
       try {
         placeholderHistory = await prisma.aiAnswerHistory.create({
