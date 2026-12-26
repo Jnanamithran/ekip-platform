@@ -2766,13 +2766,17 @@ async function listDocuments(req, res) {
           orderBy: [{ [field]: direction }, { id: direction }],
           take: limit + 1,
         }),
-        prisma.document.groupBy({
-          by: ['source_kind'],
-          where: baseAccess,
-          _count: { _all: true },
-        }),
+        typeof prisma.document.groupBy === 'function'
+          ? prisma.document.groupBy({
+            by: ['source_kind'],
+            where: baseAccess,
+            _count: { _all: true },
+          })
+          : null,
       ]);
-      req._sourceCounts = Object.fromEntries(groupedSources.map((g) => [g.source_kind || 'unknown', g._count._all]));
+      req._sourceCounts = Array.isArray(groupedSources)
+        ? Object.fromEntries(groupedSources.map((g) => [g.source_kind || 'unknown', g._count._all]))
+        : undefined;
       documents = savedDocuments.map(({
         storage_key: storageKey,
         allowed_roles: allowedRoles,
