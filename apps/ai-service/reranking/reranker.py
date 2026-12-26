@@ -75,11 +75,22 @@ def _get_reranker() -> CrossEncoder:
 
             logger.info("Loading reranker %s", RERANKER_MODEL)
             try:
-                model = CrossEncoder(RERANKER_MODEL, max_length=MAX_PAIR_TOKENS, device="cpu", local_files_only=True)
+                model = CrossEncoder(
+                    RERANKER_MODEL,
+                    max_length=MAX_PAIR_TOKENS,
+                    device="cpu",
+                    local_files_only=True,
+                    model_kwargs={"low_cpu_mem_usage": False},
+                )
             except (OSError, ValueError):
                 if os.getenv("EKIP_OFFLINE") == "1":
                     raise
-                model = CrossEncoder(RERANKER_MODEL, max_length=MAX_PAIR_TOKENS, device="cpu")
+                model = CrossEncoder(
+                    RERANKER_MODEL,
+                    max_length=MAX_PAIR_TOKENS,
+                    device="cpu",
+                    model_kwargs={"low_cpu_mem_usage": False},
+                )
             if model.config.num_labels != 1:
                 raise ValueError("RERANKER_MODEL must produce a single relevance score per pair")
             _reranker = model

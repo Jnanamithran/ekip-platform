@@ -432,6 +432,15 @@ async function askSql(req, res) {
   if (hasSql && Number.isInteger(row_count) && row_count >= 0) {
     await audit.log(req, 'sql.query', { type: 'data_source', id: sourceId }, { row_count });
   }
+  await audit.log(req, 'search', { type: 'search', id: sourceId }, {
+    question: canViewPersonalData(req.user) ? question.trim() : maskPersonalText(question.trim()),
+    cited_document_ids: [],
+    has_answer: hasSql,
+    role_id: req.user.role_id ?? null,
+    department_id: req.user.department_id ?? null,
+    workspace_id: req.user.workspace_id ?? null,
+    latency_ms: 0,
+  });
 
   try {
     const history = await prisma.aiAnswerHistory.create({
@@ -678,6 +687,10 @@ async function compareFiles(req, res) {
     await audit.log(req, 'search', { type: 'document_comparison', id: documentIds.join(',') }, {
       question: canViewPersonalData(req.user) ? query.trim() : maskPersonalText(query.trim()),
       cited_document_ids: documentIds, has_answer: sources.length > 0,
+      role_id: req.user.role_id ?? null,
+      department_id: req.user.department_id ?? null,
+      workspace_id: req.user.workspace_id ?? null,
+      latency_ms: 0,
     });
     return res.json({ ...result, sources });
   } catch (err) {
@@ -831,6 +844,16 @@ async function ask(req, res) {
         select: { id: true },
       });
       if (recap) await touchConversation(req, conversation.id, savedQuestion);
+      auditEntry = {
+        question: savedQuestion,
+        ...(req.publicApiKeyId && { public_api_key_id: req.publicApiKeyId }),
+        cited_document_ids: [],
+        has_answer: true,
+        role_id: req.user.role_id ?? null,
+        department_id: req.user.department_id ?? null,
+        workspace_id: req.user.workspace_id ?? null,
+        latency_ms: Math.round(performance.now() - started),
+      };
       const payload = {
         answer: answerText,
         sources: [],
@@ -1079,6 +1102,10 @@ async function ask(req, res) {
     if (auditEntry) {
       auditEntry.cited_document_ids = citedDocumentIds;
       auditEntry.has_answer = resp.data.has_answer === true;
+      auditEntry.role_id = req.user.role_id ?? null;
+      auditEntry.department_id = req.user.department_id ?? null;
+      auditEntry.workspace_id = req.user.workspace_id ?? null;
+      auditEntry.latency_ms = Math.round(performance.now() - started);
     }
   } catch (err) {
     if (controller.signal.aborted) return;

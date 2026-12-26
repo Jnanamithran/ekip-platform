@@ -67,6 +67,7 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
   const canAdmin = bootstrap?.capabilities.canAccessAdmin ?? navForUser(user).some(({ path }) => path === "/app/admin");
   const canChat = hasPermission(user, "documents:search") || hasPermission(user, "data:query");
   const canAssistants = hasPermission(user, "documents:search");
+  const canDocuments = !canAdmin && navForUser(user).some(({ path }) => path === "/app/upload");
   const admin = canAdmin && isAdminArea(location.pathname);
   const [threads, setThreads] = useState([]);
   const [projects, setProjects] = useState([]);
@@ -248,7 +249,9 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
               </div>
             </section>
           ))}
-        </> : canChat && <>
+        </> : <>
+          {canDocuments && entry("Documents", Folder, () => go("/app/upload"), "documents")}
+          {canChat && <>
           {entry("New Session", SquarePen, () => create(), "new-session")}
           {entry("Search Chats", Search, () => window.dispatchEvent(new Event("ekip:command-palette")), "search-chats")}
           {canAssistants && entry("Team Assistants", Sparkles, () => go("/app/assistants"), "assistants")}
@@ -288,6 +291,7 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
                 </div> : null;
               })}
             </section>
+          </>}
           </>}
         </>}
       </nav>

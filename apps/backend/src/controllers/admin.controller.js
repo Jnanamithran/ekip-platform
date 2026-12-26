@@ -634,40 +634,60 @@ async function listKnowledgeGaps(req, res) {
   }
 }
 
+function analyticsWindowUtc() {
+  const DAYS = 7;
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const now = new Date();
+  const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const firstDayStart = todayStart - (DAYS - 1) * DAY_MS;
+  return { DAYS, DAY_MS, todayStart, firstDayStart };
+}
+
+async function loadScopedSearchAuditRows(user) {
+  const { DAYS, DAY_MS, todayStart, firstDayStart } = analyticsWindowUtc();
+  const departmentIds = manageableDepartmentIds(user);
+  const scopedActors = departmentIds
+    ? await prisma.user.findMany({
+        where: {
+          department: {
+            id: { in: departmentIds },
+            workspace: { org_id: user.org_id },
+          },
+        },
+        select: { id: true },
+      })
+    : null;
+
+  const rows = scopedActors?.length === 0
+    ? []
+    : await prisma.auditLog.findMany({
+        where: {
+          org_id: user.org_id,
+          action: 'search',
+          created_at: { gte: new Date(firstDayStart), lt: new Date(todayStart + DAY_MS) },
+          ...(scopedActors && { actor_id: { in: scopedActors.map(({ id }) => id) } }),
+        },
+        select: { created_at: true, actor_id: true, metadata: true },
+      });
+
+  const scopedActorIds = scopedActors ? new Set(scopedActors.map(({ id }) => id)) : null;
+  const workspaceFiltered = rows.filter((row) => {
+    const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    if (user.workspace_id && meta.workspace_id && meta.workspace_id !== user.workspace_id) return false;
+    if (departmentIds) {
+      if (meta.department_id) return departmentIds.includes(meta.department_id);
+      return Boolean(scopedActorIds && scopedActorIds.has(row.actor_id));
+    }
+    return true;
+  });
+  return { DAYS, DAY_MS, firstDayStart, rows: workspaceFiltered };
+}
+
 // GET /admin/analytics/queries  (Admin only)
-// Questions asked per day over the last 7 days (UTC), for the admin's own organization
+// Questions asked per day over the last 7 days (UTC), for the admin's current workspace
 async function queryAnalytics(req, res) {
   try {
-    const DAYS = 7;
-    const DAY_MS = 24 * 60 * 60 * 1000;
-    const now = new Date();
-    const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    const firstDayStart = todayStart - (DAYS - 1) * DAY_MS;
-
-    const departmentIds = manageableDepartmentIds(req.user);
-    const scopedActors = departmentIds
-      ? await prisma.user.findMany({
-          where: {
-            department: {
-              id: { in: departmentIds },
-              workspace: { org_id: req.user.org_id },
-            },
-          },
-          select: { id: true },
-        })
-      : null;
-
-    const rows = scopedActors?.length === 0
-      ? []
-      : await prisma.auditLog.findMany({
-          where: {
-            org_id: req.user.org_id,
-            action: 'search',
-            created_at: { gte: new Date(firstDayStart), lt: new Date(todayStart + DAY_MS) },
-            ...(scopedActors && { actor_id: { in: scopedActors.map(({ id }) => id) } }),
-          },
-          select: { created_at: true },
-        });
+    const { DAYS, DAY_MS, firstDayStart, rows } = await loadScopedSearchAuditRows(req.user);
 
     // Count rows per day
     const counts = {};
@@ -692,47 +712,54 @@ async function queryAnalytics(req, res) {
 
 async function usageAnalytics(req, res) {
   try {
-    const days = 7;
-    const departmentIds = manageableDepartmentIds(req.user);
-    const since = new Date(Date.now() - days * 86_400_000);
-    const where = {
-      org_id: req.user.org_id, workspace_id: req.user.workspace_id,
-      created_at: { gte: since },
-      ...(departmentIds && { query_department_id: { in: departmentIds } }),
-    };
-    const [groups, roles, recurring] = await Promise.all([
-      prisma.aiAnswerHistory.groupBy({
-        by: ['query_role_id', 'has_answer'], where,
-        _count: { _all: true, latency_ms: true }, _sum: { latency_ms: true },
-      }),
-      prisma.organizationRole.findMany({
-        where: { org_id: req.user.org_id }, select: { id: true, name: true },
-      }),
-      req.user.is_owner ? prisma.aiAnswerHistory.groupBy({
-        by: ['question'], where,
-        _count: { question: true }, orderBy: [{ _count: { question: 'desc' } }, { question: 'asc' }],
-        having: { question: { _count: { gte: 3 } } }, take: 10,
-      }) : [],
-    ]);
+    const { DAYS: days, rows } = await loadScopedSearchAuditRows(req.user);
+    const roles = await prisma.organizationRole.findMany({
+      where: { org_id: req.user.org_id },
+      select: { id: true, name: true },
+    });
     const roleNames = new Map(roles.map(({ id, name }) => [id, name]));
     const byRole = new Map();
-    for (const group of groups) {
-      const id = group.query_role_id;
-      const row = byRole.get(id) || {
-        role_id: id, role: roleNames.get(id) || 'Unknown role', count: 0,
-        unanswered: 0, measured: 0, latency: 0,
+    const questionCounts = new Map();
+
+    for (const row of rows) {
+      const meta = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+      const id = meta.role_id || null;
+      const key = id || '__unknown__';
+      const entry = byRole.get(key) || {
+        role_id: id,
+        role: (id && roleNames.get(id)) || 'Unknown role',
+        count: 0,
+        unanswered: 0,
+        measured: 0,
+        latency: 0,
       };
-      row.count += group._count._all;
-      if (!group.has_answer) row.unanswered += group._count._all;
-      row.measured += group._count.latency_ms;
-      row.latency += group._sum.latency_ms || 0;
-      byRole.set(id, row);
+      entry.count += 1;
+      if (meta.has_answer === false) entry.unanswered += 1;
+      if (typeof meta.latency_ms === 'number' && Number.isFinite(meta.latency_ms)) {
+        entry.measured += 1;
+        entry.latency += meta.latency_ms;
+      }
+      byRole.set(key, entry);
+      if (req.user.is_owner && typeof meta.question === 'string' && meta.question.trim()) {
+        questionCounts.set(meta.question, (questionCounts.get(meta.question) || 0) + 1);
+      }
     }
+
     const usage = [...byRole.values()].map(({ measured, latency, ...row }) => ({
-      ...row, average_latency_ms: measured ? Math.round(latency / measured) : null,
+      ...row,
+      average_latency_ms: measured ? Math.round(latency / measured) : null,
     })).sort((left, right) => right.count - left.count);
+
+    const top_queries = [...questionCounts.entries()]
+      .filter(([, count]) => count >= 3)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 10)
+      .map(([question, count]) => ({ question, count }));
+
     return res.set('Cache-Control', 'private, no-store').json({
-      days, usage, top_queries: recurring.map((row) => ({ question: row.question, count: row._count.question })),
+      days,
+      usage,
+      top_queries,
     });
   } catch (error) {
     logInternalError('[admin] usage analytics failed', error);

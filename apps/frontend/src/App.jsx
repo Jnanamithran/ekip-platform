@@ -45,7 +45,7 @@ function RequirePermission({ path, children }) {
   const navigation = navForUser(user);
 
   const allowed = navigation.some((item) => item.path === path) &&
-    (!isAdminArea(path) || bootstrap?.capabilities.canAccessAdmin !== false);
+    (path === "/app/upload" || !isAdminArea(path) || bootstrap?.capabilities.canAccessAdmin !== false);
   const fallback = navigation[0]?.path || "/app/account";
 
   return allowed ? children : <Navigate to={fallback} replace />;
@@ -261,6 +261,7 @@ function AppRoutes() {
       </Route>
 
       <Route path="/integrations" element={<IntegrationsRedirect />} />
+      <Route path="/admin" element={<Navigate to="/app/admin" replace />} />
 
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>

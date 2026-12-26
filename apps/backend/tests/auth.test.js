@@ -945,7 +945,10 @@ describe('POST /ai/sql/ask', () => {
             table_grants: expect.objectContaining({ where: { role_id: 'role-manager', role: { org_id: 'org-1' } } }),
           }),
       });
-      expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(2);
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ action: 'search', resource_type: 'search' }),
+      });
       expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           org_id: 'org-1',
@@ -1131,7 +1134,10 @@ describe('POST /ai/sql/ask', () => {
         created_at,
       });
       expect(post.mock.calls[0][1].conversation_history).toEqual([historyTurn]);
-      expect(mockPrisma.auditLog.create).not.toHaveBeenCalled();
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ action: 'search', resource_type: 'search' }),
+      });
       expect(mockPrisma.aiAnswerHistory.create).toHaveBeenCalledTimes(1);
     } finally {
       post.mockRestore();
