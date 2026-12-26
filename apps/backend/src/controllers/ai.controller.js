@@ -1803,7 +1803,7 @@ async function ingest(req, res) {
     filename: req.file.originalname,
     allowedRoleIds,
     departmentId,
-    folderPath: req.body.folder_path,
+    folderPath: req.body.folder_path, sourceKind: 'upload',
     ...(replaceDocumentId !== undefined && { replaceDocumentId }),
     ...(req.body.require_review === 'true' && { requireReview: true }),
   });
