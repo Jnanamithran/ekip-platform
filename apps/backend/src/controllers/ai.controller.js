@@ -2688,7 +2688,7 @@ async function listLegacyDocuments(user, cursor, search, sort) {
 }
 
 async function listDocuments(req, res) {
-  const { limit: requestedLimit, cursor: requestedCursor, q = '', status = '', sort = 'newest' } = req.query;
+  const { limit: requestedLimit, cursor: requestedCursor, q = '', status = '', sort = 'newest', source = '' } = req.query;
   if (requestedLimit !== undefined && (
     typeof requestedLimit !== 'string' ||
     !/^[1-9]\d*$/.test(requestedLimit) ||
@@ -2726,39 +2726,53 @@ async function listDocuments(req, res) {
         const contains = { contains: search.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' };
         filters.push({ OR: [{ filename: contains }, { folder: { relative_path: contains } }] });
       }
-      const savedDocuments = await prisma.document.findMany({
-        where: {
-          ...documentAccessWhere(req.user, { manageAccess: true }),
-          ...(status && { status }),
-          ...(filters.length && { AND: filters }),
-        },
-        select: {
-          id: true,
-          department_id: true,
-          department: { select: { id: true, name: true } },
-          filename: true,
-          file_type: true,
-          status: true,
-          stage: true,
-          progress: true,
-          chunk_count: true,
-          version_number: true,
-          storage_key: true,
-          created_at: true,
-          allowed_roles: { select: { role_id: true } },
-          inherits_folder_permissions: true,
-          folder: {
-            select: {
-              name: true,
-              relative_path: true,
-              parent_folder_id: true,
-              permissions_inherited: true,
+      const baseAccess = documentAccessWhere(req.user, { manageAccess: true });
+      const sourceFilter = source === 'unknown' ? { source_kind: null } : source ? { source_kind: String(source) } : {};
+      const [savedDocuments, groupedSources] = await Promise.all([
+        prisma.document.findMany({
+          where: {
+            ...baseAccess,
+            ...(status && { status }),
+            ...sourceFilter,
+            ...(filters.length && { AND: filters }),
+          },
+          select: {
+            id: true,
+            department_id: true,
+            department: { select: { id: true, name: true } },
+            filename: true,
+            file_type: true,
+            status: true,
+            stage: true,
+            progress: true,
+            chunk_count: true,
+            version_number: true,
+            storage_key: true,
+            created_at: true,
+            source_kind: true,
+            source_connector_id: true,
+            source_name: true,
+            allowed_roles: { select: { role_id: true } },
+            inherits_folder_permissions: true,
+            folder: {
+              select: {
+                name: true,
+                relative_path: true,
+                parent_folder_id: true,
+                permissions_inherited: true,
+              },
             },
           },
-        },
-        orderBy: [{ [field]: direction }, { id: direction }],
-        take: limit + 1,
-      });
+          orderBy: [{ [field]: direction }, { id: direction }],
+          take: limit + 1,
+        }),
+        prisma.document.groupBy({
+          by: ['source_kind'],
+          where: baseAccess,
+          _count: { _all: true },
+        }),
+      ]);
+      req._sourceCounts = Object.fromEntries(groupedSources.map((g) => [g.source_kind || 'unknown', g._count._all]));
       documents = savedDocuments.map(({
         storage_key: storageKey,
         allowed_roles: allowedRoles,
@@ -2800,6 +2814,7 @@ async function listDocuments(req, res) {
         ])).toString('base64url')
         : null,
       ...(warning && { warning }),
+      ...(req._sourceCounts && { source_counts: req._sourceCounts }),
     });
   } catch (err) {
     logInternalError('[ai] /documents failed', err);
