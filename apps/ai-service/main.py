@@ -1499,7 +1499,18 @@ async def visual_fallback(req, rbac, selected_ids, text_result, compare):
                 visual_result = await run_visual_pipeline(
                     query, visual_scope, req.token, version_hint=None if compare else query,
                 )
-                if visual_result.get('has_answer') or visual_result.get('conflict'):
+                logger.info(
+                    '[visual] result has_answer=%s conflict=%s sources=%d answer_len=%d',
+                    visual_result.get('has_answer'),
+                    visual_result.get('conflict'),
+                    len(visual_result.get('sources') or []),
+                    len(str(visual_result.get('answer') or '').strip()),
+                )
+                if (
+                    visual_result.get('has_answer')
+                    or visual_result.get('conflict')
+                    or (visual_result.get('sources') and str(visual_result.get('answer') or '').strip())
+                ):
                     unified = await synthesize_visual_findings(query, text_result, visual_result)
                     if unified is not None:
                         unified['interpreted_question'] = text_result.get('interpreted_question')

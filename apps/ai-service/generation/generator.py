@@ -27,7 +27,7 @@ OLLAMA_CLIENT = ollama.Client(host=OLLAMA_URL)
 logger = logging.getLogger(__name__)
 TEMPERATURE = 0.0
 MAX_CONTEXT_CHUNKS = 5
-MAX_TOKENS = 512
+MAX_TOKENS = 4096
 QUANTITY_QUESTION = re.compile(r"\b(?:how (?:many|much|long|often)|fee|rate|price|limit|cost|amount|quantity|number|percentage|capacity)\b", re.I)
 NUMBER = re.compile(r"(?<![\w.,])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?!\w)")
 QUESTION_STOP_WORDS = {"what", "which", "when", "where", "who", "how", "many", "much", "long",

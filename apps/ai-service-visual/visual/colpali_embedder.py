@@ -85,6 +85,8 @@ def get_colpali() -> tuple[ColPali, ColPaliProcessor]:
 
 def unload_colpali() -> None:
     """Release ColPali and its GPU memory before loading the vision generator."""
+    if os.getenv("VISUAL_KEEP_LOADED", "").strip().lower() in ("1", "true", "yes"):
+        return
     global _model, _processor
     _model = None
     _processor = None

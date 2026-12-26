@@ -179,6 +179,15 @@ export default function AnswerResult({
     ? extractChartFromAnswer(answer, effectiveQuestion)
     : null;
 
+  if (result.model === "generating") {
+    return (
+      <article className="flex items-center gap-2 rounded-xl border border-line bg-surface p-4 text-sm text-secondary" role="status">
+        <span className="size-3.5 animate-spin rounded-full border-2 border-accent border-t-transparent" aria-hidden="true" />
+        <span>Generating answer…</span>
+      </article>
+    );
+  }
+
   return (
     <article className={result.conflict || result.sql || result.has_answer === false
       ? "rounded-xl border border-line bg-surface p-4" : "px-2 py-3"}>

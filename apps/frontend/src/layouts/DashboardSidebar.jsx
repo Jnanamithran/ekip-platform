@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity, ArrowLeft, BookOpen, Bot, BriefcaseBusiness, Building2, ClipboardCheck, CloudUpload, Cpu, Database,
-  Ellipsis, FileText, Folder, HeartPulse, History, KeyRound, Lock, LogOut, Menu, MessageSquare,
+  Ellipsis, FileText, Folder, HeartPulse, History, KeyRound, Loader2, Lock, LogOut, Menu, MessageSquare,
   PanelLeftClose, Pin, Plug, Plus, ScrollText, Search, SearchX, Settings, ShieldCheck, SlidersHorizontal,
   Sparkles, SquarePen, Star, UserRound, Users, Wrench,
 } from "lucide-react";
@@ -72,6 +72,7 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
   const [threads, setThreads] = useState([]);
   const [projects, setProjects] = useState([]);
   const [activeThread, setActiveThread] = useState("");
+  const [generatingIds, setGeneratingIds] = useState([]);
   const [closed, setClosed] = useState([]);
   const [menu, setMenu] = useState(null);
   const [edit, setEdit] = useState(null);
@@ -94,6 +95,7 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
     const sync = (event) => {
       setThreads(event.detail?.conversations || []);
       setActiveThread(event.detail?.conversationId || "");
+      setGeneratingIds(event.detail?.generatingIds || []);
     };
     const activate = (event) => {
       const { action: kind, id } = event.detail || {};
@@ -184,7 +186,10 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
           event.dataTransfer.effectAllowed = "move";
         }} onDragEnd={() => { dragId.current = ""; }}>
         <button type="button" title={thread.title} onClick={() => go("/app/ask?thread=" + encodeURIComponent(thread.id))}
-          className="flex min-h-9 min-w-0 flex-1 items-center gap-1 px-2 text-left text-sm">
+          className="flex min-h-9 min-w-0 flex-1 items-center gap-1.5 px-2 text-left text-sm">
+          {generatingIds.includes(thread.id) && (
+            <Loader2 size={13} className="shrink-0 animate-spin text-accent" aria-label="Generating answer" />
+          )}
           {thread.pinned && <Pin size={13} className="shrink-0" />}
           <span className="truncate">{thread.title || "New Session"}</span>
         </button>
@@ -195,7 +200,14 @@ export default function DashboardSidebar({ user, onSignOut, mobileOpen, onCloseM
       </div>
     );
   }
-  const recents = threads.filter(({ project_id, assistant_id }) => !assistant_id && !projects.some(({ id }) => id === project_id));
+  const recents = threads
+    .filter(({ project_id, assistant_id }) => !assistant_id && !projects.some(({ id }) => id === project_id))
+    .sort((a, b) => {
+      const aGen = generatingIds.includes(a.id) ? 1 : 0;
+      const bGen = generatingIds.includes(b.id) ? 1 : 0;
+      if (aGen !== bGen) return bGen - aGen;
+      return new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
+    });
   const menuItems = menu?.thread ? [
     { label: menu.thread.pinned ? "Unpin" : "Pin", run: () => place(menu.thread, { pinned: !menu.thread.pinned }) },
     { label: "Rename", run: () => setAction({ type: "rename", conversation: menu.thread }) },

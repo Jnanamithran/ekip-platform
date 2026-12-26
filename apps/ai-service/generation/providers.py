@@ -121,7 +121,7 @@ def chat(provider, messages, thinking, stream_handler=None):
     is_anthropic = provider.type == "ANTHROPIC"
     payload = {"model": provider.model_id, "messages": messages, "stream": True}
     if is_ollama:
-        payload.update(keep_alive="30m", options={"num_ctx": provider.context_window, "num_predict": 512})
+        payload.update(keep_alive="30m", options={"num_ctx": provider.context_window, "num_predict": 4096})
         if thinking or provider.model_id.startswith("qwen3"):
             payload["think"] = thinking
     elif is_anthropic:
