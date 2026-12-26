@@ -124,7 +124,7 @@ async function syncSource(source, renew) {
     try {
       result = await ingestDocument({
         user, buffer, filename: path.posix.basename(file.path), folderPath,
-        allowedRoleIds: source.role_ids, departmentId: source.department_id,
+        allowedRoleIds: (source.configuration?.subfolder_roles && source.configuration.subfolder_roles[parent]) || source.role_ids, departmentId: source.department_id, sourceKind: source.kind, sourceConnectorId: source.id, sourceName: source.name,
         ...(acl && { sourceAcl: { ...acl, sourceId: source.id, leaseId: source.lease_id } }),
       });
     } catch (error) {

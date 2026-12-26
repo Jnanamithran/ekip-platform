@@ -165,14 +165,6 @@ async function listQueryHistory(req, res) {
   }
 }
 
-function queryHistoryUsers(req, rows) {
-  const userIds = [...new Set(rows.map((row) => row.user_id).filter(Boolean))];
-  if (!userIds.length) return [];
-  return prisma.user.findMany({
-    where: { id: { in: userIds }, department: { workspace: { org_id: req.user.org_id } } },
-    select: { id: true, email: true, role: { select: { name: true } } },
-  });
-}
 
 async function exportQueryHistory(req, res) {
   try {

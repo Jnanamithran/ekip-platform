@@ -174,7 +174,7 @@ router.put('/documents/:id/verification', async (req, res, next) => {
     await audit.log(req, 'verify', { type: 'document', id: document.id }, {
       edition: document.version_number, review_by: review_by.toISOString(),
     });
-    return res.json({ ...reviewState(review), edition: document.version_number, can_verify: true });
+    return res.json({ ...reviewState(review), can_verify: true });
   } catch (error) {
     return next(error);
   }
