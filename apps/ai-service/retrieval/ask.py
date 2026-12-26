@@ -26,6 +26,14 @@ def resolve_version_filter(query):
     if pair:
         numbers.update(map(int, pair.groups()))
     diff = re.search(r"\b(?:compare|comparison|diff|differences?|changes?|changed|versus|vs)\b", query, re.I)
+    if diff and not numbers:
+        explicit = {int(match[1].split(".")[0]) for match in VERSION.finditer(query)}
+        if len(explicit) == 1:
+            target = next(iter(explicit))
+            if target > 1:
+                numbers.update((target - 1, target))
+        elif len(explicit) > 1:
+            numbers.update(explicit)
     all_versions = re.search(r"\b(?:all|across|every|both)\s+versions?\b", query, re.I)
     compare = bool(all_versions or len(numbers) > 1 or (
         diff and (numbers or re.search(r"\b(?:versions?|changed|changes?|editions?)\b", query, re.I))

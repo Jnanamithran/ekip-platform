@@ -154,8 +154,7 @@ export default function Ask() {
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState("");
   const [clearing, setClearing] = useState(false);
-  const [pending, setPending] = useState(null);
-  const [processingStage, setProcessingStage] = useState("");
+  const [pendingRuns, setPendingRuns] = useState({});
   const [projects, setProjects] = useState([]);
   const [chatSettings, setChatSettings] = useState({});
   const [chatMenu, setChatMenu] = useState(null);
@@ -170,9 +169,11 @@ export default function Ask() {
   const activeConversationIdRef = useRef("");
   const textareaRef = useRef(null);
   const pendingText = useRef(null);
-  const pendingBuffer = useRef("");
+  const pendingBuffersRef = useRef(new Map());
   const scrollQueued = useRef(false);
-  const activeRequestRef = useRef(null);
+  const activeRequestsRef = useRef(new Map());
+  const pending = pendingRuns[conversationId] || null;
+  const processingStage = pending?.stage || "";
 
   const activeConversation = conversations.find(({ id }) => id === conversationId);
   const project = projects.find(({ id }) => id === activeConversation?.project_id);
@@ -228,8 +229,12 @@ export default function Ask() {
   }, [query]);
 
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent("ekip:threads", { detail: { conversations, conversationId } }));
-  }, [conversations, conversationId]);
+    const serverGenerating = history.some((entry) => entry.result?.model === "generating") && conversationId
+      ? [conversationId]
+      : [];
+    const generatingIds = Array.from(new Set([...Object.keys(pendingRuns), ...serverGenerating]));
+    window.dispatchEvent(new CustomEvent("ekip:threads", { detail: { conversations, conversationId, generatingIds } }));
+  }, [conversations, conversationId, pendingRuns, history]);
 
   function updateQuery(value) {
     setQuery(value);
@@ -326,18 +331,19 @@ export default function Ask() {
 
   useEffect(() => {
     if (!historyLoading && autoScroll) {
-      latestMessageRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      latestMessageRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
     }
-  }, [history.length, historyLoading, pending, autoScroll]);
+  }, [history.length, historyLoading, conversationId, autoScroll]);
 
   useEffect(() => () => {
-    activeRequestRef.current?.controller.abort();
+    activeRequestsRef.current.forEach((req) => req.controller.abort());
+    activeRequestsRef.current.clear();
   }, []);
 
   function stopQuery() {
-    const activeReq = activeRequestRef.current;
+    const activeReq = activeRequestsRef.current.get(conversationId);
     if (!activeReq) return;
-    activeRequestRef.current = null;
+    activeRequestsRef.current.delete(conversationId);
     activeReq.controller.abort();
 
     if (activeReq.previousTitle) {
@@ -349,19 +355,25 @@ export default function Ask() {
         )
       );
     }
-    if (activeReq.sourceTurnId && !activeReq.branched) {
+    if (activeReq.sourceTurnId && !activeReq.branched && activeConversationIdRef.current === activeReq.conversationId) {
       setBranchSourceTurnId(activeReq.sourceTurnId);
     }
-    setPending(null);
-    setProcessingStage("");
-    setQuery((current) => {
-      const next = current.trim() ? current : activeReq.query;
-      if (activeReq.conversationId) {
-        setDrafts((draftMap) => ({ ...draftMap, [activeReq.conversationId]: next }));
-      }
+    setPendingRuns((current) => {
+      const next = { ...current };
+      delete next[activeReq.conversationId];
       return next;
     });
-    window.requestAnimationFrame(() => textareaRef.current?.focus());
+    pendingBuffersRef.current.delete(activeReq.conversationId);
+    setDrafts((draftMap) => ({
+      ...draftMap,
+      [activeReq.conversationId]: draftMap[activeReq.conversationId]?.trim()
+        ? draftMap[activeReq.conversationId]
+        : activeReq.query,
+    }));
+    if (activeConversationIdRef.current === activeReq.conversationId) {
+      setQuery((current) => (current.trim() ? current : activeReq.query));
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
+    }
   }
 
   async function runQuery(repeat, { recap = false } = {}) {
@@ -388,7 +400,7 @@ export default function Ask() {
       sourceTurnId,
       branched: false,
     };
-    activeRequestRef.current = requestMeta;
+    activeRequestsRef.current.set(conversationId, requestMeta);
 
     const recentTurns = history.slice(-3).map((entry) => ({
       question: entry.query,
@@ -408,11 +420,19 @@ export default function Ask() {
       setDrafts((current) => ({ ...current, [conversationId]: "" }));
       setQuery("");
     }
-    setPending({ ...question, database: recap ? undefined : database, branching: Boolean(sourceTurnId), conversationId });
-    setProcessingStage(recap ? "Reviewing this chat" : "Starting your search");
-
     let targetConversationId = conversationId;
-    pendingBuffer.current = "";
+    pendingBuffersRef.current.set(targetConversationId, "");
+    setPendingRuns((current) => ({
+      ...current,
+      [targetConversationId]: {
+        ...question,
+        database: recap ? undefined : database,
+        branching: Boolean(sourceTurnId),
+        conversationId: targetConversationId,
+        stage: recap ? "Reviewing this chat" : "Starting your search",
+      },
+    }));
+
     const steps = [];
     const wireScope = Object.fromEntries(Object.entries(settings.scope).filter(([, value]) =>
       Array.isArray(value) ? value.length > 0 : Boolean(value)));
@@ -432,16 +452,23 @@ export default function Ask() {
             recapping: "Summarizing this chat",
           })[data] || "Checked documents";
           if (!steps.includes(label)) steps.push(label);
-          setProcessingStage(label);
+          setPendingRuns((current) =>
+            current[targetConversationId]
+              ? { ...current, [targetConversationId]: { ...current[targetConversationId], stage: label } }
+              : current
+          );
         } else if (kind === "token") {
-          pendingBuffer.current += data;
-          if (pendingText.current) pendingText.current.textContent += data;
-          if (autoScroll && !scrollQueued.current) {
-            scrollQueued.current = true;
-            requestAnimationFrame(() => {
-              scrollQueued.current = false;
-              latestMessageRef.current?.scrollIntoView({ block: "end" });
-            });
+          const nextBuf = (pendingBuffersRef.current.get(targetConversationId) || "") + data;
+          pendingBuffersRef.current.set(targetConversationId, nextBuf);
+          if (activeConversationIdRef.current === targetConversationId) {
+            if (pendingText.current) pendingText.current.textContent = nextBuf;
+            if (autoScroll && !scrollQueued.current) {
+              scrollQueued.current = true;
+              requestAnimationFrame(() => {
+                scrollQueued.current = false;
+                latestMessageRef.current?.scrollIntoView({ block: "end" });
+              });
+            }
           }
         }
       },
@@ -451,14 +478,26 @@ export default function Ask() {
       if (sourceTurnId) {
         const branched = await branchConversation(conversationId, sourceTurnId, { signal: controller.signal });
         requestMeta.branched = true;
+        const oldConversationId = targetConversationId;
         targetConversationId = branched.conversation.id;
+        requestMeta.conversationId = targetConversationId;
+        activeRequestsRef.current.delete(oldConversationId);
+        activeRequestsRef.current.set(targetConversationId, requestMeta);
+        pendingBuffersRef.current.set(targetConversationId, pendingBuffersRef.current.get(oldConversationId) || "");
+        pendingBuffersRef.current.delete(oldConversationId);
         setSearchParams({ thread: targetConversationId }, { replace: true });
         setConversations((items) => [{ ...branched.conversation, _count: { answers: 0 } }, ...items]);
-        if (activeConversationIdRef.current === conversationId) {
+        if (activeConversationIdRef.current === oldConversationId) {
           activeConversationIdRef.current = targetConversationId;
           setConversationId(targetConversationId);
         }
-        setPending((current) => (current ? { ...current, conversationId: targetConversationId } : current));
+        setPendingRuns((current) => {
+          const entry = current[oldConversationId];
+          const next = { ...current };
+          delete next[oldConversationId];
+          if (entry) next[targetConversationId] = { ...entry, conversationId: targetConversationId };
+          return next;
+        });
         setBranchSourceTurnId("");
         const saved = await getAnswerHistory(targetConversationId);
         if (controller.signal.aborted) return;
@@ -474,13 +513,20 @@ export default function Ask() {
         );
       }
       if (!recap && autoRoute) {
-        setPending((current) => ({
-          ...current,
-          database,
-          autoRoute: true,
-          conversationId: targetConversationId,
-        }));
-        setProcessingStage("Choosing a source");
+        setPendingRuns((current) =>
+          current[targetConversationId]
+            ? {
+                ...current,
+                [targetConversationId]: {
+                  ...current[targetConversationId],
+                  database,
+                  autoRoute: true,
+                  conversationId: targetConversationId,
+                  stage: "Choosing a source",
+                },
+              }
+            : current
+        );
         const { route } = await classifyQuestionRoute(question.query, {
           signal: controller.signal,
           conversationHistory: recentTurns,
@@ -559,8 +605,8 @@ export default function Ask() {
         result: { error },
       });
     } finally {
-      if (activeRequestRef.current === requestMeta) {
-        activeRequestRef.current = null;
+      if (activeRequestsRef.current.get(targetConversationId) === requestMeta) {
+        activeRequestsRef.current.delete(targetConversationId);
       }
       if (answerSaved) {
         setConversations((items) =>
@@ -571,7 +617,13 @@ export default function Ask() {
           )
         );
       }
-      setPending((current) => (current?.id === question.id ? null : current));
+      pendingBuffersRef.current.delete(targetConversationId);
+      setPendingRuns((current) => {
+        if (current[targetConversationId]?.id !== question.id) return current;
+        const next = { ...current };
+        delete next[targetConversationId];
+        return next;
+      });
     }
   }
 
@@ -598,11 +650,6 @@ export default function Ask() {
   const openConversation = useCallback(
     async (id) => {
       if (clearing || id === conversationId) return;
-      if (activeRequestRef.current) {
-        activeRequestRef.current.controller.abort();
-        activeRequestRef.current = null;
-        setPending(null);
-      }
       if (conversationId) setDrafts((current) => ({ ...current, [conversationId]: query }));
       activeConversationIdRef.current = id;
       setConversationId(id);
@@ -610,24 +657,25 @@ export default function Ask() {
       setBranchSourceTurnId("");
       setHistoryLoading(true);
       setHistoryError("");
-      setHistory([]);
       setActiveCitation(null);
       try {
         const selected = conversations.find((item) => item.id === id);
         if (selected?.shared) {
           const shared = await getSharedConversation(id);
-          setHistory(mapSharedTurns(shared.turns));
+          if (activeConversationIdRef.current === id) setHistory(mapSharedTurns(shared.turns));
         } else {
           const saved = await getAnswerHistory(id);
-          setHistory(saved.entries.map(mapHistoryEntry));
+          if (activeConversationIdRef.current === id) setHistory(saved.entries.map(mapHistoryEntry));
         }
-        setPreview(null);
-        setTextPreview(null);
-        setVisualPreview(null);
+        if (activeConversationIdRef.current === id) {
+          setPreview(null);
+          setTextPreview(null);
+          setVisualPreview(null);
+        }
       } catch (err) {
-        setHistoryError(err.message);
+        if (activeConversationIdRef.current === id) setHistoryError(err.message);
       } finally {
-        setHistoryLoading(false);
+        if (activeConversationIdRef.current === id) setHistoryLoading(false);
       }
     },
     [clearing, conversationId, conversations, drafts, query]
@@ -635,11 +683,6 @@ export default function Ask() {
 
   const newConversation = useCallback(async (projectId) => {
     if (clearing) return;
-    if (activeRequestRef.current) {
-      activeRequestRef.current.controller.abort();
-      activeRequestRef.current = null;
-      setPending(null);
-    }
     const current = conversations.find(({ id }) => id === conversationId);
     if (!projectId && !pending && current && history.length === 0 && !query.trim() && current._count?.answers === 0) {
       setBranchSourceTurnId("");
@@ -1038,7 +1081,7 @@ export default function Ask() {
                 </div>
                 <div ref={(element) => {
                   pendingText.current = element;
-                  if (element) element.textContent = pendingBuffer.current;
+                  if (element) element.textContent = pendingBuffersRef.current.get(conversationId) || "";
                 }} className="prose-response whitespace-pre-wrap wrap-anywhere text-content" />
               </FadeIn>
             )}

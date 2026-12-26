@@ -747,3 +747,42 @@ The `release/readiness` branch (branched from `main` after PR #601) records the 
   - `apps/backend/src/routes/models.routes.js` now resolves `AI_SERVICE_URL` dynamically, sends `Connection: close`, uses an `8000ms` timeout, and retries once after `250ms` on transient `ECONNRESET`, `ECONNABORTED`, `ETIMEDOUT`, or `EPIPE` errors.
   - Added nullable `source_kind`, `source_connector_id`, and `source_name` columns + indexes on `Document` (`20261231120000_document_source_tracking`) with conservative backfill from `ConnectorFile` → `ConnectorSource` and `source_acl_source_id → 'drive'`.
   - Added `apps/frontend/src/lib/documentDisplayName.js` (`stripHashSuffix`, `sourceLabel`, `displayFolderPath`) with unit tests (`4/4` passing).
+
+---
+
+## 18. Full QA, Fixes & Local Reliability Updates (`fix/qa`, PR #670)
+
+Branched from `main` after PR #665, `fix/qa` addressed confirmed QA bugs and local-stack UX/performance issues.
+
+### Committed & Pushed Fixes (PR #670)
+
+| Area | Change | Commit |
+| --- | --- | --- |
+| Uploader access | Allowed `/app/upload` in `apps/frontend/src/App.jsx` for users with `documents:upload` even when `canAccessAdmin` is false; added **Documents** link in `DashboardSidebar.jsx` for non-admin uploaders (including upload-only roles without chat); added `<Route path="/admin" element={<Navigate to="/app/admin" replace />} />`; added 4 unit tests in `apps/frontend/src/lib/uploadAccess.test.js` | `5cea759` |
+| Analytics consistency | Aligned `queryAnalytics` and `usageAnalytics` in `apps/backend/src/controllers/admin.controller.js` on `AuditLog` (`action = 'search'`, current workspace, 7 UTC calendar days, DB-level `scopedActors` for department admins including legacy entries without `metadata.department_id`). Updated `ai.controller.js` to write `role_id`, `department_id`, `workspace_id`, and `latency_ms` on `ask`, fast path, `compareDocuments`, and `sqlAsk`. Added/updated `analytics-audit-consistency.test.js`, `query-analytics.test.js`, `search-audit.test.js`, and `auth.test.js` | `5cea759` |
+| UI key fix | Fixed duplicate React key `'/app/assistants'` in `apps/frontend/src/components/ui/CommandPalette.jsx` using `id: "admin:" + path` | `5cea759` |
+| Reranker cold start | Added `model_kwargs={"low_cpu_mem_usage": False}` to both `CrossEncoder` calls in `apps/ai-service/reranking/reranker.py` for `torch 2.14.1+cpu` / `transformers 4.57.6` / `sentence-transformers 5.6.0` | `5cea759` |
+| CI fixture fix | Configured sparse vector in `apps/ai-service/tests/test_document_context_authorization.py` (`11 passed in 9.47s`) | `247234c` |
+
+### Local Working-Tree Improvements (Uncommitted)
+
+| Area | Change | File(s) |
+| --- | --- | --- |
+| Background generation & persistence | Removed `if (streaming) res.on('close', () => controller.abort());` so switching chats mid-stream lets the backend finish saving to `AiAnswerHistory`; added placeholder row (`model: 'generating'`, `answer: ''`, `latency_ms: 0`, `has_answer: false`) updated in place on completion; stale `model: 'generating'` rows older than 3 minutes return a retryable error instead of spinning forever | `apps/backend/src/controllers/ai.controller.js` |
+| Per-session chat UX | Replaced single `pending` / `activeRequestRef` / `pendingBuffer` with per-conversation `pendingRuns` state, `activeRequestsRef` (`Map`), and `pendingBuffersRef` (`Map`); preserved sidebar spinner & **Stop** button across chat switches and reloads (merging server-side `model === 'generating'` rows); scoped prompt restoration to `drafts[conversationId]`; removed blank `setHistory([])` flash and smooth-from-top jump on thread switch | `apps/frontend/src/pages/Ask.jsx`, `apps/frontend/src/layouts/DashboardSidebar.jsx`, `apps/frontend/src/components/citations/AnswerResult.jsx` |
+| Version diff & multi-file compare | Updated `resolve_version_filter()` so diff questions naming a single versioned file (e.g. *“What changed in investor-update_v3.pdf?”*) automatically resolve to `(v - 1, v)` (e.g. `(2, 3)`), and explicit multi-version filename pairs (e.g. *“Compare investor-update_v2.pdf and investor-update_v3.pdf”*) populate `numbers` and set `compare = True` | `apps/ai-service/retrieval/ask.py` |
+| Visual fallback & `unload_colpali` | Broadened visual fallback guard in `apps/ai-service/main.py` to return visual results when `sources` and `answer` are non-empty; added `[visual] result` logging; guarded `unload_colpali()` in `apps/ai-service-visual/visual/colpali_embedder.py` to respect `VISUAL_KEEP_LOADED` | `apps/ai-service/main.py`, `apps/ai-service-visual/visual/colpali_embedder.py` |
+| Generation token budget | Raised `MAX_TOKENS` in `apps/ai-service/generation/generator.py` and `num_predict` in `apps/ai-service/generation/providers.py` from `512` to `4096` so `qwen3.5:4b` completes multi-version comparisons without truncating mid-answer | `apps/ai-service/generation/generator.py`, `apps/ai-service/generation/providers.py` |
+
+### Local GPU / Hardware Tuning Notes (6 GB VRAM)
+
+- **Keep `VISUAL_KEEP_LOADED=false` on 6 GB VRAM GPUs.** Keeping ColPali resident alongside Ollama `qwen3.5:4b` causes GPU layers to spill to system RAM, slowing Ollama from **~40–45 tokens/s** down to **6–12 tokens/s**.
+- **Model choice for SQL accuracy:** Keep `qwen3.5:4b` rather than downgrading to a 3B model for SQL workflows; 3B models showed noticeably weaker SQL generation accuracy in local testing.
+- **Expected local latency:** With `VISUAL_KEEP_LOADED=false` and `qwen3.5:4b` (~42–45 t/s), Qdrant retrieval runs in **~5 ms**, single-document summaries complete in **~13–23s**, and multi-version comparisons complete cleanly with citations once `MAX_TOKENS` allows full generation.
+- **Test-environment isolation:** Automated tests run against disposable PostgreSQL (`localhost:5433`: `ekip_e2e`, `ekip_jest`, `ekip_clean`) and Qdrant (`http://localhost:6340`), never against the developer's primary `5432` / `6333` instances.
+
+### Verified Checks (Latest Runs)
+
+- **Frontend:** `npm test` — **27/27 passed**; `npm run build` — **passed** (`788ms`).
+- **AI Service (`retrieval/ask.py`):** targeted `pytest -k "version or ask or compare"` — **95 passed, 0 failed**.
+- **PR #670 CI fix:** `test_document_context_authorization.py` — **11 passed in 9.47s**.

@@ -702,10 +702,19 @@ async function compareFiles(req, res) {
 async function ask(req, res) {
   const started = performance.now();
   let auditEntry;
+  let placeholderHistory = null;
+  let historyFinalized = false;
+  const dropPlaceholder = async () => {
+    if (placeholderHistory && !historyFinalized && typeof prisma.aiAnswerHistory.delete === 'function') {
+      const id = placeholderHistory.id;
+      placeholderHistory = null;
+      await prisma.aiAnswerHistory.delete({ where: { id } }).catch(() => {});
+    }
+  };
   const streaming = req.get?.('accept') === 'text/event-stream';
   const redactPersonalData = !canViewPersonalData(req.user);
   const controller = new AbortController();
-  if (streaming) res.on('close', () => controller.abort());
+  // Keep generating and saving the answer even if the client switches chats mid-stream.
   const send = (kind, data) => {
     if (res.destroyed || res.writableEnded) return;
     if (!res.headersSent) {
@@ -924,6 +933,34 @@ async function ask(req, res) {
     const contextWithinScope = (ids) => ids.every((id) =>
       (!assistantDocumentIds || assistantDocumentIds.has(id)) && (!scopedDocuments || scopedDocuments.has(id)));
 
+    if (typeof prisma.aiAnswerHistory.update === 'function') {
+      try {
+        placeholderHistory = await prisma.aiAnswerHistory.create({
+          data: {
+            request_id: requestId,
+            conversation_id: conversation.id,
+            user_id: req.user.user_id,
+            question: savedQuestion,
+            answer: '',
+            sources: [],
+            unsupported_sentences: [],
+            model: 'generating',
+            has_answer: false,
+            query_role_id: req.user.role_id,
+            query_department_id: req.user.department_id,
+            latency_ms: 0,
+            conflict: false,
+            org_id: req.user.org_id ?? null,
+            workspace_id: req.user.workspace_id ?? null,
+          },
+          select: { id: true, created_at: true },
+        });
+        await touchConversation(req, conversation.id, savedQuestion);
+      } catch {
+        placeholderHistory = null;
+      }
+    }
+
     failureMessage = 'Failed to reach AI service';
     const resp = await axios.post(url, payload, {
       ...(streaming && { responseType: 'stream', signal: controller.signal }),
@@ -1025,6 +1062,7 @@ async function ask(req, res) {
       authorizedDocuments.map((document) => [document.id, document.access_version])
     );
     if (contextDocumentIds.some((id) => authorizedVersions.get(id) !== contextVersions[id])) {
+      await dropPlaceholder();
       return fail(409, 'Document access changed while the search was running. Please try again.');
     }
     const editionNumbers = new Map(authorizedDocuments.map(({ id, version_number }) => [id, version_number]));
@@ -1047,28 +1085,38 @@ async function ask(req, res) {
       ? 'The model did not find an explicit answer in the retrieved passages.'
       : 'No matching passages were found in the documents available to you. Check that the document finished indexing and that you have access.';
     failureMessage = 'Answer was generated but could not be saved to history';
-    const historyEntry = await prisma.aiAnswerHistory.create({
-      data: {
-        request_id: requestId,
-        conversation_id: conversation.id,
-        user_id: req.user.user_id,
-        question: savedQuestion,
-        answer: resp.data.answer,
-        sources,
-        unsupported_sentences: unsupportedSentences,
-        ...(configuration && { context_document_versions: contextVersions }),
-        model: resp.data.model,
-        ...(modelConfigKey && { model_config_key: modelConfigKey, model_latency_ms: modelLatencyMs }),
-        has_answer: resp.data.has_answer,
-        query_role_id: req.user.role_id,
-        query_department_id: req.user.department_id,
-        latency_ms: Math.round(performance.now() - started),
-        conflict,
-        org_id: req.user.org_id ?? null,
-        workspace_id: req.user.workspace_id ?? null,
-      },
-      select: { id: true, created_at: true },
-    });
+    const finalHistoryData = {
+      answer: resp.data.answer,
+      sources,
+      unsupported_sentences: unsupportedSentences,
+      ...(configuration && { context_document_versions: contextVersions }),
+      model: resp.data.model,
+      ...(modelConfigKey && { model_config_key: modelConfigKey, model_latency_ms: modelLatencyMs }),
+      has_answer: resp.data.has_answer,
+      query_role_id: req.user.role_id,
+      query_department_id: req.user.department_id,
+      latency_ms: Math.round(performance.now() - started),
+      conflict,
+      org_id: req.user.org_id ?? null,
+      workspace_id: req.user.workspace_id ?? null,
+    };
+    const historyEntry = placeholderHistory
+      ? await prisma.aiAnswerHistory.update({
+          where: { id: placeholderHistory.id },
+          data: finalHistoryData,
+          select: { id: true, created_at: true },
+        })
+      : await prisma.aiAnswerHistory.create({
+          data: {
+            request_id: requestId,
+            conversation_id: conversation.id,
+            user_id: req.user.user_id,
+            question: savedQuestion,
+            ...finalHistoryData,
+          },
+          select: { id: true, created_at: true },
+        });
+    historyFinalized = true;
     await touchConversation(req, conversation.id, savedQuestion);
 
     const result = {
@@ -1128,6 +1176,7 @@ async function ask(req, res) {
       fail(500, failureMessage);
     }
   } finally {
+    await dropPlaceholder();
     if (auditEntry) {
       await audit.log(req, 'search', { type: 'search', id: req.body.request_id }, auditEntry);
     }
@@ -1270,7 +1319,11 @@ async function listAnswerHistory(req, res) {
         const sources = Array.isArray(entry.sources) ? entry.sources : [];
         const documentCount = new Set(sources.map((source) => source.filename)).size;
         const conflict = !entry.has_answer && sources.length > 0;
-        const result = {
+        const isStaleGenerating = entry.model === 'generating' &&
+          Date.now() - new Date(entry.created_at).getTime() > 3 * 60 * 1000;
+        const result = isStaleGenerating
+          ? { error: 'Generation was interrupted. Please retry.', model: 'failed', has_answer: false }
+          : {
           answer: entry.answer,
           sources: canViewPersonalData(req.user) ? sources : sources.map((source) => ({ ...source, pii_masked: true })),
           model: entry.model,
