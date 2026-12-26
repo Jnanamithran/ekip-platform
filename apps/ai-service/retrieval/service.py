@@ -37,16 +37,17 @@ def sparse_retrieve(
     versions: list[str] | None = None,
     include_unversioned: bool = False,
 ) -> List[RetrievedChunk]:
-    """
-    Steps 4 + 5: RBAC filter → BM25 keyword search.
-    Kept as a standalone function for the v0.1 demo and ablation testing.
-    Not the primary retrieval path from v0.2 onwards.
-    """
-    authorized_chunks = fetch_authorized_chunks(
-        rbac, within=within, document_ids=document_ids, versions=versions,
-        include_unversioned=include_unversioned,
+    """Retrieve keyword matches using Qdrant's persisted sparse index (no 10k chunk cap)."""
+    sparse = sparse_vectors([query], query=True)[0]
+    if not sparse.indices:
+        return []
+    access = build_access_filter(rbac, within, document_ids, versions, include_unversioned)
+    hits = _retry_qdrant(
+        "sparse", get_client().query_points, collection_name=COLLECTION_NAME,
+        query=sparse, using="sparse", query_filter=access, limit=top_k,
+        with_payload=True, with_vectors=False,
     )
-    return bm25_search(query, authorized_chunks, top_k=top_k)
+    return [from_point(hit, "sparse") for hit in hits.points]
 
 
 def hybrid_retrieve(
