@@ -704,6 +704,13 @@ async function ask(req, res) {
   let auditEntry;
   let placeholderHistory = null;
   let historyFinalized = false;
+  const dropPlaceholder = async () => {
+    if (placeholderHistory && !historyFinalized && typeof prisma.aiAnswerHistory.delete === 'function') {
+      const id = placeholderHistory.id;
+      placeholderHistory = null;
+      await prisma.aiAnswerHistory.delete({ where: { id } }).catch(() => {});
+    }
+  };
   const streaming = req.get?.('accept') === 'text/event-stream';
   const redactPersonalData = !canViewPersonalData(req.user);
   const controller = new AbortController();
@@ -1055,6 +1062,7 @@ async function ask(req, res) {
       authorizedDocuments.map((document) => [document.id, document.access_version])
     );
     if (contextDocumentIds.some((id) => authorizedVersions.get(id) !== contextVersions[id])) {
+      await dropPlaceholder();
       return fail(409, 'Document access changed while the search was running. Please try again.');
     }
     const editionNumbers = new Map(authorizedDocuments.map(({ id, version_number }) => [id, version_number]));
@@ -1168,9 +1176,7 @@ async function ask(req, res) {
       fail(500, failureMessage);
     }
   } finally {
-    if (placeholderHistory && !historyFinalized && typeof prisma.aiAnswerHistory.delete === 'function') {
-      await prisma.aiAnswerHistory.delete({ where: { id: placeholderHistory.id } }).catch(() => {});
-    }
+    await dropPlaceholder();
     if (auditEntry) {
       await audit.log(req, 'search', { type: 'search', id: req.body.request_id }, auditEntry);
     }
