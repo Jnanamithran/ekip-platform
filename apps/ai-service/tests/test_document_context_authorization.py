@@ -46,14 +46,25 @@ def test_dense_and_bm25_use_live_grants_while_vector_metadata_is_stale(monkeypat
         monkeypatch.setattr(versions, "get_write_client", lambda: qdrant)
         monkeypatch.setattr(rbac_filter, "get_client", lambda: qdrant)
         monkeypatch.setattr(service, "embed_queries", lambda _: [[1.0]])
-        qdrant.create_collection(service.COLLECTION_NAME, vectors_config={"dense": models.VectorParams(
-            size=1, distance=models.Distance.COSINE,
-        )})
+        qdrant.create_collection(
+            service.COLLECTION_NAME,
+            vectors_config={"dense": models.VectorParams(
+                size=1, distance=models.Distance.COSINE,
+            )},
+            sparse_vectors_config={"sparse": models.SparseVectorParams()},
+        )
         qdrant.upsert(service.COLLECTION_NAME, [
-            models.PointStruct(id=str(uuid4()), vector={"dense": [1.0]}, payload={
-                **reader_scope, "document_id": name, "filename": f"{name}.txt",
-                "page_num": 1, "text": text, "allowed_role_ids": indexed_roles, "org_id": org,
-            }) for name, text, indexed_roles, org in [
+            models.PointStruct(
+                id=str(uuid4()),
+                vector={
+                    "dense": [1.0],
+                    "sparse": service.sparse_vectors([text])[0],
+                },
+                payload={
+                    **reader_scope, "document_id": name, "filename": f"{name}.txt",
+                    "page_num": 1, "text": text, "allowed_role_ids": indexed_roles, "org_id": org,
+                },
+            ) for name, text, indexed_roles, org in [
                 ("revoked", "Archived travel reimbursement is private.", ["reader"], "org"),
                 ("deleted", "Deleted travel reimbursement details.", ["reader"], "org"),
                 ("retained", "Travel reimbursement requires receipts.", ["old-role"], "org"),
