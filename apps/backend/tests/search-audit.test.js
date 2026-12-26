@@ -74,11 +74,15 @@ test('an answered search writes one audit row with distinct cited document IDs',
       resource_id: 'search-id',
       actor_id: 'user',
       workspace_id: 'workspace',
-      metadata: {
+      metadata: expect.objectContaining({
         question: req.body.query,
         cited_document_ids: ['doc-a', 'doc-b'],
         has_answer: true,
-      },
+        role_id: null,
+        department_id: null,
+        workspace_id: 'workspace',
+        latency_ms: expect.any(Number),
+      }),
     }),
   });
 });
@@ -96,7 +100,15 @@ test('an unanswered search can still have cited documents', async () => {
   await ask(req, response());
 
   expect(prisma.auditLog.create.mock.calls[0][0].data.metadata)
-    .toEqual({ question: req.body.query, cited_document_ids: ['doc-a'], has_answer: false });
+    .toEqual(expect.objectContaining({
+      question: req.body.query,
+      cited_document_ids: ['doc-a'],
+      has_answer: false,
+      role_id: null,
+      department_id: null,
+      workspace_id: 'workspace',
+      latency_ms: expect.any(Number),
+    }));
 });
 
 test('a search rejected after access changes is audited without restricted document IDs', async () => {

@@ -65,7 +65,7 @@ test('clearing answer history leaves the seven-day search counts intact', async 
         lt: new Date('2026-12-09T00:00:00Z'),
       },
     },
-    select: { created_at: true },
+    select: { created_at: true, actor_id: true, metadata: true },
   });
 });
 

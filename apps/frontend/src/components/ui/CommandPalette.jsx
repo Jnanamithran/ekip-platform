@@ -64,7 +64,7 @@ export default function CommandPalette({ user }) {
     const commands = navForUser(user).filter(({ path, section }) => !isAdminArea(path) && section !== "Admin Console")
       .map(({ label, path }) => ({ id: path, label, section: "Command", path }));
     if (admin) commands.push(...adminNavigationForUser(user).map(({ label, path }) => ({
-      id: path, label, path, section: "Admin Panel",
+      id: "admin:" + path, label, path, section: "Admin Panel",
     })));
     if (canChat) commands.unshift({ id: "new", label: "New Session", icon: SquarePen, path: "/app/ask?new=1", section: "Command" });
     const chats = threads.map(({ id, title }) => ({
