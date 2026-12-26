@@ -925,6 +925,7 @@ async function ask(req, res) {
       (!assistantDocumentIds || assistantDocumentIds.has(id)) && (!scopedDocuments || scopedDocuments.has(id)));
 
     let placeholderHistory = null;
+    let historyFinalized = false;
     if (typeof prisma.aiAnswerHistory.update === 'function') {
       try {
         placeholderHistory = await prisma.aiAnswerHistory.create({
@@ -1107,6 +1108,7 @@ async function ask(req, res) {
           },
           select: { id: true, created_at: true },
         });
+    historyFinalized = true;
     await touchConversation(req, conversation.id, savedQuestion);
 
     const result = {
@@ -1166,6 +1168,9 @@ async function ask(req, res) {
       fail(500, failureMessage);
     }
   } finally {
+    if (placeholderHistory && !historyFinalized && typeof prisma.aiAnswerHistory.delete === 'function') {
+      await prisma.aiAnswerHistory.delete({ where: { id: placeholderHistory.id } }).catch(() => {});
+    }
     if (auditEntry) {
       await audit.log(req, 'search', { type: 'search', id: req.body.request_id }, auditEntry);
     }
